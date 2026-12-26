@@ -8,7 +8,7 @@
 //
 // Away from Windows it needs python3, which is how an install is given a terminal to print to.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
@@ -1613,11 +1613,16 @@ try {
   )
   // The installed program is started on something that waits: a hook reads what its agent app
   // sends it, and here nothing is sent until the test is done with it
-  const running = spawn(over.it, ['hook', 'codex'], {
-    env: { ...plainEnv(), HOME: over.home, USERPROFILE: over.home, IT_HOME: over.folder },
-    stdio: ['pipe', 'ignore', 'ignore'],
-  })
-  const ended = new Promise((resolve) => running.on('close', resolve))
+  const startHook = () => {
+    const env = { ...plainEnv(), HOME: over.home, USERPROFILE: over.home, IT_HOME: over.folder }
+    // As in an agent app on a person's machine. With one of these a hook goes the way every other command does
+    for (const name of Object.keys(env)) if (/^(CI|(https?|all)_proxy)$/i.test(name)) delete env[name]
+    const child = spawn(over.it, ['hook', 'codex'], { env, stdio: ['pipe', 'pipe', 'ignore'] })
+    let out = ''
+    child.stdout.on('data', (d) => (out += d))
+    return { child, ended: new Promise((resolve) => child.on('close', (code) => resolve({ code, out }))) }
+  }
+  const { child: running, ended } = startHook()
   // It is running once the system has started it: from then on the file is a running program's.
   // That it then waits, and does not end by itself, is seen in that it is still running when
   // the install over it is done.
@@ -1639,8 +1644,46 @@ try {
       (windows ? aside.length === 1 && /^it\.old\.\d+\.exe$/.test(aside[0]) : aside.length === 0),
     `${overRunning.said}\n${aside.join(' ')}`,
   )
-  running.stdin.end()
-  await ended
+  // Now it is told of a tool that has ended, with a click waiting for it at a stand-in for the
+  // connector. What it prints with is a part of the program that it loads only then, when
+  // another program has long taken its place. And then the new program is asked the same.
+  const token = 'a'.repeat(48)
+  const questions = []
+  const connector = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (d) => (body += d))
+    req.on('end', () => {
+      const seal = (what) => createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n${what}`).digest('hex')
+      const proven = windows ? req.headers['x-it-mac'] === seal(`${req.method}\n${req.url}\n${body}`) : req.headers['x-it-token'] === token
+      // Bun's own `fetch` names itself, which is how a hook that went its own short way is told from one that did not
+      questions.push({ to: req.url.split('?')[0], body, proven, short: /^Bun\//.test(req.headers['user-agent'] ?? '') })
+      const answer = JSON.stringify(req.url.startsWith('/clicks') ? { clicks: [{ id: 'k1', text: '[It] pressed “ja”', receipt: 'r1' }] } : { ok: true })
+      res.writeHead(200, windows ? { 'x-it-mac': seal(`200\n${answer}`) } : {}).end(answer)
+    })
+  })
+  const socket = path.join(tmp, 's')
+  await new Promise((resolve) => (windows ? connector.listen(0, '127.0.0.1', resolve) : connector.listen(socket, resolve)))
+  const connectorFile = path.join(over.folder, 'connector.json')
+  writeFileSync(connectorFile, JSON.stringify({ token, ...(windows ? { port: connector.address().port } : { socket }) }))
+  for (const [name, { child, ended: done }] of [
+    ['the program that was replaced while it ran', { child: running, ended }],
+    ['the program that took its place', startHook()],
+  ]) {
+    questions.length = 0
+    child.stdin.end(JSON.stringify({ session_id: 'thread-1', hook_event_name: 'PostToolUse', cwd: tmp }))
+    const { code, out } = await done
+    check(
+      `${name} hands a waiting click to the agent as a tool ends, by a hook's own short way, and says that it has`,
+      code === 0 &&
+        out.includes('[It] pressed “ja”') &&
+        questions.map(({ to }) => to).join(' ') === '/clicks /marked /ack' &&
+        questions.every(({ proven, short }) => proven && short) &&
+        JSON.parse(questions[2].body).ids.join() === 'k1',
+      `${code} ${out}\n${JSON.stringify(questions)}`,
+    )
+  }
+  await new Promise((resolve) => connector.close(resolve))
+  rmSync(connectorFile)
   // Windows lets go of a program's file a moment after the program has ended. The old program
   // stays there under another name, and can be opened for writing once it has been let go of.
   if (windows)

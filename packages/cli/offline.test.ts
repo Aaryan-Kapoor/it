@@ -17,7 +17,7 @@ import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   answers,
   browserArgs,
@@ -35,6 +35,7 @@ import {
   sweepProfiles,
   WallsDown,
   whyNotStarted,
+  withoutFolders,
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
 import { stepOf } from './src/serve/windows-pictures'
@@ -692,6 +693,10 @@ describe('a browser that refuses to run without its own sandbox', () => {
       expect(lines.filter((l) => l.includes('did not start'))).toEqual([`pictures: browser did not start: ${CHROME_NO_SANDBOX} (tried again in 1 min)`])
       expect(asked).toEqual(['pictures:_offlineDraws true', 'pictures:_offlineWanted', 'pictures:_offlineDraws false'])
       expect(thrown).toEqual([])
+      // A folder that is named there is not written down
+      const names = saying(`bwrap: execvp /home/ana maria/none here/chrome: No such file or directory\n`, 1)
+      const said = (await serve({ bwrap: names, browser: names })).lines.filter((l) => l.includes('did not start'))
+      expect(said).toEqual(['pictures: browser did not start: bwrap: execvp chrome: No such file or directory (tried again in 1 min)'])
     },
     30_000,
   )
@@ -1138,6 +1143,72 @@ describe('a browser that does not come up in time', () => {
   })
 })
 
+describe('what is written down of a browser that did not start', () => {
+  // As the loader, bubblewrap, Chrome, Node and PowerShell wrote them, but for whose home it is
+  const HOME = '/home/ana maria'
+  const NONE = 'cannot open shared object file: No such file or directory'
+  const CHROME = '[1225/175734.163020:ERROR:chrome/app/chrome_main_delegate.cc:1226] Remote debugging pipe file descriptors are not open.'
+  const xml = (...lines: string[]) =>
+    `#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">${lines.map((l) => `<S S="Error">${l}_x000D__x000A_</S>`).join('')}</Objs>`
+  afterEach(() => vi.restoreAllMocks())
+
+  test.each([
+    [`${HOME}/.cache/my chrome/chrome: error while loading shared libraries: ${HOME}/.cache/my chrome/libpics.so: ${NONE}`, `libpics.so: ${NONE}`],
+    [
+      `/opt/google/chrome/chrome: error while loading shared libraries: libnss3.so: ${NONE}`,
+      `chrome: error while loading shared libraries: libnss3.so: ${NONE}`,
+    ],
+    [`bwrap: Can't find source path ${HOME}/none here: No such file or directory`, "bwrap: Can't find source path none here: No such file or directory"],
+    [`bwrap: execvp ${HOME}: No such file or directory`, 'bwrap: execvp ~: No such file or directory'],
+    ['bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted', 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted'],
+    [CHROME, CHROME],
+    [CHROME_NO_SANDBOX, CHROME_NO_SANDBOX],
+    [
+      `${CHROME_NO_SANDBOX} You need to make sure that ${HOME}/a b/chrome-sandbox is owned by root`,
+      `${CHROME_NO_SANDBOX} You need to make sure that chrome-sandbox is owned by root`,
+    ],
+    ['[1:1:FATAL:profile.cc:1] No room in file:///home/ana%20maria', '[1:1:FATAL:profile.cc:1] No room in ~'],
+    [`spawn ${HOME}/none here/chrome ENOENT`, 'spawn chrome ENOENT'],
+    ['No room for ANA MARIA, and none for banana', 'No room for ~, and none for banana'],
+    ['', ''],
+  ])('names a file by its last name, and no folder: %s', (said, written) => {
+    vi.spyOn(os, 'homedir').mockReturnValue(HOME)
+    expect(withoutFolders(said)).toBe(written)
+  })
+
+  test('is so of PowerShell’s words too, which it breaks at a width, within a path as well', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue('C:\\Users\\Ana Maria')
+    const broken = xml(
+      'Exception calling "ReadAllText" with "1" argument(s): "Could not find a part of the path \'C:\\Users\\Ana ',
+      'Maria\\AppData\\Local\\My Pictures Of Things\\Application\\not here\\chrome.exe\'."',
+      'At line:2 char:1',
+      "+ [IO.File]::ReadAllText('C:\\Users\\Ana Maria\\AppData\\Local\\My Pictures  ...",
+    )
+    const { line } = whyNotStarted(broken, 'mark')
+    expect(line).toContain("'C:\\Users\\Ana Maria\\AppData")
+    expect(withoutFolders(line)).toBe('Exception calling "ReadAllText" with "1" argument(s): "Could not find a part of the path \'chrome.exe\'."')
+    const whole = xml(
+      'Exception calling "Start" with "1" argument(s): "The specified executable is not a valid application for this OS ',
+      'platform."',
+      'In Zeile:18 Zeichen:1',
+      '+ $browser = [Diagnostics.Process]::Start($start)',
+    )
+    expect(withoutFolders(whyNotStarted(whole, 'mark').line)).toBe(
+      'Exception calling "Start" with "1" argument(s): "The specified executable is not a valid application for this OS platform."',
+    )
+    expect(withoutFolders("Cannot find path 'C:\\Users\\Ana Maria' or C:\\Program Files (x86)\\Google\\chrome.exe")).toBe("Cannot find path 'chrome.exe")
+    expect(withoutFolders("Cannot find path 'C:\\Users\\Ana Maria'")).toBe("Cannot find path '~'")
+  })
+
+  test('is 300 characters at most, cut only once no folder is left, and keeps what is said of root', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue('/root')
+    expect(withoutFolders('Running as root without --no-sandbox is not supported')).toBe('Running as root without --no-sandbox is not supported')
+    expect(withoutFolders(`No ${'x'.repeat(280)} /home/ana/my own folder/${'y'.repeat(400)}`)).toBe(`No ${'x'.repeat(280)} ${'y'.repeat(16)}`)
+    vi.spyOn(os, 'homedir').mockReturnValue('/')
+    expect(withoutFolders('No room')).toBe('No room')
+  })
+})
+
 describe('the profile of a browser', () => {
   test.runIf(using)(
     'is left alone while the browser runs, and is gone once it has ended',
@@ -1510,7 +1581,7 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
 
   test.each([
     ['is not laid out anew, which it could notice, where nothing comes in', '', [0, 0, 255]],
-    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 1s forwards', [0, 200, 255]],
+    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 2.8s forwards', [0, 200, 255]],
   ] as const)(
     '%s',
     async (_, moves, colour) => {
@@ -1518,8 +1589,8 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
         read: filesOf({
           'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0; background: rgb(0, 0, 255) }
             p { margin: 0; height: 60px; background: rgb(250, 120, 0); ${moves} }</style><body><p></p>
-            <script>const from = innerHeight; let other = false
-              addEventListener('resize', () => { if (innerHeight !== from) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
+            <script>let other = false
+              addEventListener('resize', () => { if (innerHeight !== 800) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
         }),
         version: 1,
         revision: 0,
@@ -1541,11 +1612,11 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
       const came = await draw(browser, {
         read: filesOf({
           'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 } canvas { display: block }
-            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 1s forwards }</style><body><p></p><canvas></canvas>
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 2.8s forwards }</style><body><p></p><canvas></canvas>
             <script>const on = document.querySelector('canvas'); let soon
-              const again = () => { const to = on.getContext('2d'); to.fillStyle = 'rgb(0, 200, 255)'; to.fillRect(0, 0, on.width, on.height) }
+              const again = (colour = 'rgb(0, 200, 255)') => { const to = on.getContext('2d'); to.fillStyle = colour; to.fillRect(0, 0, on.width, on.height) }
               const clear = () => { on.width = innerWidth; on.height = innerHeight }
-              clear(); again(); addEventListener('resize', () => { clear(); ${then} })</script>`,
+              clear(); again('rgb(90, 90, 90)'); addEventListener('resize', () => { clear(); ${then} })</script>`,
         }),
         version: 1,
         revision: 0,
