@@ -13,6 +13,8 @@ import {
   type WorkspaceFailure,
   type WorkspaceStatus,
   type WorkspaceWaitsOn,
+  wakeNoteMode,
+  wakeNoteText,
   workspaceStatus,
 } from '@it/protocol'
 import { appName } from './appmark'
@@ -44,6 +46,8 @@ export interface Workspace {
   folder: string
   folderPath: string
   mode: string | null
+  /** How its latest run differed from the mode chosen, where it ran in one that allows less. (Functions from before they said so say nothing) */
+  note?: string | null
   status: WorkspaceStatus
   failure: WorkspaceFailure | null
   stopping: boolean
@@ -122,6 +126,12 @@ export function modeLabel(harness: string, mode: string | null): string | null {
   const id = startModeOf(harness, mode)
   return id === null ? null : (askingOf(harness, id)?.name ?? id)
 }
+
+/** The mode its agent really ran in last, by the same names: the one chosen, but where its app would not run in that. */
+export const modeRan = (w: Pick<Workspace, 'harness' | 'mode' | 'note'>): string | null => modeLabel(w.harness, wakeNoteMode(w.harness, w.note) ?? w.mode)
+/** Why its agent ran in a lesser mode than the one chosen, by the same names, or null where it did not. */
+export const modeNote = (harness: string, note: string | null | undefined): string | null =>
+  wakeNoteText(harness, note, (mode) => `“${modeLabel(harness, mode) ?? mode}”`)
 
 /** A folder as a person reads it: the home folder of the person who runs It written as `~`. */
 export function folderSaid(path: string): string {
@@ -247,7 +257,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
   const app = appName(w.harness)
   const machine = theirs(w.machine.name ?? 'its machine')
   const where = theirs(folderSaid(w.folderPath))
-  const mode = modeLabel(w.harness, w.mode)
+  const mode = modeRan(w)
   const inMode = mode ? ` · ${mode}` : ''
   const m = w.milestones
   const after = (at: number | null) => (at !== null ? { at: stepTime(at - m.asked) } : {})

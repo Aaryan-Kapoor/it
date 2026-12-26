@@ -110,6 +110,7 @@ import {
   deliverySaid,
   heldDelivery,
   machineOnline,
+  modeNote,
   type Said,
   SENDING_SAID_MS,
   SETTLED_SAID_MS,
@@ -1003,7 +1004,7 @@ export function PageView({
                 artifactId={page.id as Id<'artifacts'>}
                 stopping={page.run.stopping}
                 expectedRun={page.run.identity}
-                note={wakeNoteText(page.agent ?? '', page.run.note)}
+                note={(page.workspace == null ? wakeNoteText : modeNote)(page.agent ?? '', page.run.note)}
                 user={user}
                 machine={page.machine}
                 machineSeenAt={page.machineSeenAt}

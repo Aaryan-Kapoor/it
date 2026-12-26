@@ -206,6 +206,8 @@ async function summary(
     folder: nameOfFolder(ws.folder),
     folderPath: ws.folder,
     mode: ws.mode ?? null,
+    // How its latest run differed from that, where it ran in a mode that allows less
+    note: ws.note ?? null,
     status,
     failure,
     stopping,
@@ -1272,7 +1274,13 @@ export const began = mutation({
         -RUNS_MOST,
       ),
     })
-    await ctx.db.patch(ws._id, { run: { name, since: now }, ended: undefined, updatedAt: now, ...(ws.beganAt === undefined ? { beganAt: now } : {}) })
+    await ctx.db.patch(ws._id, {
+      run: { name, since: now },
+      note: undefined,
+      ended: undefined,
+      updatedAt: now,
+      ...(ws.beganAt === undefined ? { beganAt: now } : {}),
+    })
     log('workspace.began', { workspaceId: ws._id, machineId: machine._id })
     // Counted once for a workspace, as its machine first takes its start up: in which agent app, and how long after the start was accepted, as a band
     if (ws.beganAt === undefined) await counted(ctx, 'workspace.began', { agent: agentWord(ws.harness), after: timeBand(Math.max(0, now - start.createdAt)) })

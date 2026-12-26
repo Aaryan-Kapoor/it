@@ -19,6 +19,7 @@ import {
   briefClick,
   type Click,
   CODEX_INTERRUPTED,
+  CONVERSATIONS_OWN,
   describeClick,
   describeStart,
   isWorkspaceId,
@@ -37,6 +38,7 @@ import {
   type StartModels,
   type StartPayload,
   startModelsOf,
+  startModes,
   startPayloadOf,
   startRoute,
   T3_CHECKING,
@@ -3358,17 +3360,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * The permission modes Claude Code lately started a reopened run in another mode when asked
    * for, and when, for each folder of Claude Code's settings: for an hour after, a run with the
    * same settings is asked for a lesser one (see `claudeReopening`). Another profile may offer
-   * what this one does not.
+   * what this one does not, and so may another model of Auto, which is noted by `model`: that of a
+   * start, by its name or as none chosen, and none for a reopening, whose conversation's model It does
+   * not know, so that what was seen of either is never said of the other. Every other mode is
+   * refused by who runs Claude Code or by its settings, whichever model it runs.
    */
   const claudeRefused = new Map<string, number>()
-  const refusedKey = (folder: string, mode: string) => `${folder}\0${mode}`
-  const refusedNow = (folder: string): Set<string> => {
-    const now = new Set<string>()
-    for (const [key, at] of claudeRefused) {
-      if (Date.now() - at > 60 * 60_000) claudeRefused.delete(key)
-      else if (key.startsWith(`${folder}\0`)) now.add(key.slice(folder.length + 1))
-    }
-    return now
+  const refusedKey = (folder: string, mode: string, model = '') => `${folder}\0${mode === 'auto' ? model : ''}\0${mode}`
+  const refusedNow = (folder: string, model?: string): Set<string> => {
+    for (const [key, at] of claudeRefused) if (Date.now() - at > 60 * 60_000) claudeRefused.delete(key)
+    return new Set(startModes('claude-code').flatMap(({ id }) => (claudeRefused.has(refusedKey(folder, id, model)) ? [id] : [])))
   }
   // What a reopened app printed is kept in a file only while it runs, and on Windows how its run
   // went, as its keeper says it, beside that. One that was left by a connector that was ended in
@@ -3604,6 +3605,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // offered to the person's account or model, or a setting turns the mode off: the bar says so
       // while the run goes on, and later runs ask for the next one down for a while
       const lookFor = (asked: Carrying) => {
+        // The mode chosen, whatever was asked for in its place, and for the conversation's own the one that was
+        const meant = chosen && chosen !== CONVERSATIONS_OWN ? chosen : asked.note?.why === 'refused' ? asked.note.mode : asked.mode
         let looking = asked.mode !== undefined
         const done = (async () => {
           // For as long as the run goes on: Claude Code writes it down as the turn begins, however late that is
@@ -3611,10 +3614,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             await new Promise((r) => setTimeout(r, 500))
             const given = claudeRunMode(now.id, cwd, runFrom, claudeFolder(env))
             if (given === null) continue
-            if (given !== asked.mode && asked.mode) {
+            if (given !== asked.mode && asked.mode && meant) {
               claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${cwd}`, asked.mode), Date.now())
               say(`${a(now.harness)} conversation (${short(key)}) was reopened, and Claude Code started it in another permission mode than It asked for`)
-              await noted('refused', asked.mode, given)
+              await noted('refused', meant, given)
             }
             // Where it runs in more than the conversation was last in, that is said once Claude Code has written down that it does
             else if (asked.note?.why === 'raised') await noted('raised', asked.note.mode, asked.note.instead)
@@ -3660,15 +3663,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Codex would not run in the mode given, as its administrator's requirements forbid it: it is
       // reopened at once in the next mode down, which allows less, and so on, never in one that
       // allows more, and the page says so. Where there is none below, it is a failure as any is
+      const refused = runMode.unreviewed ? chosen : runMode.mode
       while (ended === CODEX_MODE_REFUSED && !stop.signal.aborted && !uncertain && runMode.mode !== null) {
         const below = wakeModeBelow(now.harness, runMode.mode)
         if (below === null) break
-        const refused = runMode.mode
         const fallback = runIn(below)
         const instead = carryingWith(fallback.mode)
         if (typeof instead === 'string' || fallback.mode === null) break
         say(`${a(now.harness)} conversation (${short(key)}) was refused its mode by Codex's requirements; it is reopened in the one below`)
-        void noted('refused', refused, fallback.mode)
+        // By the mode it was refused first, whatever was tried since
+        if (refused) void noted('refused', refused, fallback.mode)
         runMode = fallback
         ended = await reopen(instead)
       }
@@ -4874,7 +4878,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       ...(entry.files?.length ? { files: entry.files, action: entry.click } : {}),
     })
     const version = found.find((h) => h.id === harness)?.version ?? null
-    const refusedHere = () => refusedNow(`${claudeFolder(env)}\0${start.folder}`)
+    const model = `start:${start.model ?? ''}`
+    const refusedHere = () => refusedNow(`${claudeFolder(env)}\0${start.folder}`, model)
     const root = harness === 'claude-code' && process.platform !== 'win32' && claudeRefusesRoot(env, process.getuid?.())
     /** The command for the mode asked, or why there is none, as a code. */
     const command = (mode?: string, isFolder?: (folder: string) => boolean): Starting | Carrying | StartFailure => {
@@ -4921,6 +4926,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (typeof how === 'string') return { outcome: 'failed', failure: how }
     let overtime = false
     let uncertain = false
+    /** Its conversation, where It knows it, is told when it is next reopened that this turn was cut off in the middle. */
+    const cutShort = () => {
+      if (!entry.conversation) return
+      cutOff.add(follow(entry.conversation))
+      keepCutOff()
+    }
     const noticed = harness === 'codex' ? (printed: string) => (CODEX_CHANGED_SAID.test(printed) ? CODEX_MODE_REFUSED : undefined) : undefined
     const go = (how: Starting | Carrying) =>
       carryOn(
@@ -4938,15 +4949,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             const run = running.get(entry.key)
             if (run) unsettled.set(entry.key, { ...run, unsure: true })
           },
+          // Ended in the middle of its turn, by its limit or badly by itself
           overtime: () => {
             overtime = true
+            cutShort()
           },
-          // Ended in the middle of its turn, by its limit or badly by itself: its conversation, where It knows it, is told so when it is next reopened
-          brokeOff: () => {
-            if (!entry.conversation) return
-            cutOff.add(follow(entry.conversation))
-            keepCutOff()
-          },
+          brokeOff: cutShort,
           // Written down before it is given anything to do, or it is not to run, as a reopened run is
           began: (pid, since, cgroup) => {
             if (since === undefined) throw new Error('which process it is could not be told')
@@ -4982,18 +4990,49 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         return { outcome: 'failed', failure: 'unknown' }
       }
     }
+    /** Says that this runs in less than was chosen, by a code and the modes' names, as is said of a reopened run: the workspace has the words (`wakeNoteText`). */
+    const noted = async (why: 'refused' | 'unreviewed', mode: string, instead: string) => {
+      say(`a workspace’s run (${short(key)}) goes in a lesser permission mode than the one chosen (${why})`)
+      await call('mutation', api.machines.runNoted, { for: { harness, id: session ?? key }, run: entry.run, why, mode, instead }).catch(() => {})
+    }
+    /** Runs it, having said where it is started in less than was chosen, and says so too where Claude Code begins it in another mode than it was given, without a word. */
+    const run = async (how: Starting | Carrying) => {
+      if (how.note?.why === 'refused') await noted('refused', how.note.mode, how.note.instead)
+      let looking = harness === 'claude-code' && session !== undefined
+      const looked = (async () => {
+        while (looking) {
+          await new Promise((r) => setTimeout(r, 500))
+          const given = claudeRunMode(session!, start.folder, runFrom, claudeFolder(env))
+          if (given === null) continue
+          if (how.mode && given !== how.mode) {
+            claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${start.folder}`, how.mode, model), Date.now())
+            await noted('refused', how.note?.mode ?? how.mode, given)
+          }
+          return
+        }
+      })()
+      try {
+        return await go(how)
+      } finally {
+        looking = false
+        await looked
+      }
+    }
     let ended: string | null
     try {
-      ended = await go(how)
+      if ('unreviewed' in how && how.unreviewed) await noted('unreviewed', 'approve-for-me', how.mode ?? 'ask')
+      ended = await run(how)
       // Claude Code refused Bypass Permissions as root, and started nothing: started again at once in the mode below
       if (ended === CLAUDE_REFUSED_ROOT && !entry.stop.signal.aborted && !uncertain) {
         claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${start.folder}`, 'bypassPermissions'), Date.now())
         const instead = command()
         if (typeof instead !== 'string' && instead.mode !== 'bypassPermissions') {
           how = instead
-          ended = await go(how)
+          ended = await run(how)
         }
       }
+      // (Approve for me where that was chosen, and It started it in Ask for approval by itself)
+      const refused = 'unreviewed' in how && how.unreviewed ? 'approve-for-me' : how.mode
       // Codex's requirements forbid the mode: started again in the one below, which allows less, and never in one that allows more
       while (ended === CODEX_MODE_REFUSED && !entry.stop.signal.aborted && !uncertain && how.mode) {
         const below = wakeModeBelow(harness, how.mode)
@@ -5001,7 +5040,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const instead = command(below)
         if (typeof instead === 'string') break
         how = instead
-        ended = await go(how)
+        // By the mode it was refused first, whatever was tried since
+        if (refused && how.mode) await noted('refused', refused, how.mode)
+        ended = await run(how)
       }
     } finally {
       if (ofRuns && !unsettled.has(entry.key)) ofRuns[ofRuns.length - 1]![1] = Date.now()
@@ -5054,6 +5095,28 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     else if (made.made) say(`a workspace’s folder was made (${short(key)})`)
     return !('code' in made)
   }
+  /** Whether a start's folder is named by a whole path It takes: only such a one is ever made. */
+  const folderTaken = (folder: string): boolean => wholePath(folder) && folder.length <= FOLDER_PATH_MOST && !folder.includes('\0')
+  /** What T3 Code is asked for a workspace's thread: the same each time the launch is asked for, since it is one launch. */
+  const t3Launching = (start: StartPayload, click: string, files: Offered['files']) => ({
+    harness: start.harness,
+    folder: start.folder,
+    text: describeStart({
+      prompt: start.prompt,
+      workspace: start.workspace,
+      folder: start.folder,
+      app: start.harness,
+      mode: start.mode ?? null,
+      ...(files?.length ? { files, action: click } : {}),
+    }),
+    title: start.prompt,
+    workspace: start.workspace,
+    mode: start.mode ?? null,
+    ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
+    model: start.model ?? null,
+    effort: start.effort ?? null,
+    folderReady: () => folderReady(start.folder, start.workspace),
+  })
   /**
    * Has T3 Code launch a workspace's thread, in the project that is the folder, with what the agent
    * is told as the thread's first message. T3 Code then runs the agent app in the thread, and the
@@ -5065,29 +5128,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = start.workspace
     const server = t3Server()
     if (!server) return failed('t3_unreachable')
-    if (!wholePath(start.folder) || start.folder.length > FOLDER_PATH_MOST || start.folder.includes('\0')) return failed('invalid')
-    const text = describeStart({
-      prompt: start.prompt,
-      workspace: key,
-      folder: start.folder,
-      app: start.harness,
-      mode: start.mode ?? null,
-      ...(entry.files?.length ? { files: entry.files, action: entry.click } : {}),
-    })
+    if (!folderTaken(start.folder)) return failed('invalid')
     let launched: Awaited<ReturnType<typeof t3Launch>> = { failure: 't3_unreachable', why: '' }
     for (let n = 0; n < 4 && !closing; n++) {
-      launched = await t3Launch(server, {
-        harness: start.harness,
-        folder: start.folder,
-        text,
-        title: start.prompt,
-        workspace: key,
-        mode: start.mode ?? null,
-        ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
-        model: start.model ?? null,
-        effort: start.effort ?? null,
-        folderReady: () => folderReady(start.folder, key),
-      })
+      launched = await t3Launch(server, t3Launching(start, entry.click, entry.files))
       if (!('failure' in launched) || launched.failure !== 't3_unanswered') break
       await new Promise((r) => setTimeout(r, 1000 * 2 ** n))
     }
@@ -5319,24 +5363,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           : undefined
         if (action === null) return await end('failed', 't3_unreachable')
         const start = action ? startHere(action.payload) : null
-        if (server && action && !start) return await end('failed', 'invalid')
+        if (server && action && !(start && folderTaken(start.folder))) return await end('failed', 'invalid')
         if (server && start) {
-          const launched = await t3Launch(server, {
-            harness: start.harness,
-            folder: start.folder,
-            text: describeStart({
-              prompt: start.prompt,
-              workspace: key,
-              folder: start.folder,
-              app: start.harness,
-              mode: start.mode ?? null,
-              ...(action?.files?.length ? { files: action.files, action: was.maybe.click } : {}),
-            }),
-            title: start.prompt,
-            workspace: key,
-            mode: start.mode ?? null,
-            ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
-          })
+          const launched = await t3Launch(server, t3Launching(start, was.maybe.click, action?.files))
           if (!('failure' in launched)) {
             t3Launched.set(key, { ...was, thread: launched.thread })
             keepLaunched()

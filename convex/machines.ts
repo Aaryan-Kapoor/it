@@ -3,6 +3,7 @@ import {
   CONVERSATIONS_OWN,
   HARNESSES,
   type Harness,
+  isWorkspaceId,
   LIMITS,
   modesKnown,
   newer,
@@ -20,6 +21,7 @@ import {
   wakeModeOf,
   wakeModeRank,
   wakeNoteFits,
+  wakeNoteOf,
   wakesOn,
 } from '@it/protocol'
 import { v } from 'convex/values'
@@ -31,7 +33,7 @@ import { type Browser, ownMachine, requireMachine, requireOwner } from './lib/au
 import { fail } from './lib/errors'
 import { NOT_LOADED_MOST } from './lib/listening'
 import { log } from './lib/log'
-import { byPerson, followPage, workspaceOf } from './lib/workspace'
+import { byPerson, followPage, workspaceByKey, workspaceOf } from './lib/workspace'
 import { addonRuntime, session } from './schema'
 import { lineOf, pairedOf, revokeMachine } from './sessions'
 import { runsAgain } from './turns'
@@ -262,7 +264,8 @@ export const wakeMode = mutation({
  * The machine says how a conversation it is running for It was in fact reopened, where that is not
  * as the person chose (`WAKE_NOTE_WHYS`): by a code and the two modes' names, of its own run, by
  * its name. The page says it in It's own words (`wakeNoteText`), for as long as the run is there,
- * and never in words a machine sent.
+ * and never in words a machine sent. A run of a workspace's is noted with the workspace as well, and
+ * stays there until its next run begins, so that it says the mode its agent really had.
  */
 export const runNoted = mutation({
   args: { for: session, run: v.string(), why: v.string(), mode: v.string(), instead: v.string() },
@@ -272,7 +275,17 @@ export const runNoted = mutation({
     const runs = machine.runs ?? []
     const its = (r: (typeof runs)[number]) => r.harness === s.harness && r.sessionId === s.id && r.run === run
     if (!runs.some(its)) return { noted: false }
-    await ctx.db.patch(machine._id, { runs: runs.map((r) => (its(r) ? { ...r, note: `${why}:${mode}:${instead}` } : r)) })
+    // A start's run is noted under the workspace's id until its conversation is known
+    const ws = isWorkspaceId(s.id) ? await workspaceByKey(ctx, machine.userId, s.id) : await workspaceOf(ctx, machine._id, s.harness, s.id)
+    const note = wakeNoteOf(why, mode, instead, ws?.run?.name === run)
+    await ctx.db.patch(machine._id, { runs: runs.map((r) => (its(r) ? { ...r, note } : r)) })
+    if (ws?.machineId !== machine._id) return { noted: true }
+    if (why !== 'raised') await ctx.db.patch(ws._id, { note })
+    else {
+      // More than the conversation was last in may still be less than was chosen for the workspace, whose mode says the rest
+      const chosen = startModeOf(ws.harness, ws.mode)
+      if (chosen !== null && wakeNoteFits(ws.harness, 'refused', chosen, instead)) await ctx.db.patch(ws._id, { note: wakeNoteOf('refused', chosen, instead) })
+    }
     return { noted: true }
   },
 })
@@ -435,6 +448,7 @@ export const runBegan = mutation({
           { harness: s.harness.slice(0, 40), sessionId: s.id.slice(0, 200), since: Date.now(), ...(run ? { run: run.slice(0, 64) } : {}) },
         ].slice(-RUNS_MOST),
       })
+      if (workspace.note !== undefined) await ctx.db.patch(workspace._id, { note: undefined })
       await runsAgain(ctx, machine._id, s)
       return { stopped: false, ...(mode !== null ? { mode } : {}) }
     }

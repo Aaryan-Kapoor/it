@@ -1431,6 +1431,58 @@ describe('stopping a workspace', () => {
     await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-2', outcome: 'failed', failure: 'made up' })
     expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 'unknown' })
   })
+
+  test('a run in less than the mode chosen is said with the workspace, before its conversation is known and after, until its next run begins', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', mode: 'full-access' })
+    await begin(f, key, 'run-1')
+    const ran = async () => {
+      const { mode, note } = await f.owner.query(api.workspaces.get, { key })
+      return { mode, note }
+    }
+    const noted = (id: string, run: string, more = {}, as = f.laptop) =>
+      as.mutation(api.machines.runNoted, { for: { harness: 'codex', id }, run, why: 'refused', mode: 'full-access', instead: 'ask', ...more })
+    expect(await ran()).toEqual({ mode: 'full-access', note: null })
+    // By its own machine, of its own run, and nobody else
+    expect(await noted(key, 'run-1', {}, f.studio)).toEqual({ noted: false })
+    expect(await noted(key, 'run-0')).toEqual({ noted: false })
+    expect(await ran()).toEqual({ mode: 'full-access', note: null })
+    expect(await noted(key, 'run-1')).toEqual({ noted: true })
+    // The mode chosen stays the one its conversation is reopened in, and the one it is started again in
+    expect(await ran()).toEqual({ mode: 'full-access', note: 'refused:full-access:ask:start' })
+    expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ mode: 'full-access', note: 'refused:full-access:ask:start' })
+    // Over, it is still what its agent ran in
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-1' })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect((await ran()).note).toBe('refused:full-access:ask:start')
+    // Reopened, it is asked for the mode chosen, and says anew where it ran in less
+    const thread = { harness: 'codex', id: 'thread-1' }
+    expect(await f.laptop.mutation(api.machines.runBegan, { for: thread, run: 'run-2', modes: ['codex'] })).toMatchObject({ mode: 'full-access' })
+    expect((await ran()).note).toBeNull()
+    await noted('thread-1', 'run-2')
+    expect((await ran()).note).toBe('refused:full-access:ask')
+    await f.laptop.mutation(api.workspaces.began, { key, run: 'run-3' })
+    expect((await ran()).note).toBeNull()
+  })
+
+  test('a conversation reopened in more than it was last in is said with the workspace only where that is still less than the mode chosen', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ mode: 'bypassPermissions' })
+    await begin(f, key, 'run-1', UUID)
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    const reopened = async (run: string, instead: string) => {
+      const its = { harness: 'claude-code', id: UUID }
+      await f.laptop.mutation(api.machines.runBegan, { for: its, run, modes: ['claude-code'] })
+      expect(await f.laptop.mutation(api.machines.runNoted, { for: its, run, why: 'raised', mode: 'default', instead })).toEqual({ noted: true })
+      // The run itself keeps what its machine said
+      expect((await f.t.run((ctx) => ctx.db.get(f.ids.laptop)))?.runs?.find((r) => r.run === run)?.note).toBe(`raised:default:${instead}`)
+      return (await f.owner.query(api.workspaces.get, { key })).note
+    }
+    // Last in Manual in the person's own window, and reopened as chosen: nothing differs from the mode the workspace names
+    expect(await reopened('run-2', 'bypassPermissions')).toBeNull()
+    // As root it is reopened in Auto, which is more than Manual and less than what was chosen
+    expect(await reopened('run-3', 'auto')).toBe('refused:bypassPermissions:auto')
+  })
 })
 
 describe('who may do what to a workspace', () => {

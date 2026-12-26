@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
+import { describeStart, LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, vi, test as whole } from 'vitest'
 import { ADDONS } from './src/addons.generated'
@@ -59,6 +59,8 @@ const stand = vi.hoisted(() => ({
   /** The newest version the releases name, where a test says. Undefined leaves it to the real look. */
   latest: undefined as undefined | string | null | Promise<string>,
   restartWay: undefined as undefined | 'setup' | 'launcher' | 'by hand',
+  /** How long a run started for a workspace may say nothing before it is ended, where a test says. */
+  startQuiet: null as number | null,
   /** Every time Codex's own command was started, and how the test ends it. */
   codex: [] as { args: string[]; env?: NodeJS.ProcessEnv; end: (err?: unknown) => void }[],
   /** The Codex conversations that no Codex has open. Every other one is open somewhere, as it is in a window. */
@@ -331,6 +333,17 @@ vi.mock('./src/setup', async (original) => {
     },
   }
 })
+// A run started for a workspace is ended once it has been quiet for an hour, and here for as long as a test says
+vi.mock('./src/start', async (original) => {
+  const real = await original<typeof import('./src/start')>()
+  return {
+    ...real,
+    startedPatience: (heard: () => number) => {
+      const usual = real.startedPatience(heard)
+      return stand.startQuiet === null ? usual : { ...usual, quiet: { ...usual.quiet, ms: stand.startQuiet } }
+    },
+  }
+})
 // Claude Code's notes of the conversations it has open are read as it writes them. Whether the
 // process a note names is the Claude Code that wrote it is for claude-open.test.ts to try, on each
 // system: here the note names this test's own process, which is no Claude Code
@@ -443,7 +456,7 @@ import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
-import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
+import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED, WOKEN_MARK } from './src/wake'
 
 // Each part of this file runs the tests that are its own (test-parts.ts)
 const test = inParts(whole)
@@ -636,6 +649,7 @@ afterEach(async () => {
   stand.fetchHeld = null
   stand.latest = undefined
   stand.restartWay = undefined
+  stand.startQuiet = null
   // A lookup a test left unanswered is answered, so that nothing of it outlasts the test
   for (const asked of stand.t3.asked) asked.answer(null)
   Object.assign(stand.t3, {
@@ -10002,6 +10016,264 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(app.read('env').trim()).toBe(`workspace=${KEY} for=claude-code session=${session} it=${session}`)
   }, 30_000)
 
+  /** What It was told of the mode each run really had, in the order it was told. */
+  const modesSaid = () => calls('machines:runNoted').map(({ for: of, why, mode, instead }) => ({ id: of.id, why, mode, instead }))
+  /** A stand-in for an app's command, whose lines are given: `$n` is which run of it this is, from 0, and its arguments are kept. */
+  const scripted = (name: string, ...lines: string[]) => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-app-bin-'))
+    made.push(bin)
+    const script = ['#!/bin/sh', `n=$(ls ${bin} | grep -c args)`, `echo "$@" > ${bin}/args-$n`, 'cat > /dev/null', ...lines, '']
+    writeFileSync(path.join(bin, name), script.join('\n'), { mode: 0o755 })
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    return (n: number) => (existsSync(path.join(bin, `args-${n}`)) ? readFileSync(path.join(bin, `args-${n}`), 'utf8') : '')
+  }
+  /** What a stand-in for Claude Code does to begin its turn in Manual without a word: it writes the turn down in that mode, as Claude Code does. */
+  const inManual = (
+    folder: string,
+    session: string,
+    content = describeStart({ prompt: 'Plan a week in Lisbon', workspace: KEY, folder, app: 'claude-code' }),
+  ) => {
+    const row = {
+      type: 'user',
+      permissionMode: 'default',
+      entrypoint: 'sdk-cli',
+      timestamp: new Date(Date.now() + 60_000).toISOString(),
+      message: { role: 'user', content },
+    }
+    const written = path.join(folder, `${session}.json`)
+    writeFileSync(written, `${JSON.stringify(row)}\n`)
+    const kept = `"$CLAUDE_CONFIG_DIR/projects/${folder.replace(/[^A-Za-z0-9]/g, '-')}"`
+    return `mkdir -p ${kept}; cat ${written} > ${kept}/${session}.jsonl`
+  }
+  /** What a stand-in for Claude Code does as root: it refuses Bypass Permissions, and starts nothing. */
+  const AS_ROOT =
+    'case "$*" in *bypassPermissions*) echo "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons"; exit 1;; esac'
+  /** Something typed to a workspace whose conversation is closed, which reopens it. */
+  const typedTo = (harness: string, conversation: string) => ({
+    id: 'typed-1',
+    artifact: `.${KEY}`,
+    title: '',
+    name: 'it:message',
+    payload: '{"text":"Make it cheaper"}',
+    at: Date.now() - 1000,
+    attended: true,
+    session: { harness, id: conversation },
+    workspace: KEY,
+  })
+  const CLAUDE_ONLY = { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] }
+
+  test('of a Codex whose version could not be read says that Approve for me runs as Ask for approval', async () => {
+    standInApp('codex')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'approve-for-me' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([{ id: KEY, why: 'unreviewed', mode: 'approve-for-me', instead: 'ask' }])
+    expect(calls('machines:runNoted')[0]!.run).toBe(calls('workspaces:began')[0]!.run)
+  }, 30_000)
+
+  test('of a Codex whose version could not be read, and whose requirements forbid Ask for approval too, names the mode chosen as the one refused', async () => {
+    scripted('codex', 'if [ $n -lt 1 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'approve-for-me' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: KEY, why: 'unreviewed', mode: 'approve-for-me', instead: 'ask' },
+      { id: KEY, why: 'refused', mode: 'approve-for-me', instead: 'read-only' },
+    ])
+  }, 30_000)
+
+  test('of a Codex whose requirements forbid the mode chosen, and the one below it, says which it runs in', async () => {
+    const args = scripted('codex', 'if [ $n -lt 2 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '0.170.0', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'full-access' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ outcome: 'ok' })
+    expect(args(2)).toContain('sandbox_mode="workspace-write"')
+    // The mode the person chose is the one named each time, whatever was tried between
+    expect(modesSaid()).toEqual([
+      { id: KEY, why: 'refused', mode: 'full-access', instead: 'approve-for-me' },
+      { id: KEY, why: 'refused', mode: 'full-access', instead: 'ask' },
+    ])
+  }, 30_000)
+
+  test('of a Claude Code that refuses Bypass Permissions as root says which mode it runs in, and the start after it says so before it begins', async () => {
+    const args = scripted('claude', AS_ROOT)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code', mode: 'bypassPermissions' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect([args(0), args(1)]).toEqual([expect.stringContaining('--permission-mode bypassPermissions'), expect.stringContaining('--permission-mode auto')])
+    const refused = { why: 'refused', mode: 'bypassPermissions', instead: 'auto' }
+    expect(modesSaid()).toEqual([{ id: claudeSessionFor(KEY), ...refused }])
+    // Known by now to be refused here, it is not tried again, and is said all the same
+    const next = 'wnext0000000000000002'
+    offer(startClick(folder, { id: 'start-2', key: next, harness: 'claude-code', mode: 'bypassPermissions' }))
+    await until(() => calls('workspaces:ended').length > 1, 20_000)
+    expect(args(2)).toContain('--permission-mode auto')
+    expect(modesSaid()[1]).toEqual({ id: claudeSessionFor(next), ...refused })
+  }, 30_000)
+
+  test('of a Claude Code that begins in Manual without a word, where Auto is not offered, says so, and the start after it asks for the mode below', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const session = claudeSessionFor(KEY)
+    const args = scripted('claude', `if [ $n = 0 ]; then ${inManual(folder, session)}; sleep 2; fi`)
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code', mode: 'auto' }))
+    // Said while the run goes on
+    await until(() => modesSaid().length > 0, 20_000)
+    expect(calls('workspaces:ended')).toEqual([])
+    expect(modesSaid()).toEqual([{ id: session, why: 'refused', mode: 'auto', instead: 'default' }])
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    offer(startClick(folder, { id: 'start-2', key: 'wnext0000000000000002', harness: 'claude-code', mode: 'auto' }))
+    await until(() => calls('workspaces:ended').length > 1, 20_000)
+    expect(args(1)).toContain('--permission-mode acceptEdits')
+    expect(modesSaid()[1]).toMatchObject({ why: 'refused', mode: 'auto', instead: 'acceptEdits' })
+  }, 40_000)
+
+  test('of Claude Code with one model, which begins in Manual where Auto was asked for, has Auto asked for all the same with another model', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const other = '11111111-2222-4333-8444-000000000005'
+    const args = scripted(
+      'claude',
+      `if [ $n = 0 ]; then ${inManual(folder, claudeSessionFor(KEY))}; fi`,
+      `if [ $n = 4 ]; then ${inManual(folder, other, `${WOKEN_MARK} …`)}; fi`,
+    )
+    await start('socket', CLAUDE_ONLY, () => noteConversation({ harness: 'claude-code', id: other }, folder))
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    const models = ['haiku', 'opus', undefined, 'haiku']
+    for (const [n, model] of models.entries()) {
+      offer(
+        startClick(folder, { id: `start-${n}`, key: n ? `wnext000000000000000${n}` : KEY, harness: 'claude-code', mode: 'auto', ...(model ? { model } : {}) }),
+      )
+      await until(() => calls('workspaces:ended').length > n, 20_000)
+    }
+    expect(models.map((_, n) => /--permission-mode (\S+)/.exec(args(n))?.[1])).toEqual(['auto', 'auto', 'auto', 'acceptEdits'])
+    // Said of the starts with that model alone
+    expect(modesSaid()).toEqual([
+      { id: claudeSessionFor(KEY), why: 'refused', mode: 'auto', instead: 'default' },
+      { id: claudeSessionFor('wnext0000000000000003'), why: 'refused', mode: 'auto', instead: 'acceptEdits' },
+    ])
+    // Nor is what is seen of a conversation It reopens, whose model It does not know, taken to hold for a start that names none
+    offer(typedTo('claude-code', other))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(modesSaid()[2]).toEqual({ id: other, why: 'refused', mode: 'auto', instead: 'default' })
+    offer(startClick(folder, { id: 'start-5', key: 'wnext0000000000000005', harness: 'claude-code', mode: 'auto' }))
+    await until(() => calls('workspaces:ended').length > 4, 20_000)
+    expect(args(5)).toContain('--permission-mode auto')
+    expect(modesSaid()).toHaveLength(3)
+  }, 60_000)
+
+  test('of a Claude Code that refuses Bypass Permissions as root, and then begins in Manual where Auto was asked for, names the mode chosen each time', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const session = claudeSessionFor(KEY)
+    scripted('claude', AS_ROOT, inManual(folder, session))
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code', mode: 'bypassPermissions' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'auto' },
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'default' },
+    ])
+  }, 30_000)
+
+  test('whose conversation is reopened in a mode two below the one chosen, by a Claude Code that refuses the first as root and gives Manual for the second, names the mode chosen each time', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const session = '11111111-2222-4333-8444-000000000005'
+    const args = scripted('claude', AS_ROOT, inManual(folder, session, `${WOKEN_MARK} …`))
+    stand.answer = (name) => (name === 'machines:runBegan' ? { stopped: false, mode: 'bypassPermissions' } : undefined)
+    await start('socket', CLAUDE_ONLY, () => noteConversation({ harness: 'claude-code', id: session }, folder))
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(typedTo('claude-code', session))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(args(1)).toContain('--permission-mode auto')
+    expect(modesSaid()).toEqual([
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'auto' },
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'default' },
+    ])
+  }, 30_000)
+
+  test('whose conversation is reopened by a Codex whose requirements forbid the mode chosen, and the one below it, names the mode chosen each time', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    scripted('codex', 'if [ $n -lt 2 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    stand.answer = (name) => (name === 'machines:runBegan' ? { stopped: false, mode: 'full-access' } : undefined)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '0.170.0', addon: 'connected' }] }, () =>
+      noteConversation({ harness: 'codex', id: 'thread-5' }, folder),
+    )
+    stand.closed.add('thread-5')
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(typedTo('codex', 'thread-5'))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: 'thread-5', why: 'refused', mode: 'full-access', instead: 'approve-for-me' },
+      { id: 'thread-5', why: 'refused', mode: 'full-access', instead: 'ask' },
+    ])
+  }, 30_000)
+
+  test('whose conversation is reopened by a Codex whose version could not be read, and whose requirements forbid Ask for approval too, names the mode chosen as the one refused', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    scripted('codex', 'if [ $n -lt 1 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    stand.answer = (name) => (name === 'machines:runBegan' ? { stopped: false, mode: 'approve-for-me' } : undefined)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', addon: 'connected' }] }, () =>
+      noteConversation({ harness: 'codex', id: 'thread-5' }, folder),
+    )
+    stand.closed.add('thread-5')
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(typedTo('codex', 'thread-5'))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: 'thread-5', why: 'unreviewed', mode: 'approve-for-me', instead: 'ask' },
+      { id: 'thread-5', why: 'refused', mode: 'approve-for-me', instead: 'read-only' },
+    ])
+  }, 30_000)
+
+  test('that runs in the mode chosen says nothing of its mode', async () => {
+    standInApp('codex')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '0.170.0', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'full-access' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([])
+  }, 30_000)
+
+  test('that its time limit ends is noted as cut off, so that its conversation is told so when it is next reopened', async () => {
+    stand.startQuiet = 300
+    standInApp('claude', 30)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ outcome: 'failed', failure: 'timed_out' })
+    expect(readJson(path.join(home, 'cut-off.json'))).toEqual([`claude-code:${claudeSessionFor(KEY)}`])
+  }, 30_000)
+
   test('in a folder that is not there yet is started there, the folder made with every folder above it that was missing', async () => {
     const app = standInApp('codex')
     const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
@@ -10379,6 +10651,52 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(stand.t3.stops.map((s) => s.thread)).toEqual(['thread-late'])
     expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run, outcome: 'stopped' })
   }, 90_000)
+
+  /** The journal of a connector that stopped after it handed a start over and before T3 Code was asked to launch its thread. */
+  const handedToT3 = (home: string) =>
+    writeFileSync(
+      path.join(home, 'journal.jsonl'),
+      [
+        { t: 2, event: 'start-began', id: 'start-1', workspace: KEY, run: 'run-1', harness: 'codex', via: 't3' },
+        { t: 3, event: 'start-handed', id: 'start-1' },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n'),
+    )
+
+  test('as a thread of T3 Code whose launch is asked for again, in a folder that is not named by a whole path, is ended as invalid, with nothing launched and no folder made', async () => {
+    const folder = `not-whole-${randomUUID()}`
+    // Were it made after all, it would be made where these tests run, and is taken away with the rest
+    made.push(path.resolve(folder))
+    stand.t3.running = true
+    const click = startClick(folder, { via: 't3' })
+    stand.answer = (name) => (name === 'delivery:get' ? { ...click, delivery: 'handed_off' } : undefined)
+    await start('socket', { wanted: ['codex'] }, handedToT3)
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run: 'run-1', outcome: 'failed', failure: 'invalid' })
+    expect(stand.t3.launches).toEqual([])
+    expect(existsSync(folder)).toBe(false)
+  }, 30_000)
+
+  test('as a thread of T3 Code whose launch is asked for again after It stopped is asked for with the model, the effort and the folder chosen, as it was the first time', async () => {
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(parent)
+    const folder = path.join(parent, 'trip')
+    stand.t3.running = true
+    const click = startClick(folder, { via: 't3', mode: 'ask', model: 'gpt-6.2-sol', effort: 'high' })
+    stand.answer = (name) => (name === 'delivery:get' ? { ...click, delivery: 'handed_off' } : undefined)
+    // Handed over, and never launched: the connector before this one stopped in between
+    await start('socket', { wanted: ['codex'] }, handedToT3)
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run: 'run-1', outcome: 'ok' })
+    expect(existsSync(folder)).toBe(true)
+    // And word for word what a start that was never cut short is launched with
+    offer(startClick(folder, { id: 'start-2', via: 't3', mode: 'ask', model: 'gpt-6.2-sol', effort: 'high' }))
+    await until(() => stand.t3.launches.length > 1, 20_000)
+    const [again, first] = stand.t3.launches.map(({ folderReady, ...said }) => ({ ...said, folderReady: typeof folderReady }))
+    expect(again).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high', folderReady: 'function' })
+    expect(again).toEqual(first)
+  }, 40_000)
 
   test('as a thread of T3 Code that T3 Code will not launch, or with no T3 Code running, is ended as failed with why', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))

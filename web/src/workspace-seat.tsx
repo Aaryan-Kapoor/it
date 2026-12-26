@@ -63,7 +63,8 @@ import {
   folderSaid,
   type MenuItem,
   menuFor,
-  modeLabel,
+  modeNote,
+  modeRan,
   remedyLabel,
   resumeCommand,
   type Said,
@@ -741,7 +742,8 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
-  const where = [w.machine.name ?? '', folderSaid(w.folder), modeLabel(w.harness, w.mode) ?? ''].filter(Boolean).map(theirs).join(' · ')
+  const note = modeNote(w.harness, w.note)
+  const where = [w.machine.name ?? '', folderSaid(w.folder), modeRan(w) ?? ''].filter(Boolean).map(theirs).join(' · ')
   return (
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${theirs(w.title)}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
@@ -764,6 +766,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
         </div>
         <StateStrip {...p} onStop={onStop} />
         <div className="ws-p-body" ref={body}>
+          {note && <p className="ws-note">{note}</p>}
           <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} onSend={p.allowed.type ? p.onSend : null} />
           {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
           {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
