@@ -1,5 +1,5 @@
 import { configDefaults, defineConfig } from 'vitest/config'
-import { ByTime } from './scripts/test-order.mjs'
+import { Aged, ByTime } from './scripts/test-order.mjs'
 
 // The longest file starts connectors and then mostly waits for them: on its own it uses a tenth of
 // one processor. So it is run in parts, every part a project that runs the same file and takes the
@@ -22,6 +22,13 @@ delete process.env.VITEST_MAX_WORKERS
 // test or a group of tests that cannot run on Windows says so itself.
 const windows = process.platform === 'win32'
 
+// Under Node 22 a WebSocket that is refused never says that it has closed, and the tests that
+// wait for that fail. It is said first, so that nobody looks for the cause in their own change.
+if (Number.parseInt(process.versions.node, 10) < 24)
+  console.warn(
+    `This is Node ${process.versions.node}. The tests are for Node 24, as CI runs them, and some of direct.test.ts and door.test.ts fail under an older one.`,
+  )
+
 // Where this machine keeps its settings is nothing to any test: each test that looks at such a
 // place makes a person's folder of its own and looks there. Left as the machine has it, a test
 // of the service's definition would look in the folder of whoever runs the tests, and could
@@ -40,6 +47,7 @@ const testTimeout = 30_000
 export default defineConfig({
   test: {
     sequence: { sequencer: ByTime },
+    ...(process.env.GITHUB_ACTIONS ? { reporters: ['default', 'github-actions', new Aged()] } : {}),
     projects: [
       { test: { name: 'backend', include: ['convex/**/*.test.ts'], environment: 'edge-runtime', testTimeout, server: { deps: { inline: ['convex-test'] } } } },
       { test: { name: 'dom', include: ['web/**/*.test.ts', 'packages/runtime/**/*.test.ts'], environment: 'jsdom', testTimeout } },
