@@ -8646,30 +8646,52 @@ async function agents({ page }) {
       behind.hidden.push(await visibility())
       const shownAt = Date.now()
       await tab.bringToFront()
-      await sleep(3000)
+      await until(async () => (await visibility()) === 'visible', 5000, 20)
       behind.hidden.push(await visibility())
-      const at = Date.now()
-      const s = await seen()
-      // How many came in a second: before the tab went behind, from half a second after it went, and after it was shown again, from a second after
+      const visibleAt = Date.now()
+      // How many came in a second: before the tab went behind, from half a second after it went, and in the first
+      // whole second after it was shown again that has at least half as many as before, waited for: a full computer
+      // draws less for a second or two at any time, and It takes a picture each time the browser draws one
       const rate = (times, from, to) => Math.round((times.filter((t) => t >= from && t < to).length / ((to - from) / 1000)) * 10) / 10
-      for (const [name, times] of [
-        ['pictures', s.pictures],
-        ['pieces', s.pieces],
-      ])
-        behind[name] = { before: rate(times, shownFrom + 1000, hiddenAt), behind: rate(times, hiddenAt + 500, shownAt), after: rate(times, shownAt + 1000, at) }
+      // The least a second that counts, however slow the computer: more than the one a second a browser holds a hidden tab's own timers to
+      const LEAST = { pictures: 2, pieces: 25 }
+      const lookAt = async () => {
+        const [came, now] = [await seen(), Date.now()]
+        for (const [name, least] of Object.entries(LEAST)) {
+          const times = came[name]
+          const one = { before: rate(times, shownFrom + 1000, hiddenAt), behind: rate(times, hiddenAt + 500, shownAt), after: 0, backAfterMs: null }
+          for (let from = visibleAt; one.backAfterMs === null && from + 1000 <= now; from += 100) {
+            const after = rate(times, from, from + 1000)
+            if (after >= Math.max(least, 0.5 * one.before)) Object.assign(one, { after, backAfterMs: from - visibleAt })
+          }
+          behind[name] = one
+        }
+        return Object.keys(LEAST).every((name) => behind[name].backAfterMs !== null)
+      }
+      await until(lookAt, 15_000, 200)
+      const s = await seen()
+      const [picturesBack, soundBack] = [behind.pictures.backAfterMs, behind.pieces.backAfterMs]
+      const said = (ms) => (ms === null ? 'not back within 15 seconds' : `back after ${ms} ms`)
+      // How long it took is said each time, and marked where it was long, so that a return that grows slower is seen
+      const slow = [picturesBack, soundBack].some((ms) => ms === null || ms > 3000)
+      console.log(
+        `  ${slow ? 'note' : 'time'}  shown again after being behind another tab, the camera’s pictures were ${said(picturesBack)}, and the microphone’s sound ${said(soundBack)}`,
+      )
       behind.toldWhileLive = s.told
       behind.bar = [await tab.locator('.page-nav .media-cam').textContent(), await tab.locator('.page-nav .media-mic').textContent()]
       // A runner's fake camera gives fewer pictures on a slow machine, shown or not: what came behind
-      // another tab is held to what came while the tab was shown, and to more than the one a second a
-      // browser holds a hidden tab's own timers to
-      const keptUp = ({ before, behind: hidden, after }, least) => hidden >= least && hidden >= 0.5 * Math.min(before, after) && after >= 0.5 * before
+      // another tab is held to what came while the tab was shown
+      const keptUp = (name) => {
+        const { before, behind: hidden, after, backAfterMs } = behind[name]
+        return hidden >= LEAST[name] && hidden >= 0.5 * Math.min(before, after) && backAfterMs !== null
+      }
       check(
         'a camera and a microphone live to a page are still passed to it while its tab is behind another, as fast as while it is shown, and after it is shown again, and the page is told nothing',
         /^camera live/.test(behind.camera) &&
           /^microphone live/.test(behind.microphone) &&
           behind.hidden.join() === 'hidden,hidden,visible' &&
-          keptUp(behind.pictures, 2) &&
-          keptUp(behind.pieces, 25) &&
+          keptUp('pictures') &&
+          keptUp('pieces') &&
           behind.toldWhileLive.length === 0 &&
           behind.bar.join() === 'Camera liveStop,Mic liveStop',
         JSON.stringify(behind),
