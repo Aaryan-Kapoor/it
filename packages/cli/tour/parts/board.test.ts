@@ -640,4 +640,68 @@ describe.skipIf('Bun' in globalThis || !existsSync(chromium.executablePath()))('
       }
     },
   )
+  test.each([
+    [1366, 768],
+    [390, 844],
+  ])('writes under the finger, and has the marker in the hand, while the page still slides in on a %i by %i screen', async (width, height) => {
+    const browser = await chromium.launch({ timeout: 0 })
+    try {
+      const tab = await browser.newPage({ viewport: { width, height } })
+      await tab.setContent(tourPage('start', {}, 'Claude Code').html.replace('<head>', () => `<head><script>${IT}</script>`))
+      // The slide is held at its first moment, so that it is under way however slow the computer is
+      const slides = await tab.evaluate(() => {
+        document.getElementById('next')!.click()
+        const all = document.querySelector('[data-part="board"]')!.getAnimations()
+        const w = window as any
+        w.slide = (on: boolean) => {
+          for (const a of all) {
+            if (on) a.currentTime = 0
+            if (on) a.pause()
+            else a.finish()
+          }
+          return document.getElementById('board-pen')!.getBoundingClientRect().top
+        }
+        w.slide(true)
+        return all.length
+      })
+      expect(slides).toBe(1)
+      const slot = (await tab.locator('#board-slot rect').boundingBox())!
+      const [x, y] = [Math.round(slot.x + slot.width * 0.2), Math.round(slot.y + slot.height * 0.5)]
+      await tab.locator('[data-tool="red"]').click()
+      // The mouse is over the board as it slides, and moves on once the board is at rest
+      await tab.mouse.move(x - 10, y)
+      await tab.evaluate(() => (window as any).slide(false))
+      await tab.mouse.move(x, y)
+      const tip = await tab.evaluate(() => {
+        const r = document.getElementById('board-held')!.getBoundingClientRect()
+        return [r.left, r.top]
+      })
+      // A level line is begun as the board slides, and goes on once it is at rest
+      const before = await tab.evaluate(() => (window as any).slide(true))
+      await tab.mouse.down()
+      await tab.mouse.move(x + slot.width * 0.2, y, { steps: 4 })
+      const slid = before - (await tab.evaluate(() => (window as any).slide(false)))
+      await tab.mouse.move(x + slot.width * 0.6, y, { steps: 8 })
+      await tab.mouse.up()
+      expect(slid).toBeCloseTo(8, 1)
+      const ink = await tab.evaluate(
+        (points) => {
+          const c = document.getElementById('board-ink') as HTMLCanvasElement
+          const r = c.getBoundingClientRect()
+          return points.map(([px, py]) => [
+            ...c.getContext('2d')!.getImageData(Math.round(((px! - r.left) * c.width) / r.width), Math.round(((py! - r.top) * c.height) / r.height), 1, 1).data,
+          ])
+        },
+        // What was written stays where it is on the board, and so has slid with it. The rest is where the mouse went
+        [
+          [x + slot.width * 0.1, y - slid],
+          [x + slot.width * 0.5, y],
+        ],
+      )
+      const red = [210, 55, 44, 255]
+      expect({ tip: tip.map(Math.round), ink }).toEqual({ tip: [x, y], ink: [red, red] })
+    } finally {
+      await browser.close()
+    }
+  })
 })
