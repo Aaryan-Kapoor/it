@@ -144,7 +144,7 @@ function DisplayItem({
   awake?: boolean
 }) {
   const { act, refused, forget: forgetRefusal } = useAct()
-  const [ask, asking] = useAsk()
+  const [ask, asking] = useAsk({ paired: d.paired, along })
   const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const allowAgents = useMutation(api.displays.allowAgents)
@@ -255,19 +255,19 @@ function DisplayItem({
             aria-label={`Forget ${theirs(d.name)}`}
             onClick={() => {
               // What becomes of its place in the list is said as well: ending its pairing, under Paired browsers, asks nearly the same and leaves it there
-              const said = [
+              const said = (now: { paired?: boolean; along: string }) => [
                 here
                   ? 'This browser is signed out, and has to be paired again before it can be used.'
-                  : d.paired === false
+                  : now.paired === false
                     ? 'Its browser is no longer paired, so nothing is open on it.'
                     : 'Its browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
                 'The display leaves this list, and its name and its settings go with it.',
-                along,
+                now.along,
               ]
               const title = here ? 'Forget this display?' : `Forget “${theirs(d.name)}”?`
               void ask({
                 title,
-                said: said.filter(Boolean).join(' '),
+                said,
                 act: 'Forget',
                 danger: true,
                 now: {

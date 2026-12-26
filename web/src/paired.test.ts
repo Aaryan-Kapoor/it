@@ -268,6 +268,77 @@ describe('the paired browsers on the Displays page', () => {
   })
 })
 
+describe('what a question says while it stands open', () => {
+  const lede = () => document.querySelector('.modal-panel.asking .modal-lede')!
+  const sentences = () => [...lede().querySelectorAll('span')]
+  const cancel = () =>
+    act(async () => [...document.querySelectorAll<HTMLButtonElement>('.modal-actions button')].find((b) => b.textContent === 'Cancel')!.click())
+
+  test('before a browser is ended, how many go with it follows the list, and its last words stay where the browser is ended elsewhere meanwhile', async () => {
+    const { PairedBrowsers } = await import('./paired')
+    const now = async (list: unknown[]) => {
+      watched = { 'sessions:list': list }
+      await act(async () => root.render(createElement(PairedBrowsers)))
+    }
+    const letIn = (browsers: string[], machines: string[]) => [SESSIONS[0], SESSIONS[1], { ...SESSIONS[2]!, along: { browsers, machines } }]
+    await show(createElement(PairedBrowsers))
+    await now(letIn(['session-4'], []))
+    await act(async () => button('End', rows()[2])!.click())
+    expect(lede().textContent).toMatch(/ usually at once\. 1 paired browser came from it, and is ended with it\.$/)
+    // Of a list that says the same again, nothing is written anew, so that nothing is said aloud again
+    const written: MutationRecord[] = []
+    const watching = new MutationObserver((all) => void written.push(...all))
+    watching.observe(lede(), { childList: true, characterData: true, subtree: true })
+    await now(letIn(['session-4'], []))
+    expect(written).toEqual([])
+    // A machine joins: that sentence alone is another, in a place whose changes are said aloud
+    await now(letIn(['session-4'], ['machine-2']))
+    expect(lede().textContent).toMatch(/ usually at once\. 1 paired browser and 1 machine came from it, and are ended with it\.$/)
+    expect(lede().getAttribute('aria-live')).toBe('polite')
+    expect([...new Set(written.map((w) => w.target.parentElement?.closest('span')))]).toEqual([sentences().at(-1)])
+    watching.disconnect()
+    const last = lede().textContent
+    await now([SESSIONS[0], SESSIONS[1]])
+    expect(lede().textContent).toBe(last)
+    await cancel()
+    expect(document.querySelector('.modal-panel')).toBeNull()
+    expect(calls).toEqual([])
+  })
+
+  test('nor does “End all others” name fewer than it ends', async () => {
+    const { PairedBrowsers } = await import('./paired')
+    const now = async (list: unknown[]) => {
+      watched = { 'sessions:list': list }
+      await act(async () => root.render(createElement(PairedBrowsers)))
+    }
+    await show(createElement(PairedBrowsers))
+    await now([SESSIONS[0], SESSIONS[1]])
+    await act(async () => button('End all others')!.click())
+    expect(lede().textContent).toBe('The 1 paired browser besides this one is signed out at once, and each has to be paired again before it can be used.')
+    await now([SESSIONS[0], SESSIONS[1], { ...SESSIONS[2]!, along: { browsers: [], machines: ['machine-2'] } }])
+    const both =
+      'The 2 paired browsers besides this one are signed out at once, and each has to be paired again before it can be used. 1 machine that came from them is ended with them.'
+    expect(lede().textContent).toBe(both)
+    await now([SESSIONS[0]])
+    expect(lede().textContent).toBe(both)
+    await cancel()
+  })
+
+  test('and nor does revoking a machine', async () => {
+    const { RevokeMachine } = await import('./paired')
+    const m = (descendants: { browsers: number; mine: boolean; machines: number }) =>
+      createElement(RevokeMachine, { m: { id: 'machine-2', name: 'the server', descendants } })
+    await show(m({ browsers: 0, mine: false, machines: 0 }))
+    await act(async () => button('Revoke')!.click())
+    expect(lede().textContent).not.toContain('came from it')
+    await act(async () => root.render(m({ browsers: 1, mine: false, machines: 1 })))
+    expect(lede().textContent).toContain(
+      'may still finish. 1 paired browser and 1 machine came from it, and are ended with it. To use it again, run it logout on it',
+    )
+    await cancel()
+  })
+})
+
 describe('revoking a machine', () => {
   const MACHINE = { id: 'machine-2', name: 'the server', runsIt: false, descendants: { browsers: 0, mine: false, machines: 0 } }
   const revoking = async (m: typeof MACHINE) => {

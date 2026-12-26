@@ -295,6 +295,24 @@ describe('what each kind of session is offered', () => {
     expect(calls).toEqual([])
   })
 
+  test('and what is said of that follows the lists for as long as the question is open', async () => {
+    const row = { role: 'owner', pairedAt: 0, lastSeenAt: 0, invitedBy: null }
+    const list = (along: { browsers: string[]; machines: string[] }) => [
+      { ...row, id: 'session-1', mine: true, displays: [{ id: 'display-1', name: 'Chrome on Linux' }], along: { browsers: [], machines: [] } },
+      { ...row, id: 'session-2', mine: false, displays: [{ id: 'display-2', name: 'Kitchen TV' }], along },
+    ]
+    watched['sessions:list'] = list({ browsers: [], machines: [] })
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Forget Kitchen TV"]')!.click())
+    expect(question()).toMatch(/its settings go with it\.$/)
+    watched['sessions:list'] = list({ browsers: ['session-3'], machines: ['machine-2'] })
+    await act(async () => root.render(createElement(Displays, { thisDisplay: 'display-1' })))
+    expect(question()).toMatch(/its settings go with it\. 1 paired browser and 1 machine came from it, and are ended with it\.$/)
+    await answer(false)
+    expect(calls).toEqual([])
+  })
+
   test('and what a browser that signed itself out let in, which goes when the display it was is forgotten', async () => {
     watched['displays:list'] = [
       { ...DISPLAYS[0]!, paired: true },
