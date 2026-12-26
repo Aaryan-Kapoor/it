@@ -6,7 +6,7 @@
 // on ports of this file's own. Nothing here reaches a remote, but for the one test that runs
 // only on Windows, which fetches the program from its release where CI has not put one on the
 // machine.
-import { type ChildProcess, execFileSync, type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, execFile, execFileSync, type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -30,6 +30,7 @@ import http from 'node:http'
 import type net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { PORTS } from '@it/protocol'
 import { build, type Plugin } from 'esbuild'
 import { zipSync } from 'fflate'
@@ -244,12 +245,14 @@ async function between(
   lost: (path: string, body: string, answer: string) => boolean = () => false,
   slow: (path: string) => number = () => 0,
 ) {
+  /** When whoever asked gave up on each request that is never answered. */
+  const givenUp: number[] = []
   const server = http.createServer((req, res) => {
     const pieces: Buffer[] = []
     req.on('data', (piece: Buffer) => pieces.push(piece))
     req.on('end', async () => {
       const wait = slow(req.url ?? '')
-      if (wait === Number.POSITIVE_INFINITY) return
+      if (wait === Number.POSITIVE_INFINITY) return void res.once('close', () => givenUp.push(Date.now()))
       if (wait > 0) await pause(wait)
       const body = Buffer.concat(pieces)
       const passed = http.request(
@@ -281,6 +284,7 @@ async function between(
     await pause(50)
   }
   return {
+    givenUp,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve())
@@ -822,7 +826,8 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     // `gone`, the service is killed in the moment after it started the backend program, before
     // it has noted anything of it; `no-note`, the disk has no room for the lock's note from
     // the moment the program is started; `no-links`, the disk cannot give a file a second name;
-    // `kill-refused`, the system refuses to end the backend program. With `HIDDEN`, the system
+    // `kill-refused`, the system refuses to end the backend program, and the half minute it is
+    // given to be gone is a moment. With `HIDDEN`, the system
     // keeps this account from reading what the process of that number was started with, and
     // with `HIDDEN_OF` it says that the process is the account's of that number. On this
     // system no PowerShell is to be had: asked to list what runs, it says what `POWERSHELL_SAYS`
@@ -879,6 +884,13 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
                     if (process.env.FAULT === 'gone') process.kill(process.pid, 'SIGKILL')
                     if (process.env.FAULT === 'kill-refused')
                       child.kill = () => {
+                        // The time it is then given to be gone is said, and is over a moment later
+                        const later = globalThis.setTimeout
+                        globalThis.setTimeout = (done, ms, ...rest) => {
+                          globalThis.setTimeout = later
+                          console.log('GIVEN ' + ms)
+                          return later(done, Math.min(ms, 500), ...rest)
+                        }
                         child.emit('error', Object.assign(new Error('refused'), { code: 'EPERM' }))
                         return false
                       }
@@ -1540,8 +1552,11 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
 
   test('what Windows lists is taken for the whole list only when it ends as It asked and shows this very program, and a program of the backend program’s name whose command line Windows keeps back is passed over only where it is another account’s', async () => {
     const config = makeConfig()
-    const listed = (says: string[], next?: string[]) =>
-      execFileSync(process.execPath, [listing], {
+    // Each list is read by a program of its own, and none has to do with another: six are read at a time
+    const lists: { gives: string; says: string[]; next?: string[] }[] = []
+    const reads = (gives: string, says: string[], next?: string[]) => void lists.push({ gives, says, next })
+    const listed = async ({ says, next }: (typeof lists)[number]) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [listing], {
         env: {
           PATH: process.env.PATH,
           IT_HOME: folder,
@@ -1551,47 +1566,53 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
           POWERSHELL_SAYS: says.join('\r\n'),
           ...(next ? { POWERSHELL_SAYS_NEXT: next.join('\r\n') } : {}),
         },
-        encoding: 'utf8',
-      }).trim()
+      })
+      return stdout.trim()
+    }
     const coded = (line: string) => Buffer.from(line).toString('base64')
     const backend = `seen 4242 ${coded(`"${program}" --port 1 --instance-name ${instanceName(config.instanceSecret)} --instance-secret x "${database()}"`)}`
     const another = `seen 4343 ${coded(`"${program}" --port 1 --instance-name it-000000000000 --instance-secret x "${path.join(scratch, 'backend', 'db.sqlite3')}"`)}`
-    expect(listed(['self', 'end'])).toBe('[]')
-    expect(listed(['self', another, backend, 'end'])).toBe('[4242]')
+    reads('[]', ['self', 'end'])
+    reads('[4242]', ['self', another, backend, 'end'])
     // A command line too long to be the name of any file is read like any other
     const long = `seen 4747 ${coded(`/bin/sh -c "echo ${'a long line '.repeat(500)}" --instance-name it-000000000000 /nowhere/backend/db.sqlite3`)}`
-    expect(listed(['self', long, backend, 'end'])).toBe('[4242]')
+    reads('[4242]', ['self', long, backend, 'end'])
     // It is known by this folder's database under whatever name. One that only runs under this folder's name, on a database that is nowhere
     // to be found, may be this folder's from when it was called something else, or a copy's: it is asked nothing, and nothing is started beside it
     const remade = `seen 4444 ${coded(`"${program}" --instance-name it-000000000000 "${database()}"`)}`
     const renamed = `seen 4545 ${coded(`C:\\it\\convex-local-backend.exe --instance-name ${instanceName(config.instanceSecret)} --instance-secret x "C:\\Users\\A person\\.it\\backend\\db.sqlite3"`)}`
-    expect(listed(['self', remade, 'end'])).toBe('[4444]')
-    expect(listed(['self', remade, renamed, 'end'])).toBe('ERROR still_running')
+    reads('[4444]', ['self', remade, 'end'])
+    reads('ERROR still_running', ['self', remade, renamed, 'end'])
     // The same goes for one under this folder's name that was started on a database that is there and is not this folder's, as a copy's is
     mkdirSync(path.join(scratch, 'a copy', 'backend'), { recursive: true })
     writeFileSync(path.join(scratch, 'a copy', 'backend', 'db.sqlite3'), 'another database')
     const copy = `seen 4646 ${coded(`"${program}" --instance-name ${instanceName(config.instanceSecret)} "${path.join(scratch, 'a copy', 'backend', 'db.sqlite3')}"`)}`
-    expect(listed(['self', copy, 'end'])).toBe('ERROR still_running')
+    reads('ERROR still_running', ['self', copy, 'end'])
     // Cut short, or without this very program in it, it is no list to go by
-    expect(listed(['self', backend])).toBe('ERROR cannot_list_processes')
-    expect(listed([backend, 'end'])).toBe('ERROR cannot_list_processes')
-    expect(listed([])).toBe('ERROR cannot_list_processes')
+    reads('ERROR cannot_list_processes', ['self', backend])
+    reads('ERROR cannot_list_processes', [backend, 'end'])
+    reads('ERROR cannot_list_processes', [])
     // A program named as the backend program is, of which Windows will not say what it was started with
-    expect(listed(['self', backend, 'unseen 77 other 1', 'unseen 78 other 0', 'unseen 79 unknown 0', 'end'])).toBe('[4242]')
-    expect(listed(['self', backend, 'unseen 77 mine 0', 'end'])).toBe('ERROR cannot_list_processes')
-    expect(listed(['self', backend, 'unseen 77 mine 1', 'end'])).toBe('ERROR cannot_list_processes')
-    expect(listed(['self', 'unseen 77 unknown 1', 'end'])).toBe('ERROR cannot_list_processes')
+    reads('[4242]', ['self', backend, 'unseen 77 other 1', 'unseen 78 other 0', 'unseen 79 unknown 0', 'end'])
+    reads('ERROR cannot_list_processes', ['self', backend, 'unseen 77 mine 0', 'end'])
+    reads('ERROR cannot_list_processes', ['self', backend, 'unseen 77 mine 1', 'end'])
+    reads('ERROR cannot_list_processes', ['self', 'unseen 77 unknown 1', 'end'])
     // One that is so only for the moment it takes to end is gone when Windows is asked again
-    expect(listed(['self', backend, 'unseen 77 mine 1', 'end'], ['self', backend, 'end'])).toBe('[4242]')
+    reads('[4242]', ['self', backend, 'unseen 77 mine 1', 'end'], ['self', backend, 'end'])
+    expect(lists).toHaveLength(14)
+    while (lists.length) {
+      const some = lists.splice(0, 6)
+      expect(await Promise.all(some.map(async (one) => [one.says, await listed(one)]))).toEqual(some.map(({ says, gives }) => [says, gives]))
+    }
   }, 180_000)
 
   test('a list of what runs that Windows does not give is asked for again, three times in all, and nothing is started on the folder until one is given whole', async () => {
     const config = makeConfig()
     const coded = (line: string) => Buffer.from(line).toString('base64')
     const backend = `seen 4242 ${coded(`"${program}" --port 1 --instance-name ${instanceName(config.instanceSecret)} --instance-secret x "${database()}"`)}`
-    const asked = (fails: string[]) => {
+    const asked = async (fails: string[]) => {
       const log = path.join(scratch, `powershell-${randomBytes(4).toString('hex')}.log`)
-      const ran = spawnSync(process.execPath, [listing], {
+      const ran = await promisify(execFile)(process.execPath, [listing], {
         env: {
           PATH: process.env.PATH,
           IT_HOME: folder,
@@ -1602,7 +1623,6 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
           POWERSHELL_FAILS: fails.join(','),
           POWERSHELL_LOG: log,
         },
-        encoding: 'utf8',
       })
       const calls = existsSync(log)
         ? readFileSync(log, 'utf8')
@@ -1612,11 +1632,18 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
         : []
       return { found: ran.stdout.trim(), said: ran.stderr.trim().split('\n').filter(Boolean), calls }
     }
+    type Asked = Awaited<ReturnType<typeof asked>>
+    // Each asking is a program of its own, with a log of its own, so they wait their moments out at the same time
+    const refusals = [
+      ['timeout', 'cut', 'exit'],
+      ['exit', 'exit', 'timeout'],
+      ['cut', 'cut', 'cut'],
+      ['exit', 'missing', 'missing'],
+    ]
+    const [first, once, ...refusedOf] = (await Promise.all([[], ['timeout'], ...refusals].map(asked))) as [Asked, Asked, ...Asked[]]
     // Given whole the first time: asked once, given a minute, and nothing waited for
-    const first = asked([])
     expect([first.found, first.said, first.calls.map(([, within]) => within)]).toEqual(['[4242]', [], [60_000]])
     // Not given once, it is asked for again a moment later, and the list it then gives is gone by
-    const once = asked(['timeout'])
     expect([once.found, once.said]).toEqual([
       '[4242]',
       ['SAID backend: the list of what runs on this machine could not be had (timed_out, try 1 of 3), and is asked for again'],
@@ -1625,14 +1652,10 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     expect(once.calls[1]![0]! - once.calls[0]![0]!).toBeGreaterThanOrEqual(1_400)
     // Not given three times, whether it ran out of time, ended with a code, came without its last word or could not be started: nothing is started, and why is said in a code
     const codeOf = (fault: string) => ({ timeout: 'timed_out', exit: 'exit_5', cut: 'unreadable', missing: 'ENOENT' })[fault]
-    for (const fails of [
-      ['timeout', 'cut', 'exit'],
-      ['exit', 'exit', 'timeout'],
-      ['cut', 'cut', 'cut'],
-      ['exit', 'missing', 'missing'],
-    ]) {
+    expect(refusedOf).toHaveLength(refusals.length)
+    for (const [n, fails] of refusals.entries()) {
       const why = codeOf(fails[2]!)
-      const refused = asked(fails)
+      const refused = refusedOf[n]!
       expect(refused.found).toBe('ERROR cannot_list_processes')
       expect(refused.calls).toHaveLength(3)
       expect(refused.said).toEqual([
@@ -1674,9 +1697,10 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     first.child.kill('SIGTERM')
     expect(await first.ended).toBe(0)
     // It could not be asked, having no console, and Windows was then asked to end it, which it refused
-    expect(first.lines().slice(-3)).toEqual([
+    expect(first.lines().slice(-4)).toEqual([
       'READY',
       `backend: could not be asked to stop, and Windows is asked to end it (pid ${pid}, no_console)`,
+      'GIVEN 30000',
       `backend: could not be ended, and is left running (pid ${pid})`,
     ])
     // At no point does the log say that the program ended, went or stopped, since it did not
@@ -3195,13 +3219,31 @@ describe.skipIf(!program || windows)('a newer backend program, and newer functio
     await (await start(config)).stop()
     expect(said).toEqual([expect.stringMatching(/^backend: started/), 'backend: stopped'])
     expect(copies()).toEqual([copy])
-    // With a second of the time left, the copy is there when the service starts, and goes while it runs
-    ranFor(HELD_MS - 1000)
+    // With a minute of the time left, the copy is there when the service starts, and goes while it runs. Its running is
+    // counted every fifteen seconds. Here the test counts it, by a clock it moves: ten seconds too soon, and past the time
+    ranFor(HELD_MS - 60_000)
     said = []
-    backend = await start(config)
-    expect(copies()).toEqual([copy])
-    expect(await until(() => copies().length === 0, 60_000)).toBe(true)
-    expect(said).toEqual([expect.stringMatching(/^backend: started/), GONE])
+    const real = performance.now.bind(performance)
+    let moved = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + moved)
+    const every = vi.spyOn(globalThis, 'setInterval')
+    try {
+      backend = await start(config)
+      const counts = every.mock.calls.filter(([, ms]) => ms === 15_000).map(([count]) => count as () => void)
+      expect(counts).toHaveLength(1)
+      moved = 50_000
+      counts[0]!()
+      expect(copies()).toEqual([copy])
+      expect(ran()).toBeGreaterThanOrEqual(HELD_MS - 10_000)
+      expect(ran()).toBeLessThan(HELD_MS)
+      moved += 10_000
+      counts[0]!()
+      expect(copies()).toEqual([])
+      expect(said).toEqual([expect.stringMatching(/^backend: started/), GONE])
+    } finally {
+      every.mockRestore()
+      clock.mockRestore()
+    }
     await backend.stop()
     // A copy made from then on holds nothing of what was erased, and does not say that it does
     noted({ release: 'precompiled-2026-01-15-0000000' })
@@ -4730,14 +4772,23 @@ describe('whether the functions answer in the backend', () => {
   }
   const health = (res: http.ServerResponse) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"it":true}')
 
-  test('a backend that is slow over its first answer, slower than a few seconds, is taken to have them', async () => {
+  /** Whether a backend that is slow over its first answer, slower than a few seconds, is taken to have them. */
+  const slowOverTheFirst = async () => {
     const slow = await site((_, res) => void setTimeout(() => health(res), 7000))
     try {
-      expect(await loaded(slow.at)).toBe(true)
+      return await loaded(slow.at)
     } finally {
       await slow.close()
     }
-  }, 60_000)
+  }
+  // Where the real program is started below, those seconds are waited for once, at the same time as the program's
+  test.skipIf(program && !windows)(
+    'a backend that is slow over its first answer, slower than a few seconds, is taken to have them',
+    async () => {
+      expect(await slowOverTheFirst()).toBe(true)
+    },
+    60_000,
+  )
 
   test('a backend that answers with a fault of its own, or will not take the connection, is asked again', async () => {
     const faulty = await site((asked, res) => (asked < 3 ? res.writeHead(503).end() : health(res)))
@@ -4826,7 +4877,7 @@ describe('whether the functions answer in the backend', () => {
   // The real program, whose second port is reached through something in between that holds back
   // the answers of `/health` as the test says. The program listens there at another port.
   describe.skipIf(!program || windows)('as the backend is started again', () => {
-    const behind = async (slow: number) => {
+    const behind = async (slow: () => number, lost?: (path: string) => boolean) => {
       const config = makeConfig()
       await (await start(config)).stop()
       const other = await ports.next()
@@ -4834,16 +4885,17 @@ describe('whether the functions answer in the backend', () => {
         `for a do shift; if [ "$prev" = --site-proxy-port ]; then set -- "$@" ${other}; else set -- "$@" "$a"; fi; prev=$a; done`,
       )
       const site = new URL(backendAt(config.port).site).port
-      const held = await between(Number(site), other, undefined, (asked) => (asked.startsWith('/health') ? slow : 0))
+      const held = await between(Number(site), other, lost, (asked) => (asked.startsWith('/health') ? slow() : 0))
       said = []
       return { config, held }
     }
 
     test('loads nothing where the first answer is slower than a few seconds', async () => {
-      const { held } = await behind(7000)
+      const { held } = await behind(() => 7000)
       try {
         const began = Date.now()
-        const again = await start(readConfig()!)
+        const [again, taken] = await Promise.all([start(readConfig()!), slowOverTheFirst()])
+        expect(taken).toBe(true)
         expect(said).toEqual([expect.stringMatching(/^backend: started/)])
         expect(Date.now() - began).toBeGreaterThanOrEqual(7000)
         await again.stop()
@@ -4853,15 +4905,32 @@ describe('whether the functions answer in the backend', () => {
     }, 180_000)
 
     test('loads them again, as it always did, where no answer comes', async () => {
-      const { config, held } = await behind(Number.POSITIVE_INFINITY)
+      // The first request is dropped, and by the clock all but a second of the time is then over.
+      // The next is never answered, so what is left of the time is really waited for.
+      const real = Date.now
+      let moved = 0
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + moved)
+      let asked = 0
+      const { config, held } = await behind(
+        () => (++asked > 1 ? Number.POSITIVE_INFINITY : 0),
+        (where) => {
+          if (!where.startsWith('/health')) return false
+          moved = HEALTH_MS - 1000
+          return true
+        },
+      )
       try {
         const began = Date.now()
         const again = await start(readConfig()!)
         expect(said).toEqual([expect.stringMatching(/^backend: started/), `backend: functions loaded (${FUNCTIONS_HASH.slice(0, 12)})`])
-        expect(Date.now() - began).toBeGreaterThanOrEqual(HEALTH_MS)
+        // It was asked once more in the last second, and was given up on when the thirty seconds were over and no sooner
+        expect([HEALTH_MS, asked, held.givenUp.length]).toEqual([30_000, 2, 1])
+        expect(held.givenUp[0]! - began).toBeGreaterThanOrEqual(30_000)
+        expect(held.givenUp[0]! - began).toBeLessThan(45_000)
         expect(note()).toMatchObject({ functions: FUNCTIONS_HASH, port: config.port })
         await again.stop()
       } finally {
+        clock.mockRestore()
         await held.close()
       }
     }, 180_000)

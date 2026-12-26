@@ -970,6 +970,11 @@ const elsewhere = (to: URL) => (to.protocol === 'http:' || to.protocol === 'http
 /** The targets that name the frame a link is in, or one around it: `_parent` and `_top` are refused to a page, which cannot move the tab it is shown in. */
 const IN_PLACE = new Set(['', '_self', '_parent', '_top'])
 /**
+ * The page's `<base>` elements as they are whenever this is read. The browser keeps the list, so that
+ * a page of many links is not searched to its end for each of them.
+ */
+const bases = document.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'base')
+/**
  * The target a link or a form is followed in, as the browser takes it: its own, or else the page's
  * `<base target>`, as it is written. The browser trims nothing from a name, and compares the
  * keywords alone without regard to case: ` inside ` is no frame's name `inside`, and ` _self ` is
@@ -977,7 +982,9 @@ const IN_PLACE = new Set(['', '_self', '_parent', '_top'])
  * browser takes it.
  */
 function targetOf(el: Element): string {
-  const said = el.hasAttribute('target') ? el.getAttribute('target') : document.querySelector('base[target]')?.getAttribute('target')
+  let said = el.getAttribute('target')
+  // The first that has a target, whatever stands before it
+  for (let n = 0; said === null && bases[n]; n++) said = bases[n]!.getAttribute('target')
   const target = said ?? ''
   return /[\t\n\r]/.test(target) && target.includes('<') ? '_blank' : target
 }
@@ -1055,8 +1062,8 @@ const put = (el: Element, name: string, value: string | null) => (value === null
 function guide(el: Element): void {
   if (!isLink(el)) return
   const to = leadsTo(el)
-  const target = targetOf(el)
   if (to && elsewhere(to)) {
+    const target = targetOf(el)
     if (target.toLowerCase() !== '_blank' && !namesAFrame(target)) {
       pageSaid.set(el, { target: el.getAttribute('target'), rel: pageSaid.get(el)?.rel ?? el.getAttribute('rel') })
       setAttr.call(el, 'target', '_blank')

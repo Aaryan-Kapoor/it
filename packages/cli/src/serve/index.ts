@@ -5,7 +5,7 @@ import { existsSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { contentPort } from '@it/protocol'
-import { connectorHeld, runConnector } from '../connector'
+import { connectorGone, connectorHeld, runConnector } from '../connector'
 import { eraseDeliveryRecovery } from '../delivery-recovery'
 import { beginRun, endRun, serviceCrashed, serviceNow, step, systemCodeOf } from '../failing'
 import { direct, elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, stallsSaid, tookSaid, why, writePrivate } from '../lib'
@@ -900,8 +900,16 @@ async function keptDoor(
   }
 }
 
-/** How long a service the launcher started waits before it looks again at whether another connector still holds this folder: longer each time, up to the last. */
-const HELD_WAITS = [30_000, 60_000, 120_000, 300_000] as const
+/**
+ * How often a service the launcher started looks at whether another connector still holds this
+ * folder. Most often the other is one that is stopping, as when an update started both, and It
+ * runs again only once this one has seen it go: so for the first two minutes it looks every
+ * second, by what costs nothing (`connectorGone`), and at every thirtieth look in full.
+ */
+const HELD_SOON = { everyMs: 1000, looks: 120, inFull: 30 } as const
+/** And after that, for an other that stays: longer each time, up to the last. */
+const HELD_WAITS = [60_000, 120_000, 300_000] as const
+const heldWait = (looks: number) => (looks <= HELD_SOON.looks ? HELD_SOON.everyMs : HELD_WAITS[Math.min(looks - HELD_SOON.looks, HELD_WAITS.length) - 1]!)
 /** And how often it says in its log that it is still waiting. */
 const HELD_SAID_MS = 30 * 60_000
 
@@ -914,17 +922,18 @@ const HELD_SAID_MS = 30 * 60_000
  *
  * `relaunchWhenFree` is for a service that is the connector alone and was started by the
  * Windows launcher. Where another connector already holds this folder, as one started by hand
- * or a launcher that a replaced task left running (#353) does, it waits, and looks again at
- * longer and longer intervals up to HELD_WAITS's last, saying so in its log when it begins and
- * then only every HELD_SAID_MS. The other has gone when the connector's lock is held by no
- * running process (`connectorHeld`): the note a connector writes of where it listens is missing
- * while one is starting and stopping, and names an old process where one was left behind, so
- * it says nothing either way. Once the other has gone it does not take the connector itself:
- * it ends with RESTART_CODE, and its launcher starts the program that is installed now. A
- * service that had waited for days would otherwise take over as the program it was started as,
- * which after an update from the site is the one the update moved aside. It never ends well
- * for this, which would end its launcher too: a service that cannot tell whether the other is
- * an orphan or a person's would be left with nothing to start it again until the next logon.
+ * or a launcher that a replaced task left running (#353) does, it waits, and looks again every
+ * second at first and then at longer and longer intervals up to HELD_WAITS's last, saying so in
+ * its log when it begins and then only every HELD_SAID_MS. The other has gone when the
+ * connector's lock is held by no running process (`connectorHeld`): the note a connector writes
+ * of where it listens is missing while one is starting and stopping, and names an old process
+ * where one was left behind, so it says nothing either way. Once the other has gone it does not
+ * take the connector itself: it ends with RESTART_CODE, and its launcher starts the program that
+ * is installed now. A service that had waited for days would otherwise take over as the program
+ * it was started as, which after an update from the site is the one the update moved aside. It
+ * never ends well for this, which would end its launcher too: a service that cannot tell whether
+ * the other is an orphan or a person's would be left with nothing to start it again until the
+ * next logon.
  *
  * `alone` is for a service that is the connector alone, on a machine that joined an It on
  * another. Its connector stops by itself once that It no longer knows the machine, which was
@@ -960,7 +969,7 @@ export async function connector(
     })
   /** The identity the connector last ran as, and stopped by itself as. */
   let ended: string | undefined
-  /** How many times in a row another connector was found holding this folder, and when that was last said. */
+  /** How many times in a row it was looked whether another connector holds this folder, and when that one does was last said. */
   let heldTimes = 0
   let heldSaidAt = 0
   /** How many times in a row the connector could not start, or ended with an error. */
@@ -981,7 +990,8 @@ export async function connector(
       continue
     }
     if (heldTimes > 0) {
-      if (!connectorHeld()) {
+      const soon = heldTimes <= HELD_SOON.looks && heldTimes % HELD_SOON.inFull !== 0
+      if ((!soon || connectorGone()) && !connectorHeld()) {
         say('the connector that held this folder has stopped; this service ends to be started again as the program installed now')
         process.exitCode = RESTART_CODE
         return true
@@ -991,7 +1001,7 @@ export async function connector(
         say('another It still runs the connector for this folder; this service goes on waiting for it to stop')
       }
       heldTimes++
-      await pause(HELD_WAITS[Math.min(heldTimes, HELD_WAITS.length) - 1]!)
+      await pause(heldWait(heldTimes))
       continue
     }
     // The connector listens for a signal only once it has started. One that came before then
@@ -1016,7 +1026,7 @@ export async function connector(
         say('another It already runs the connector for this folder; this service waits for it to stop, and then starts again')
         heldTimes = 1
         heldSaidAt = Date.now()
-        await pause(HELD_WAITS[0])
+        await pause(heldWait(heldTimes))
         continue
       }
       // Counted as a failure of the service at the step it is at, which is the connector's start

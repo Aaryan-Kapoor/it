@@ -612,19 +612,48 @@ describe('what docs/add-ons.md says of the agent apps', () => {
   })
 })
 
-/** The steps of the job that runs the browser suite on macOS and Windows (.github/workflows/platforms.yml), as `steps` gives them. */
-const flow = (() => {
-  const platforms = readFileSync(path.join(root, '.github', 'workflows', 'platforms.yml'), 'utf8').split('\n')
+/** The steps of a job of another of the workflows, by its file, as `steps` gives them. */
+const stepsIn = (file, job) => {
+  const lines = readFileSync(path.join(root, '.github', 'workflows', file), 'utf8').split('\n')
   const own = []
-  let inFlow = false
-  for (const line of platforms.slice(platforms.indexOf('jobs:') + 1)) {
+  let inside = false
+  for (const line of lines.slice(lines.indexOf('jobs:') + 1)) {
     const id = /^ {2}([a-z][a-z0-9-]*):$/.exec(line)?.[1]
-    if (id) inFlow = id === 'flow'
-    else if (inFlow && !/^\s*#/.test(line)) own.push(line)
+    if (id) inside = id === job
+    else if (inside && !/^\s*#/.test(line)) own.push(line)
   }
   const starts = own.flatMap((line, i) => (/^ {6}- /.test(line) ? [i] : []))
   return starts.map((at, n) => own.slice(at, starts[n + 1]).join('\n'))
-})()
+}
+/** The steps of the job that runs the browser suite on macOS and Windows. */
+const flow = stepsIn('platforms.yml', 'flow')
+
+// Almost every person's Windows has Defender's scan on, and GitHub's machines have it off. So the
+// jobs that are nearest to a person's computer switch it on before anything of It is run there,
+// after whatever they need of npm, which has nothing to do with It and is slow beside the scan.
+test('Defender’s scan is switched on in the Windows jobs that try It as a person has it, before It is run and in the same words in each', () => {
+  const jobs = {
+    'platforms.yml flow': ['Use the standalone program', stepsIn('platforms.yml', 'flow')],
+    'platforms.yml service': ['Set It up as a person does', stepsIn('platforms.yml', 'service')],
+    'published.yml install': ['The one line from the page, on Windows', stepsIn('published.yml', 'install')],
+    'published.yml upgrade': ['The earlier release, with the one line from the page, on Windows', stepsIn('published.yml', 'upgrade')],
+  }
+  const said = Object.entries(jobs).map(([job, [first, own]]) => {
+    const at = own.findIndex((step) => /Set-MpPreference -DisableRealtimeMonitoring \$false/.test(step))
+    expect(at, job).toBeGreaterThan(-1)
+    expect(own[at], job).toMatch(/^ {8}if: runner\.os == 'Windows'$/m)
+    expect(own[at], job).not.toMatch(/continue-on-error/)
+    expect(at, job).toBeLessThan(own.findIndex((step) => step.includes(first)))
+    expect(
+      own.slice(at).some((step) => /npm ci|playwright install/.test(step)),
+      job,
+    ).toBe(false)
+    return own[at].trimEnd()
+  })
+  expect(new Set(said).size).toBe(1)
+  // Where it is not on after all, that is a failure, and one that says it is not It's
+  expect(said[0]).toMatch(/::error::Defender's scan could not be switched on[^\n]*This says nothing of It itself[^\n]*\n\s+exit 1/)
+})
 
 // These run the two steps as they are written, with the runner's shell and its signals: those of
 // the end-to-end job on Linux, and those of the browser suite on macOS and Windows. A stand-in
