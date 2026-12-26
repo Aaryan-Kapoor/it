@@ -264,6 +264,30 @@ describe('a browser that is not paired', () => {
     expect(sections()).toEqual(['Pages'])
   })
 
+  test.each([
+    ['by the person’s own link', '/pair#ownercode00000000001', null],
+    ['by a code typed there', '/', 'owne rcod e000 0000 0001'],
+    ['as a screen, by a code typed there', '/', 'scre enco de00 0000 0002'],
+  ])(
+    'paired for the first time %s, it is one display from then on: it registers under the name it keeps, also once it is loaded anew',
+    async (_how, at, code) => {
+      await start(at)
+      if (code) {
+        await typeCode(code)
+        await press('Pair this browser')
+      }
+      await settle()
+      const name = localStorage.getItem('it.display')
+      expect(name).toMatch(/^[A-Za-z0-9_-]{32}$/)
+      await act(async () => root.unmount())
+      host.remove()
+      await start()
+      const registered = asked.filter((a) => a.what === 'displays:register').map((a) => a.args.key)
+      expect(registered.length).toBeGreaterThanOrEqual(2)
+      expect(new Set(registered)).toEqual(new Set([name]))
+    },
+  )
+
   describe('a browser that was a screen', () => {
     const steps = () => [...host.querySelectorAll('.door-step h2')].map((h) => h.textContent)
     const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
@@ -4424,39 +4448,50 @@ describe('erasing everything', () => {
     },
   )
 
-  test('another tab that cannot reach It just then, and goes on drawing the site, keeps nothing of it, and has a name again only once it is paired again', async () => {
-    cookie = CODES.ownercode00000000001!
-    const session = await start('/settings')
-    const { displayKey, navigate } = await import('./lib')
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        throw new TypeError('no connection')
-      }),
-    )
-    for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
-    await act(async () => {
-      window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
-      await tick()
-    })
-    // It is still the paired site, as the tab was told of nothing else, and the person goes about in it
-    for (const path of ['/', '/machines', '/settings'])
-      await act(async () => {
-        navigate(path)
-        await tick()
-      })
-    expect(host.textContent).not.toContain('Pair this browser')
-    expect(kept()).toEqual([])
-    // It goes by one name all the while, which is kept by nothing but the tab
-    const name = displayKey()
-    expect([displayKey(), kept()]).toEqual([name, []])
-    // Back, and paired anew
-    cookie = { session: 'session-9', role: 'owner', user: 'user-2' }
-    vi.stubGlobal('fetch', vi.fn(door))
-    await act(async () => void (await session.recheck()))
-    await settle()
-    expect(localStorage.getItem('it.display')).toBe(displayKey())
-  })
+  test.each([
+    ['hears of it', true],
+    ['never hears of it, as one that the browser held back', false],
+  ])(
+    'another tab that cannot reach It just then, and %s, goes on drawing the site and keeps nothing of it, and has a name again only once it is paired again',
+    async (_what, hears) => {
+      cookie = CODES.ownercode00000000001!
+      const session = await start('/settings')
+      const { displayKey, navigate } = await import('./lib')
+      // Nothing that It would answer comes, over the connection either
+      const answered = { ...answers }
+      for (const what of Object.keys(answers)) answers[what] = () => new Promise(() => {})
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          throw new TypeError('no connection')
+        }),
+      )
+      for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+      if (hears)
+        await act(async () => {
+          window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+          await tick()
+        })
+      // It is still the paired site, as the tab was told of nothing else, and the person goes about in it
+      for (const path of ['/', '/machines', '/settings'])
+        await act(async () => {
+          navigate(path)
+          await tick()
+        })
+      expect(host.textContent).not.toContain('Pair this browser')
+      expect(kept()).toEqual([])
+      // It goes by one name all the while, which is kept by nothing but the tab
+      const name = displayKey()
+      expect([displayKey(), kept()]).toEqual([name, []])
+      // Back, and paired anew
+      Object.assign(answers, answered)
+      cookie = { session: 'session-9', role: 'owner', user: 'user-2' }
+      vi.stubGlobal('fetch', vi.fn(door))
+      await act(async () => void (await session.recheck()))
+      await settle()
+      expect(localStorage.getItem('it.display')).toBe(displayKey())
+    },
+  )
 
   test('another tab that is open says that It has to be set up again, until the browser is paired again, and keeps nothing to say it by', async () => {
     cookie = CODES.ownercode00000000001!
