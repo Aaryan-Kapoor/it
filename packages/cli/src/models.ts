@@ -322,19 +322,31 @@ function openCodeUsed(env: NodeJS.ProcessEnv): boolean {
   }
 }
 const IN_MEMORY = { OPENCODE_DB: ':memory:' }
-/** What a settings file of OpenCode's holds, which may have comments in it and a comma too many, or nothing where it cannot be read. */
+/**
+ * What a settings file of OpenCode's holds, or nothing where it cannot be read. As OpenCode reads
+ * it: there may be comments in it, a comma too many, and the mark some editors put before a file's
+ * first letter. A value it takes from the environment or a file may stand there without quotes,
+ * and is not looked up here, where nothing hangs on it.
+ */
 function settingsIn(text: string | undefined): any {
   if (text === undefined) return undefined
+  const outside = (pattern: string) => new RegExp(`("(?:\\\\.|[^"\\\\])*")|${pattern}`, 'g')
   const bare = text
-    .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, quoted) => quoted ?? '')
-    .replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (_, quoted, close) => quoted ?? close)
+    .replace(/^\uFEFF/, '')
+    .replace(outside('//[^\\n]*|/\\*[\\s\\S]*?\\*/'), (_, quoted) => quoted ?? '')
+    .replace(outside('\\{(?:env|file):[^}]*\\}'), (_, quoted) => quoted ?? 'null')
+    .replace(outside(',(\\s*[}\\]])'), (_, quoted, close) => quoted ?? close)
   return parsed(bare)
 }
 /**
  * What OpenCode 2 is given beside the person's settings where it is only asked: nothing of the
- * project's own, whose plugins are run and whose models are in that project alone, and each of the
- * person's MCP servers turned off by its name, since every one is a program that would be started
- * for this and ended again. Only those names are taken from their settings.
+ * project's own, whose plugins are run and whose models are in that project alone, and none of the
+ * MCP servers, since every one is a program that would be started for this and ended again.
+ *
+ * The servers are turned off twice. A policy of OpenCode's own turns off all of them, also those
+ * no file here names, as an organisation's. It stands last, since the last that fits is the one
+ * that counts. OpenCode 2.0 knows no such policy yet, and there each is turned off by its name.
+ * Only those names are taken from the person's settings.
  */
 export function onlyAsked(env: NodeJS.ProcessEnv, read: (file: string) => string | undefined = readIfThere): NodeJS.ProcessEnv {
   const at = profileOf('opencode', env)?.paths ?? {}
@@ -349,11 +361,12 @@ export function onlyAsked(env: NodeJS.ProcessEnv, read: (file: string) => string
       const { servers, timeout: _, ...older } = (settings?.mcp ?? {}) as Record<string, unknown>
       return [...Object.keys(older), ...Object.keys((servers ?? {}) as object)]
     })
-  const off = Object.fromEntries(names.map((name) => [name, { type: 'local', command: ['-'], disabled: true }]))
+  const servers = Object.fromEntries(names.map((name) => [name, { type: 'local', command: ['-'], disabled: true }]))
+  const policies = [...(Array.isArray(given?.policies) ? given.policies : []), { action: 'mcp.use', resource: '*', effect: 'deny' }]
   return {
     OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OPENCODE_CONFIG_PROJECT_DISABLE: '1',
-    ...(names.length ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...given, mcp: { servers: off } }) } : {}),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...given, ...(names.length ? { mcp: { servers } } : {}), policies }),
   }
 }
 function readIfThere(file: string): string | undefined {

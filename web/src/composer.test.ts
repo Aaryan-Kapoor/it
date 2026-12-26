@@ -902,6 +902,18 @@ describe('the model', () => {
     expect(starts()[0]!.args).toMatchObject({ harness: 'opencode', model: 'opencode/big-pickle', effort: 'high' })
   })
 
+  test('nor is the effort chosen before let go of meanwhile, where the app’s own default model was', async () => {
+    const all = { ...machine, harnesses: [{ id: 'pi', version: '0.84.2', addon: 'connected' }], wanted: ['pi'], starts: ['pi'], startModels: {} }
+    localStorage.setItem('it.start.choices', JSON.stringify({ effort: { pi: 'high' } }))
+    offers = undefined
+    await shown([all])
+    await open()
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ harness: 'pi', effort: 'high' })
+  })
+
   test('nor is it another of nearly its name, which is all that the machine’s record has meanwhile', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus[1m]' } }))
     offers = undefined

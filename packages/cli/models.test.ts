@@ -260,23 +260,27 @@ describe('asking an app', () => {
     expect(await asks([])).toBe('its own')
   })
 
-  test('OpenCode 2 is asked with nothing of a project’s own, and with the person’s own servers turned off, by their names in their settings', () => {
+  test('OpenCode 2 is asked with nothing of a project’s own, and with every server of the person’s turned off, by a policy and by their names', () => {
     const home = path.join(dir, 'home')
     const env = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, 'c'), OPENCODE_CONFIG: path.join(home, 'named.json') }
     const files: Record<string, string> = {
-      [path.join(home, 'c', 'opencode', 'opencode.jsonc')]:
-        '// my own, "with quotes"\n{ "mcp": { "older": { "type": "local", "command": ["npx", "a//b"] }, /* and */ "timeout": { "x": 1 }, }, "provider": { "p": { "key": "s3cret" } } }',
+      // As a person writes it, with the mark Windows PowerShell puts before what it writes, and with values from elsewhere, quoted and not
+      [path.join(home, 'c', 'opencode', 'opencode.jsonc')]: `\uFEFF// my own, "with quotes"
+        { "mcp": { "older": { "type": "local", "command": ["npx", "a//b, ]"], "timeout": {env:MS} }, /* and */ "timeout": { "x": 1 }, },
+          "provider": { "p": { "key": "{env:KEY}", "more": {file:~/more.json}, } } }`,
       [path.join(home, 'named.json')]: '{ "mcp": { "servers": { "newer": { "type": "remote", "url": "https://x/y" } } } }',
       [path.join(home, '.opencode', 'opencode.json')]: '{ broken',
     }
     const given = onlyAsked(env, (file) => files[file])
     expect(given.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1')
     const off = { type: 'local', command: ['-'], disabled: true }
-    expect(JSON.parse(given.OPENCODE_CONFIG_CONTENT!)).toEqual({ mcp: { servers: { older: off, newer: off } } })
-    // What the person gives it that way themselves stays, but for its servers
-    const theirs = onlyAsked({ ...env, OPENCODE_CONFIG_CONTENT: '{"model":"a/b","mcp":{"mine":{}}}' }, () => undefined)
-    expect(JSON.parse(theirs.OPENCODE_CONFIG_CONTENT!)).toEqual({ model: 'a/b', mcp: { servers: { mine: off } } })
-    expect(onlyAsked(env, () => undefined)).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    const none = { action: 'mcp.use', resource: '*', effect: 'deny' }
+    expect(JSON.parse(given.OPENCODE_CONFIG_CONTENT!)).toEqual({ mcp: { servers: { older: off, newer: off } }, policies: [none] })
+    // What the person gives it that way themselves stays, but for its servers, and no policy of theirs comes after It's
+    const allow = { action: 'mcp.use', resource: 'mine', effect: 'allow' }
+    const theirs = onlyAsked({ ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'a/b', mcp: { mine: {} }, policies: [allow] }) }, () => undefined)
+    expect(JSON.parse(theirs.OPENCODE_CONFIG_CONTENT!)).toEqual({ model: 'a/b', mcp: { servers: { mine: off } }, policies: [allow, none] })
+    expect(JSON.parse(onlyAsked(env, () => undefined).OPENCODE_CONFIG_CONTENT!)).toEqual({ policies: [none] })
   })
 
   test('one that does not answer in time is late, and one that is missing, fails, refuses or says something else has failed', async () => {

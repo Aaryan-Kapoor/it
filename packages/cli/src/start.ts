@@ -39,8 +39,8 @@ export const codexModelsFile = (): string => path.join(process.env.CODEX_HOME ||
 /**
  * What a start of Codex may choose: the models Codex's own list on this machine shows in its
  * picker, in its order, each with the efforts it takes, and every effort any of them takes.
- * Nothing where the list is missing, cannot be read, or names no model It takes: It never guesses
- * a model's name.
+ * Nothing where the list is missing or cannot be read, and that there is none where it names none:
+ * It never guesses a model's name.
  */
 export function codexModelOffer(file: string = codexModelsFile()): StartModelOffer | undefined {
   let said: unknown
@@ -62,7 +62,7 @@ export function codexModelOffer(file: string = codexModelsFile()): StartModelOff
       return { id: m.slug, label: typeof m.display_name === 'string' ? m.display_name : m.slug, ...(levels ? { efforts: levels } : {}) }
     })
   const efforts = shown.flatMap((m) => (m.efforts ?? []) as unknown[])
-  return startModelsOf({ codex: { models: shown, efforts } }).codex
+  return startModelsOf({ codex: { models: shown, efforts, ...(shown.length ? {} : { why: 'none' }) } }).codex
 }
 
 /**

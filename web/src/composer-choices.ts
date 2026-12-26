@@ -194,7 +194,7 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
   const modelGone = (offered && !awaited && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
   const wantedEffort = (brought ? over.effort : null) ?? kept.effort?.[cid]
-  const effort = efforts.find((x) => x === wantedEffort) ?? (awaited && wantedEffort ? wantedEffort : null)
+  const effort = efforts.find((x) => x === wantedEffort) ?? ((awaited || (waiting && !offered)) && wantedEffort ? wantedEffort : null)
   const modes = app ? askings(app.harness, app.via) : []
   const keptMode = app ? kept.mode?.[app.harness] : undefined
   const fallback = app ? defaultMode(app.harness, machine) : null

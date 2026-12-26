@@ -4759,7 +4759,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   /** The telling itself. Nothing is told while an app that was found has not been asked to the end yet: what It has of it from before, as from the connector before this one, stands until then. */
   function tellModels(): Promise<void> {
     // One at a time, so that an older list never lands after a newer one
-    modelsTold = modelsTold.then(tellModelsNow)
+    modelsTold = modelsTold
+      .then(tellModelsNow)
+      .catch((err) => seldom('models', `could not tell It which models this machine offers for a start (${why(err)}); trying again`))
     return modelsTold
   }
   let modelsTold: Promise<void> = Promise.resolve()

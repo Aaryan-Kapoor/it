@@ -315,12 +315,16 @@ describe('the model and the effort a start chose', () => {
       })
     })
 
-    test('nothing where the list is missing, cannot be read, or names no model, and nothing is thrown', () => {
+    test('nothing where the list is missing or cannot be read, that it has none where it names none, and nothing is thrown', () => {
       const file = path.join(dir, 'models_cache.json')
       expect(codexModelOffer(file)).toBeUndefined()
-      for (const text of ['{ not json', '[]', 'null', '{"models": "many"}', '{"models": []}', '{"models": [{"slug": "x", "visibility": "hide"}]}']) {
+      for (const text of ['{ not json', '[]', 'null', '{"models": "many"}']) {
         writeFileSync(file, text)
         expect(codexModelOffer(file), text).toBeUndefined()
+      }
+      for (const text of ['{"models": []}', '{"models": [{"slug": "x", "visibility": "hide"}]}']) {
+        writeFileSync(file, text)
+        expect(codexModelOffer(file), text).toEqual({ models: [], efforts: [], why: 'none' })
       }
       mkdirSync(path.join(dir, 'a-folder'))
       expect(codexModelOffer(path.join(dir, 'a-folder'))).toBeUndefined()
