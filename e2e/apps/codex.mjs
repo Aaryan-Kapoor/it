@@ -56,8 +56,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
-import { standInModel, textOf } from './codex/model.mjs'
-import { homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
+import { standInModel, stillRunning, textOf } from './codex/model.mjs'
+import { homeOnWindows, nodeAlone, patience, runRoot, startedFrom, systemPath, windows } from './windows.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..', '..')
@@ -87,9 +87,24 @@ const STANDALONE = process.env.IT_BIN ? path.resolve(process.env.IT_BIN) : null
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const results = []
+/** Linux's own record of how long programs have waited for the processor, the disk and memory: whether the machine stood still when a check failed. Nothing elsewhere. */
+const waited = () => {
+  const of = (what) => {
+    try {
+      return `${what}: ${readFileSync(`/proc/pressure/${what}`, 'utf8')
+        .replace(/ total=\d+/g, ',')
+        .replace(/\s+/g, ' ')
+        .replace(/,\s*$/, '')}`
+    } catch {
+      return ''
+    }
+  }
+  const said = ['cpu', 'io', 'memory'].map(of).filter(Boolean).join('; ')
+  return said && `\n      Waited for, in percent of the time: ${said}`
+}
 const check = (name, ok, detail = '') => {
   results.push({ name, ok: Boolean(ok) })
-  const said = ok ? '' : `\n      ${String(detail).replace(/\s+/g, ' ').slice(0, 900)}`
+  const said = ok ? '' : `\n      ${String(detail).replace(/\s+/g, ' ').slice(0, 900)}${waited()}`
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${said}`)
   return Boolean(ok)
 }
@@ -320,7 +335,7 @@ function ours(which = 'IT_HOME') {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress',
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine,@{n='Started';e={$_.CreationDate.ToFileTimeUtc()}} | ConvertTo-Json -Compress",
       ],
       { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
     )
@@ -334,15 +349,7 @@ function ours(which = 'IT_HOME') {
     const codexs = (p) => [codexPackages, codexHome].some((at) => lower(p.ExecutablePath).startsWith(lower(at)) || lower(p.CommandLine).includes(lower(at)))
     // The listing itself, and the console Windows gives it, are not the run's
     const listed = (p) => /Get-CimInstance Win32_Process/.test(p.CommandLine ?? '') || /[\\/]conhost\.exe$/i.test(p.ExecutablePath ?? '')
-    const mine = new Set([process.pid])
-    for (let grew = true; grew; ) {
-      grew = false
-      for (const p of all)
-        if (!mine.has(p.ProcessId) && mine.has(p.ParentProcessId)) {
-          mine.add(p.ProcessId)
-          grew = true
-        }
-    }
+    const mine = startedFrom(all, process.pid)
     for (const p of all) {
       if (p.ProcessId === process.pid || listed(p)) continue
       const ours = mine.has(p.ProcessId) || lower(p.ExecutablePath).startsWith(lower(top)) || lower(p.CommandLine).includes(lower(top))
@@ -402,6 +409,11 @@ async function ended(list, ms = 10_000) {
   }
   return left
 }
+/**
+ * The git that Codex runs by itself, to fetch its list of plugins, for a while after a command of
+ * its own has ended. It runs git too, but waits for it, so a git that is left is never It's.
+ */
+const isGit = ({ command }) => /(^|[\\/])git(-remote-https?)?(\.exe)?$/i.test(/^"([^"]*)"/.exec(command.join(' '))?.[1] ?? command[0] ?? '')
 /** Codex's own servers of this run: its shared background server and the updater beside it. */
 const codexServers = () => ours('CODEX_HOME').filter(({ command }) => command.includes('app-server'))
 /**
@@ -474,7 +486,12 @@ const model = await standInModel({
         return { run: writeOutside, escalate: 'Writes one note outside the sandbox, which the check looks for.' }
       return { say: 'Answered on the page.' }
     }
-    if (asked.newest.trim() === PROMPT) return asked.outputs === 0 ? { run: created } : { say: 'The page is up, and I will wait for you to use it.' }
+    if (asked.newest.trim() === PROMPT) {
+      if (asked.outputs === 0) return { run: created }
+      // On a machine that stands still for a moment Codex hands the command back before it has ended: it is waited for
+      const running = stillRunning(asked)
+      return running !== null && asked.outputs < 10 ? { wait: running } : { say: 'The page is up, and I will wait for you to use it.' }
+    }
     // A turn the person starts, which works for a while: a few seconds, or until it is stopped.
     // Codex hands a command that runs for more than ten seconds back to its model still running,
     // so a long one is many short ones, one after another
@@ -665,12 +682,12 @@ trust_level = "trusted"
   const first = await model.until((r) => r.newest.trim() === PROMPT, 60_000)
   const thread = first?.thread
   check('the prompt reaches the stand-in model, in a conversation Codex names', first && thread, JSON.stringify(model.seen.slice(-3)))
-  const made = await model.until((r) => r.newest.trim() === PROMPT && r.outputs > 0, 60_000)
-  const printed = made?.since.find((item) => item?.type === 'function_call_output')?.output ?? ''
+  const made = await model.until((r) => r.newest.trim() === PROMPT && r.answered?.say, 120_000)
+  const printed = (made?.since ?? []).filter((item) => item?.type === 'function_call_output').map((item) => item.output)
   check(
     'Codex runs the `it create --open` the stand-in asked for, and gives back what it printed',
-    /"version":\s*1\b/.test(String(printed)),
-    String(printed).slice(0, 600),
+    /"version":\s*1\b/.test(printed.join('\n')),
+    printed.join('\n').slice(0, 600),
   )
   const read = (await it(['read', slug])).json
   check(
@@ -864,8 +881,7 @@ trust_level = "trusted"
   )
   // Codex's own commands, which setup runs, leave Codex asking the internet about its plugins for
   // a while after they have ended. That is waited for, so that the run ends with nothing of its own left
-  for (const until = Date.now() + 60_000; Date.now() < until && ours().some((p) => p.command.some((word) => /ls-remote|remote-https/.test(word))); )
-    await sleep(1000)
+  for (const until = Date.now() + 60_000; Date.now() < until && ours().some(isGit); ) await sleep(1000)
 } catch (err) {
   check(`the run finished (${err.message})`, false, err.stack)
 } finally {
@@ -882,8 +898,10 @@ trust_level = "trusted"
   await stopped(serve, 60_000)
   await model.close()
   // Everything the run started has been asked to stop and waited for. Anything still running
-  // that was given this run's It folder is a fault: it is said, and ended
-  const left = ours()
+  // that was given this run's It folder is a fault: it is said, and ended. Codex's own git is
+  // no fault of It's, and is only ended
+  await ended(ours().filter(isGit))
+  const left = ours().filter((p) => !isGit(p))
   check('nothing the run started is left running', left.length === 0, JSON.stringify(left))
   await ended(left)
   writeFileSync(path.join(logs, 'model.json'), JSON.stringify({ seen: model.seen, others: model.others }, null, 1))
@@ -894,7 +912,13 @@ trust_level = "trusted"
   // address that pairs a browser is never written down.
   if (process.env.IT_E2E_CODEX_LOGS) cpSync(logs, process.env.IT_E2E_CODEX_LOGS, { recursive: true })
   if (process.env.IT_E2E_KEEP) console.log(`\nKept: ${top}`)
-  else rmSync(top, { recursive: true, force: true })
+  else
+    try {
+      // Windows lets go of a file a little after the program that had it open has ended
+      rmSync(top, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+    } catch (err) {
+      console.log(`\nThe run's own folder could not be taken away, which says nothing of It: ${err.message}`)
+    }
 }
 const failed = results.filter((r) => !r.ok)
 console.log(`\n${results.length - failed.length} of ${results.length} passed`)

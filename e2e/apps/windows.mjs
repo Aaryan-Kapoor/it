@@ -123,6 +123,26 @@ export function processesIn(folder) {
 }
 
 /**
+ * The numbers of a process and of all that it started, and those started in turn, from Windows's list
+ * of what runs (`ProcessId`, `ParentProcessId`, and `Started`, a time as a number). Windows gives a
+ * number that has come free to another process, and goes on naming it as the parent of those the
+ * first one started, its own `winlogon.exe` among them: so one older than its parent is no child of it.
+ */
+export function startedFrom(all, pid) {
+  const startedAt = new Map(all.map((p) => [p.ProcessId, p.Started]))
+  const found = new Set([pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const p of all)
+      if (!found.has(p.ProcessId) && found.has(p.ParentProcessId) && !(p.Started < startedAt.get(p.ParentProcessId))) {
+        found.add(p.ProcessId)
+        grew = true
+      }
+  }
+  return found
+}
+
+/**
  * A folder for a PATH with the Node that runs this script in it and nothing else: on Windows a
  * copy (or a link) of node.exe in `folder`, since Node's own folder may hold the commands that
  * npm installed for the person, their agent apps among them. Elsewhere Node's own folder.
