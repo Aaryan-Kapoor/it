@@ -20,6 +20,7 @@ import {
   refusedFor,
   sendEnded,
   sendIds,
+  type T3,
   type T3Search,
   t3Command,
   t3Counted,
@@ -1021,6 +1022,31 @@ describe.skipIf(process.platform === 'win32')('the thread that runs a conversati
     } finally {
       found.close()
       other.close()
+    }
+  })
+
+  test('is told only by the T3 Code that a look asked, though one before it still waits for the T3 Code that ran here until then', async () => {
+    const listed = [{ id: 'its-thread', projectId: 'site', providerInstanceId: 'codex', updatedAt: recently() }]
+    const before = await server(listed, { 'its-thread': switched('its-thread', [codex], codex.provider) })
+    const now = await server(listed, { 'its-thread': switched('its-thread', [claude], claude.provider) })
+    const answers: (() => void)[] = []
+    for (const each of [before, now]) each.until.set('shell', new Promise((resolve) => answers.push(resolve)))
+    try {
+      const said = t3Said()
+      const look = (t3: T3) => t3Running(t3, { harness: 'codex', ids: ['codex-conversation'], cwd: '/work/site' }, undefined, undefined, said)
+      const first = look(before.t3)
+      await vi.waitFor(() => expect(before.asked()).toBe(1), { timeout: 5000 })
+      const second = look(now.t3)
+      await vi.waitFor(() => expect(now.asked()).toBe(1), { timeout: 5000 })
+      answers[0]!()
+      expect(await first).toEqual({ thread: 'its-thread', before: [] })
+      answers[1]!()
+      expect(await second).toBeUndefined()
+      expect(now.read).toEqual(['its-thread'])
+    } finally {
+      for (const answer of answers) answer()
+      before.close()
+      now.close()
     }
   })
 

@@ -817,13 +817,19 @@ interface ThreadSaid {
  * looked for by itself, most of them in vain, at about the same moment. Everything they ask is
  * the same: the listing of all the threads, which is megabytes in a large workspace, and then
  * the same few threads, each with all it holds. Only what a look goes by is kept of either.
+ *
+ * What each T3 Code said is kept apart. Where another one runs here by the next look, a look that
+ * still waits for the earlier one goes on with what that one says, and the others never hear it.
  */
 export interface T3Said {
-  scope?: string
+  of?: SaidBy
+}
+interface SaidBy {
+  scope: string
   listing?: { at: number; said: Promise<{ threads: LivelyThread[]; projects: unknown } | undefined> }
   threads: Map<string, ThreadSaid>
 }
-export const t3Said = (): T3Said => ({ threads: new Map() })
+export const t3Said = (): T3Said => ({})
 /** How long an answer of T3 Code's is taken for what it would say now: about as long as it takes every open conversation to be heard from once. */
 const SAID_MS = 2_000
 /** How many threads' conversations are kept, the ones read longest ago forgotten first. */
@@ -849,7 +855,7 @@ function inTime<A>(said: Promise<A | undefined>, signal: AbortSignal): Promise<A
 }
 
 /** The threads that are running or changed in the last few minutes, as T3 Code lists them now or did a moment ago. */
-function livelyThreads(t3: T3, said: T3Said) {
+function livelyThreads(t3: T3, said: SaidBy) {
   if (said.listing && performance.now() - said.listing.at < SAID_MS) return said.listing.said
   const listing = {
     at: performance.now(),
@@ -874,7 +880,7 @@ function livelyThreads(t3: T3, said: T3Said) {
  * read of it then holds, as it does for a search (`t3ThreadOf`), once it names a conversation: one
  * that has none yet is read again.
  */
-function conversationsIn(t3: T3, thread: string, listed: LivelyThread | undefined, said: T3Said) {
+function conversationsIn(t3: T3, thread: string, listed: LivelyThread | undefined, said: SaidBy) {
   const changed = typeof listed?.updatedAt === 'string' && typeof listed.activeRunId !== 'string' ? listed.updatedAt : undefined
   const kept = said.threads.get(thread)
   if (kept && (performance.now() - kept.at < SAID_MS || (changed !== undefined && kept.changed === changed))) return kept.said
@@ -904,21 +910,18 @@ function conversationsIn(t3: T3, thread: string, listed: LivelyThread | undefine
  * to be in, where it knows one, and otherwise those in the middle of a run or changed in the last
  * few minutes, the likeliest first, and no more than eight of them. Nothing where none of them
  * runs this very conversation now, by any of the ids it is known by, or T3 Code could not say.
- * What T3 Code said to the looks for other conversations a moment ago is `said`.
+ * What T3 Code said to the looks for other conversations a moment ago is `lately`.
  */
 export async function t3Running(
   t3: T3,
   of: { harness: string; ids: readonly string[]; cwd?: string },
   known?: string,
   signal: AbortSignal = AbortSignal.timeout(DISCOVERY_MS),
-  said: T3Said = t3Said(),
+  lately: T3Said = t3Said(),
 ): Promise<{ thread: string; before: Conversation[] } | undefined> {
   const scope = JSON.stringify([t3.home, t3.origin])
-  if (said.scope !== scope) {
-    said.scope = scope
-    said.listing = undefined
-    said.threads.clear()
-  }
+  if (lately.of?.scope !== scope) lately.of = { scope, threads: new Map() }
+  const said = lately.of
   let candidates = known === undefined ? [] : [known]
   const listed = new Map<string, LivelyThread>()
   if (known === undefined) {

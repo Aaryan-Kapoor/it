@@ -189,7 +189,7 @@ vi.mock('./src/t3', async (original) => ({
     if (stand.t3.claimsUnread) return false
     return of.ids.some((id) => stand.t3.threads.get(id) === thread)
   },
-  t3Said: () => ({ threads: new Map() }),
+  t3Said: () => ({}),
   t3Running: async (_t3: unknown, of: { harness: string; ids: readonly string[] }, known?: string) => {
     stand.t3.looked.push({ harness: of.harness, ids: [...of.ids], ...(known === undefined ? {} : { known }) })
     for (const [thread, run] of stand.t3.runs) if (run.now.harness === of.harness && of.ids.includes(run.now.id)) return { thread, before: run.before }
