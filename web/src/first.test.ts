@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -164,10 +165,54 @@ describe('a script that did not come', () => {
   })
 })
 
-test('it is written in what the oldest of those browsers read', () => {
-  const code = source.replace(/^\s*\/\/.*$/gm, '')
-  expect(code).not.toMatch(/=>|`|\?\.|\?\?|\b(const|let|class|async|await)\b/)
-  // And comes before the site's own script, which it hears refused
+/** Each refused by a browser that reads ES5 and no more. */
+const NEWER = [
+  'f(a,)',
+  'new F(a,)',
+  'function f(a,) {}',
+  'var f = () => 1',
+  'var a = `b`',
+  'let a',
+  'const a = 1',
+  'try {} catch {}',
+  'a = b ** 2',
+  'a?.b',
+  'a = b ?? c',
+  'var a = { b }',
+  'var a = { b() {} }',
+  'var a = [...b]',
+  'for (var a of b) {}',
+  'function f(a = 1) {}',
+  'class A {}',
+  'async function f() {}',
+  'function* f() {}',
+  'var { a } = b',
+  'a = 0b1',
+  'a = 1_000',
+  'a = /b/u',
+]
+/**
+ * What of a script is newer than ES5, which is all that the oldest of those browsers read. TypeScript
+ * writes most of it otherwise when it is told to write for them. What it leaves as it is, a comma
+ * after the last argument and the newer flags of a regular expression, is looked for by itself.
+ */
+function newer(code: string): string[] {
+  const { ES5, ESNext } = ts.ScriptTarget
+  const written = (target: ts.ScriptTarget) => ts.transpileModule(code, { compilerOptions: { target } }).outputText
+  const found = written(ES5) === written(ESNext) ? [] : ['syntax']
+  const look = (node: ts.Node): void => {
+    const listed = ts.isCallExpression(node) || ts.isNewExpression(node) ? node.arguments : ts.isFunctionLike(node) ? node.parameters : undefined
+    if (listed?.hasTrailingComma) found.push('a comma at the end')
+    if (ts.isRegularExpressionLiteral(node) && /[^gim]/.test(node.text.slice(node.text.lastIndexOf('/') + 1))) found.push('a flag')
+    ts.forEachChild(node, look)
+  }
+  look(ts.createSourceFile('first.js', code, ESNext, false, ts.ScriptKind.JS))
+  return found
+}
+
+test('it is written in what the oldest of those browsers read, and comes before the site’s own script, which it hears refused', () => {
+  expect(newer(source)).toEqual([])
+  for (const code of NEWER) expect(newer(code), code).not.toEqual([])
   expect(page.indexOf('src="/first.js"')).toBeGreaterThan(0)
   expect(page.indexOf('src="/first.js"')).toBeLessThan(page.indexOf('type="module"'))
 })

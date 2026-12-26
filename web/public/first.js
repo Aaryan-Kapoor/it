@@ -12,10 +12,12 @@ function sayInstead(text, button) {
   first.appendChild(words)
   if (button) first.appendChild(button)
 }
+// In a name of its own: a call that is broken over lines is given a comma at its end by the formatter,
+// and those browsers refuse the whole file for that
+var TOO_OLD =
+  'This browser is too old for It, which needs Safari 16.4, Chrome or Edge 103, Firefox 104, or a newer one. Update this browser, or open this address in another. On an iPhone or an iPad every browser is as old as the system: update that to 16.4 or newer.'
 function sayTooOld() {
-  sayInstead(
-    'This browser is too old for It, which needs Safari 16.4, Chrome or Edge 103, Firefox 104, or a newer one. Update this browser, or open this address in another. On an iPhone or an iPad every browser is as old as the system: update that to 16.4 or newer.',
-  )
+  sayInstead(TOO_OLD)
 }
 function unread(e) {
   if (!/SyntaxError/.test(e.error ? e.error.name : e.message)) return
