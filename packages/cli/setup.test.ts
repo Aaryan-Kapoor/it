@@ -1420,7 +1420,11 @@ describe('an app that does not say whether it has the add-on', () => {
     })
     const { said, say } = lines()
     await reconcile(['pi'], say, true)
-    expect(said).toContain('Pi: it did not say how its add-on stands, which was left as it is (refused)')
+    expect(said).toEqual(['Pi: its add-on could not be looked at or installed'])
+    // A person is told once, with what to run
+    const byPerson = lines()
+    await reconcile(['pi'], byPerson.say)
+    expect(byPerson.said).toEqual(['Pi: Pi did not say whether it has It’s add-on. It asks again within half an hour. Run `pi list` to see why.'])
     expect(await turnBackOn('pi')).toMatchObject({ ok: false, code: 'refused' })
     expect(changes('pi')).toEqual([])
     expect(read(stampFile('pi'))).toBe(record)
@@ -1828,6 +1832,24 @@ describe('what It writes and removes in an app’s folder', () => {
       expect(under(folder)).toEqual(['plugins/it-bridge.js', 'skills/it/SKILL.md', 'skills/it/it-home.json'])
       expect(await disconnect('opencode', () => {})).toBe(true)
       expect(under(folder)).toEqual([])
+    },
+  )
+
+  test.skipIf(!permissionsHold)(
+    'an add-on whose folder cannot be looked into is said by that folder, and not by a command that shows nothing wrong',
+    async () => {
+      const folder = folderOf('opencode')
+      await connect('opencode', () => {})
+      chmodSync(folder, 0o000)
+      let seen: Awaited<ReturnType<typeof connect>> | undefined
+      try {
+        seen = await connect('opencode', () => {}).catch((err: Error) => ({ id: 'opencode' as const, addon: 'error' as const, detail: err.message }))
+      } finally {
+        chmodSync(folder, 0o700)
+      }
+      expect(seen).toMatchObject({ addon: 'error', detail: expect.stringContaining(folder) })
+      expect(seen.detail).not.toContain('did not say')
+      expect(noted('opencode').installs.length).toBe(1)
     },
   )
 
@@ -3587,7 +3609,7 @@ describe('what the connector writes down about installing and removing', () => {
     rmSync(path.join(first, 'addons/claude-code.json'))
     said.length = 0
     await reconcile(['claude-code'], say, true)
-    expect(said).toEqual(['Claude Code: its add-on could not be installed'])
+    expect(said).toEqual(['Claude Code: its add-on could not be looked at or installed'])
     for (const line of said) expect(line).not.toContain(tmp)
   })
 

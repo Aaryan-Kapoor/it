@@ -122,7 +122,10 @@ const UNSAFE: Ran = {
 const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal; say?: (line: string) => void }>()
 /** What an app is asked in a look, in a word for the log, which gets no more of a command than that. */
 const question = (args: string[]) => (args[0] === '--version' ? 'version' : args[0] === 'debug' ? 'settings' : 'addon')
-/** How the last command that was asked of each app ended, by the app's command: by this one that never answered is told from one that refused. */
+/**
+ * How the last command that was asked of each app ended, by the app's command: by this one that never answered is told
+ * from one that refused. It is that of the question just asked only as long as nothing else is waited for before `unsaid`.
+ */
 const ended = new Map<string, Ran['failed']>()
 const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
 /**
@@ -2397,13 +2400,10 @@ export async function connect(
   const label = KNOWN[id].label
   const seen = await look(id)
   if (!seen) return { id, addon: 'error', detail: `${label} was not found on this machine.` }
-  /** Left as it is where the app did not say how its add-on stands. */
+  /** Left as it is where the app did not say how its add-on stands. That it answered with an error is said by whoever asked for this, as any error is. */
   const unasked = (status: HarnessStatus): HarnessStatus => {
-    say(
-      forLog
-        ? `${label}: it ${status.addon === 'no_answer' ? 'did not answer when asked about its add-on, which was left as it is (no_answer)' : 'did not say how its add-on stands, which was left as it is (refused)'}`
-        : `${label}: ${status.detail}`,
-    )
+    if (status.addon === 'no_answer')
+      say(forLog ? `${label}: it did not answer when asked about its add-on, which was left as it is (no_answer)` : `${label}: ${status.detail}`)
     return status
   }
   if (!('status' in seen)) return seen.addon === 'no_answer' ? unasked(seen) : seen
@@ -2516,7 +2516,11 @@ export async function connect(
     }
     return before
   }
-  if (doing === 'leave unasked') return unasked(unsaid(id, before.version))
+  // An add-on whose files this program puts in itself is asked of no command: that its folder cannot be read is found, and said, as it is put in
+  if (doing === 'leave unasked') {
+    if (!adapter.folder) return unasked(unsaid(id, before.version))
+    doing = 'install'
+  }
   if (doing === 'leave to the newer program') {
     newer = true
     return before
@@ -2913,7 +2917,7 @@ export function refresh(say: (line: string) => void, forLog = false): Promise<Ad
         }
         if (now?.addon !== 'connected' && now?.addon !== 'needs_approval' && !repairable) continue
         const s = await connect(id, say, forLog, told)
-        if (s.addon === 'error') say(forLog ? `${KNOWN[id].label}: its add-on could not be installed` : `${KNOWN[id].label}: ${s.detail}`)
+        if (s.addon === 'error') say(forLog ? `${KNOWN[id].label}: its add-on could not be looked at or installed` : `${KNOWN[id].label}: ${s.detail}`)
       } catch (err) {
         told({ id, did: 'failed', detail: forLog ? coded(err) : (err as { message?: string }).message })
         say(forLog ? `${KNOWN[id].label}: ${coded(err)}` : `${KNOWN[id].label}: ${(err as { message?: string }).message}`)
@@ -2950,7 +2954,7 @@ function reconcileWithFiles(
         // it was held back can still be taken out
         if (wanted.includes(id) && supported(id)) {
           const s = await connect(id, say, forLog, told, turnOn.includes(id))
-          if (s.addon === 'error') say(forLog ? `${KNOWN[id].label}: its add-on could not be installed` : `${KNOWN[id].label}: ${s.detail}`)
+          if (s.addon === 'error') say(forLog ? `${KNOWN[id].label}: its add-on could not be looked at or installed` : `${KNOWN[id].label}: ${s.detail}`)
         } else await disconnect(id, say, {}, forLog)
       } catch (err) {
         if (wanted.includes(id)) told({ id, did: 'failed', detail: forLog ? coded(err) : (err as { message?: string }).message })
