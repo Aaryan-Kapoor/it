@@ -34,7 +34,7 @@ import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
-import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { ask, awaited, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import { startedAt } from '../win32'
 import {
   backendFolder,
@@ -1295,7 +1295,7 @@ async function stopLeft(pid: number, say: (line: string) => void, signal?: Abort
     }
     return true
   }
-  const unasked = interrupt(pid)
+  const unasked = await interrupt(pid)
   if (process.platform === 'win32') {
     // One that was asked, or may have been, is given a while to go before it is ended
     if ((!mayHaveHeard(unasked) || !(await gone(HEARD_MS))) && there()) {
@@ -2061,6 +2061,67 @@ const endingSaid = (pid: number, unasked: Unasked | undefined): string =>
 const goneSaid = (pid: number, unasked: Unasked): string => `though the helper that asks it to stop failed (pid ${pid}, ${unasked.code})`
 
 /**
+ * Runs a helper that asks a program on Windows to stop, and waits until it has ended or its limit
+ * has ended it, with nothing else of this program held up meanwhile. Once `gone` settles, the
+ * program that was asked has ended, and the helper, which has nothing left to do, is ended too.
+ *
+ * A helper whose limit ended it is not run again. It may have raised the event already, and
+ * the program may have stopped on it since and its number gone to another program, whose
+ * console a second helper would then reach. So it is taken for a helper that failed and may
+ * have asked: the program is given its while to go, and is then ended (see `halt`).
+ */
+const helperEnded = (file: string, args: string[], gone?: Promise<unknown>, more: SpawnOptions = {}): Promise<Ended> =>
+  new Promise((resolve) => {
+    let helper: ChildProcess
+    try {
+      helper = spawn(file, args, { ...more, windowsHide: true, stdio: 'ignore' })
+    } catch (error) {
+      // What Windows will not start is told by an event for some reasons and thrown for others, as where another program has the file for itself
+      return resolve({ status: null, error: error as NodeJS.ErrnoException })
+    }
+    let late = false
+    const limit = setTimeout(() => {
+      late = true
+      helper.kill()
+    }, HELPER_MS)
+    void gone?.then(() => void helper.kill())
+    helper.once('error', (error: NodeJS.ErrnoException) => {
+      // Of a helper that runs, this says only that it could not be ended: it is waited for all the same
+      if (helper.pid !== undefined) return
+      clearTimeout(limit)
+      resolve({ status: null, error })
+    })
+    helper.once('exit', (status, signal) => {
+      clearTimeout(limit)
+      resolve(late ? { status: null, signal, error: Object.assign(new Error('the helper ran out of time'), { code: 'ETIMEDOUT' }) } : { status, signal })
+    })
+  })
+
+/**
+ * What the runtime inside the standalone program is given to run, to raise Ctrl-C at the console
+ * of another program. It ends with the codes `helped` knows, and with 5 where it could not ask
+ * Windows anything.
+ */
+export const raising = (pid: number): string =>
+  [
+    'let windows',
+    'try {',
+    "  const { dlopen } = await import('bun:ffi')",
+    "  const [none, one, two] = [[], ['u32'], ['u32', 'u32']]",
+    "  windows = dlopen('kernel32.dll', { FreeConsole: { args: none, returns: 'i32' }, AttachConsole: { args: one, returns: 'i32' }, SetConsoleCtrlHandler: { args: ['ptr', 'i32'], returns: 'i32' }, GenerateConsoleCtrlEvent: { args: two, returns: 'i32' } }).symbols",
+    '} catch { process.exit(5) }',
+    'windows.FreeConsole()',
+    `if (!windows.AttachConsole(${pid})) process.exit(3)`,
+    'windows.SetConsoleCtrlHandler(null, 1)',
+    'if (!windows.GenerateConsoleCtrlEvent(0, 0)) process.exit(4)',
+    // The event is handed out by the console, and a helper that left at once could take it along
+    'Bun.sleepSync(500)',
+    'process.exit(0)',
+  ].join('\n')
+/** What that helper ends with where it asked nothing at all: 5 as it says itself, and 1 and 2 as a program that did not take those words for what they are. */
+const NOT_RAISING = [1, 2, 5]
+
+/**
  * Asks a program to stop as Ctrl-C at a terminal would: the backend program stops cleanly on
  * that and on nothing else. Nothing when it was asked, and otherwise why it could not be, or
  * may not have been.
@@ -2072,8 +2133,17 @@ const goneSaid = (pid: number, unasked: Unasked): string => `though the helper t
  * only a program that has a console, and one started with its window hidden may have been
  * given none: the helper then says `no_console`. Whoever asks on Windows therefore never
  * depends on the answer, and ends the program where it could not be asked (see `halt`).
+ *
+ * The helper of the standalone program is that same program, which carries a runtime that can
+ * call these four functions of Windows itself, and is told to be nothing but that (`raising`).
+ * It has asked in a tenth of the time PowerShell takes, which first compiles what it calls them
+ * by. PowerShell is the helper where Node runs this program, and where this program's own file
+ * could not be run as that runtime, which then has asked nothing.
+ *
+ * The helper goes on for a moment after it has raised the event. Whoever has a way to see the
+ * program end gives that as `gone`, and need not wait for the helper then.
  */
-function interrupt(pid: number): Unasked | undefined {
+async function interrupt(pid: number, gone?: Promise<unknown>): Promise<Unasked | undefined> {
   // A number that is no process's own would mean every process in this program's group
   if (!Number.isInteger(pid) || pid <= 1) return { code: 'no_process', maybe: false }
   if (process.platform !== 'win32') {
@@ -2083,6 +2153,19 @@ function interrupt(pid: number): Unasked | undefined {
     } catch {
       return { code: 'no_process', maybe: false }
     }
+  }
+  let over = false
+  void gone?.then(() => {
+    over = true
+  })
+  if ('Bun' in globalThis) {
+    const began = performance.now()
+    // Started where no settings of a person's own for that runtime lie, and with none from the environment
+    const ran = await helperEnded(process.execPath, ['-e', raising(pid)], gone, {
+      cwd: process.env.SystemRoot || 'C:\\Windows',
+      env: { ...process.env, BUN_BE_BUN: '1', BUN_OPTIONS: '' },
+    })
+    if (over || !(notStarted(ran) || NOT_RAISING.includes(ran.status ?? 0))) return helped(ran, performance.now() - began, HELPER_MS)
   }
   const script = [
     '$console = Add-Type -PassThru -Namespace It -Name Console -MemberDefinition \'[DllImport("kernel32.dll")] public static extern bool FreeConsole(); [DllImport("kernel32.dll")] public static extern bool AttachConsole(uint pid); [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint what, uint group);\'',
@@ -2094,16 +2177,8 @@ function interrupt(pid: number): Unasked | undefined {
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  // A helper whose limit ended it is not run again. It may have raised the event already, and
-  // the program may have stopped on it since and its number gone to another program, whose
-  // console a second helper would then reach; and nothing it printed can be counted on to say
-  // how far it got, since what a child printed is not always all read once it is ended. So it is taken for a helper that failed and may have asked: the program is given
-  // its while to go, and is then ended (see `halt`).
   const began = performance.now()
-  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    windowsHide: true,
-    timeout: HELPER_MS,
-  })
+  const ran = await helperEnded('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], gone)
   return helped(ran, performance.now() - began, HELPER_MS)
 }
 
@@ -2140,6 +2215,8 @@ interface Child {
    * write a great deal after either, and of what it writes only the last lines are kept.
    */
   why: () => { taken: boolean; denied?: boolean; error?: string }
+  /** How much this service has asked at the program's second port that has not been answered yet. */
+  asked: () => number
   /** Ends the program outright, without asking. Only `halt` does, and only on Windows. */
   end: () => void
 }
@@ -2171,17 +2248,28 @@ const EARLIER_KEPT_S = 3600
 const FUNCTION_MOST_S = 5
 
 /**
- * What the program is started with around it: what the service itself has, but for three things.
+ * How long the backend program keeps a JavaScript engine that has nothing to run as it is, in
+ * seconds, before it puts a new one in its place. It makes as many as run at one moment, a dozen
+ * and more when a site opens, and each keeps some 12 MB from then on: most of the program's
+ * memory. Left to itself that is ten minutes, and used sooner they never go. A new one takes a few
+ * milliseconds to make, which only the first thing done after a rest of this long can meet.
+ */
+const ENGINE_IDLE_S = 30
+
+/**
+ * What the program is started with around it: what the service itself has, but for four things.
  * Nothing in it names a proxy. The program asks nothing off this machine: it asks itself for
  * its own keys, to check a token with, and it asks the door with what it has signed, and told
  * of a proxy it would send both there. It says how long earlier versions are kept, and the
- * notes of the jobs that have run. And it says how long a function may run.
+ * notes of the jobs that have run. It says how long a function may run. And it says how long an
+ * engine with nothing to run is kept.
  */
 const surroundings = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all|no)_proxy$/i.test(name))),
   DOCUMENT_RETENTION_DELAY: String(EARLIER_KEPT_S),
   SCHEDULED_JOB_RETENTION: String(EARLIER_KEPT_S),
   DATABASE_UDF_USER_TIMEOUT_SECONDS: String(FUNCTION_MOST_S),
+  ISOLATE_IDLE_TIMEOUT_SECONDS: String(ENGINE_IDLE_S),
 })
 
 function launch(file: string, config: ServiceConfig): Child {
@@ -2282,7 +2370,7 @@ function launch(file: string, config: ServiceConfig): Child {
       resolve({ code: null, signal: null })
     })
   })
-  return { pid: child.pid ?? 0, ended, over: () => over, said: () => said, why: () => why, end: () => void child.kill() }
+  return { pid: child.pid ?? 0, ended, over: () => over, said: () => said, why: () => why, asked: () => awaited(at.site), end: () => void child.kill() }
 }
 
 /** Waits until a program has ended or the time given is up, whichever comes first. Nothing is left waiting once either has come. */
@@ -2296,8 +2384,17 @@ function endedWithin(child: Child, ms: number): Promise<void> {
   })
 }
 
-/** How long, on Windows, what the backend program was doing is given to finish before the program is asked to stop. */
+/**
+ * How long, on Windows, what the backend program was doing is given to finish, at the least,
+ * before the program is ended. What this service has asked at the program's second port is
+ * waited for as long at the most before the program is asked to stop, and as a rule it has long
+ * been answered. The program hands on what it is asked there to its first port, on a connection
+ * of its own, and that port is closed as soon as the program is asked to stop. Windows takes two
+ * seconds to refuse a connection to a closed port of this machine, and the program does not go
+ * before it has: with a few of these after one another it had to be ended.
+ */
 const IN_FLIGHT_MS = 1000
+const ANSWERED_LOOK_MS = 10
 /** How long a program on Windows is given to go once it has been asked to stop, before it is ended, and how long to be gone once it has been. */
 const HEARD_MS = 3000
 const ENDED_MS = 30_000
@@ -2312,28 +2409,38 @@ const ENDED_MS = 30_000
  * whole either way.
  *
  * On Windows the program is ended, and nothing is waited for without limit. By the time it is
- * stopped the service has closed its door, so nothing new is asked of it, and what it was
- * doing is given a moment to finish. It is then asked as a console would ask it. Where it has
- * no console to hear on, or has not gone a short while after being asked, Windows is told to
- * end it. Where the helper that asks failed without saying whether it had asked, the program
- * may have been asked, and is given the same short while before it is ended. What is written
- * down says which of these it was, and how the helper ended, so that a program that was not
- * asked is not said to have been. It says that Windows is asked to end the program, and that the
- * program has ended only once that is seen. Ending it is what a power cut does to it, and its
- * database is made to come through that whole. Ended so on a machine that goes on running, it has kept
- * everything it had answered for, and only what it was in the middle of is lost. Where Windows
- * will not end it, or does not say that it has ended, it has not: it is left running, and so is
- * the lock.
+ * stopped the service has closed its door, so nothing new is asked of it. Once what the door had
+ * passed on is answered (see `IN_FLIGHT_MS`), the program is asked as a console would ask it, on
+ * which it finishes what it was doing and goes. Where it has no console to hear on, or has not
+ * gone a short while after being asked, Windows is told to end it, and never before what it was
+ * doing has had a moment to finish. Where the helper that asks failed without saying whether it
+ * had asked, the program may have been asked, and is given the same short while before it is
+ * ended. What is written down says which of these it was, and how the helper ended, so that a
+ * program that was not asked is not said to have been. It says that Windows is asked to end the
+ * program, and that the program has ended only once that is seen. Ending it is what a power cut
+ * does to it, and its database is made to come through that whole. Ended so on a machine that goes
+ * on running, it has kept everything it had answered for, and only what it was in the middle of is
+ * lost. Where Windows will not end it, or does not say that it has ended, it has not: it is left
+ * running, and so is the lock.
  */
 async function halt(child: Child, lock: Held, say: (line: string) => void): Promise<boolean> {
   // One that could not be started has no number, and is over as soon as that has been heard
   if (!child.pid) await child.ended
   if (child.over()) return true
   if (process.platform === 'win32') {
-    await endedWithin(child, IN_FLIGHT_MS)
-    const unasked = child.over() ? undefined : interrupt(child.pid)
-    // One that was asked, or may have been, is given a while to go before it is ended
-    if (mayHaveHeard(unasked)) await endedWithin(child, HEARD_MS)
+    const began = performance.now()
+    while (child.asked() && !child.over() && performance.now() - began < IN_FLIGHT_MS) await endedWithin(child, ANSWERED_LOOK_MS)
+    if (child.over()) return true
+    let unasked: Unasked | undefined
+    // The program has gone as a rule before the helper that asked it has
+    await Promise.race([
+      child.ended,
+      interrupt(child.pid, child.ended).then((how) => {
+        unasked = how
+      }),
+    ])
+    // One that was asked, or may have been, is given a while to go before it is ended, and any other what is left of its moment
+    if (!child.over()) await endedWithin(child, Math.max(0, began + IN_FLIGHT_MS - performance.now()) + (mayHaveHeard(unasked) ? HEARD_MS : 0))
     if (!child.over()) {
       // Said before Windows is asked, and the end only once it is seen: Windows may refuse
       say(`backend: ${endingSaid(child.pid, unasked)}`)
@@ -2351,7 +2458,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
     lock.abandon()
     return false
   }
-  const unasked = interrupt(child.pid)
+  const unasked = await interrupt(child.pid)
   if (unasked) {
     // It may have ended by itself in this very moment, which is as good
     await endedWithin(child, 5000)

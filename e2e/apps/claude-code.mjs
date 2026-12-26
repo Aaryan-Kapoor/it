@@ -2,7 +2,7 @@
 // needs no account: Claude Code's model is a stand-in on this machine that answers by a script
 // (claude-code/model.mjs), reached with ANTHROPIC_BASE_URL and a made-up key.
 //
-//   node e2e/apps/claude-code.mjs <folder Claude Code was installed into> [--setup-only]
+//   node e2e/apps/claude-code.mjs <folder Claude Code was installed into> [--setup-only | --terminal]
 //
 // The folder is one that `npm install --prefix` installed the official package into, so that
 // its `bin` holds `claude`. Everything else is made here, in throwaway folders: a home, Claude
@@ -19,9 +19,19 @@
 // page with one button, a browser paired as the owner's presses the button, and the stand-in must
 // then be asked for a new turn of the same conversation whose newest user message begins `[It]`
 // and ends `[action <id>]` for that click. It answers by running `it patch`, and the page's state
-// shows the change. Then Claude Code is closed and the button pressed again: It's service
-// reopens the conversation with Claude Code's own command (Auto-wake), and the reopened turn,
-// asked of the same stand-in, changes the page again. `--setup-only` stops before the loop.
+// shows the change. The button is pressed again while a command of the conversation is running, and
+// the stand-in must be given that click with the command's result. Then Claude Code is closed and
+// the button pressed again: It's service reopens the conversation with Claude Code's own command
+// (Auto-wake), and the reopened turn, asked of the same stand-in, changes the page again. Last,
+// but not on Windows, a new conversation is started from It, as its site starts one. `--setup-only`
+// stops before the loop.
+//
+// With `--terminal`, on Linux and macOS, the same loop is run as a person runs it, and not as a host
+// such as T3 Code does. Claude Code is in its own terminal interface (codex/terminal.py), its
+// settings are where they are by default, in the home folder, with no CLAUDE_CONFIG_DIR, and the
+// made-up key is stored there and is in no program's environment, It's service included. And the
+// conversation is the one that installs It: it is open before `it setup`, which it runs itself. Where
+// Claude Code does not then load the add-on by itself, `/reload-plugins` is typed, as It says to.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -29,15 +39,16 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { root, sleep, stopped } from '../lib.mjs'
+import { ask, root, sleep, stopped } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
-import { runs, standInModel, words, writes } from './claude-code/model.mjs'
+import { runs, standInModel, textOf, words, writes } from './claude-code/model.mjs'
 import { commandNames, homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
 
 printCleanly()
 const args = process.argv.slice(2)
 const prefix = args.find((a) => !a.startsWith('--'))
 const setupOnly = args.includes('--setup-only')
+const inTerminal = args.includes('--terminal')
 // On Windows, `npm install --global --prefix` puts the command, `claude.cmd`, in the folder itself
 // and not in its bin, and the program it runs is the package's own `claude.exe`, which is what
 // this script starts itself: a .cmd file is started only through a shell
@@ -82,10 +93,14 @@ const must = (name, ok, detail) => {
 // write nothing there
 const scratch = realpathSync.native(mkdtempSync(path.join(runRoot(os.tmpdir()), 'it-cc-')))
 const folders = Object.fromEntries(
-  Object.entries({ home: 'home', claude: 'claude', it: 'it', work: 'work', none: 'no-t3-code', browser: 'browser' }).map(([k, v]) => [
-    k,
-    path.join(scratch, v),
-  ]),
+  Object.entries({
+    home: 'home',
+    claude: inTerminal ? path.join('home', '.claude') : 'claude',
+    it: 'it',
+    work: 'work',
+    none: 'no-t3-code',
+    browser: 'browser',
+  }).map(([k, v]) => [k, path.join(scratch, v)]),
 )
 for (const folder of Object.values(folders)) mkdirSync(folder, { recursive: true })
 const IT = STANDALONE ? [path.join(folders.it, 'bin', windows ? 'it.exe' : 'it')] : [process.execPath, CLI]
@@ -120,7 +135,7 @@ const base = {
   ...homeOnWindows(folders.home),
   LANG: 'C.UTF-8',
   ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
-  CLAUDE_CONFIG_DIR: folders.claude,
+  ...(inTerminal ? {} : { CLAUDE_CONFIG_DIR: folders.claude }),
   DISABLE_AUTOUPDATER: '1',
   // Claude Code sends no telemetry and no error reports. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
   // would stop more, and is not set: with it, Claude Code 2.1.287 loads It's add-on and never runs
@@ -184,6 +199,105 @@ async function listed() {
     return { found: null, said: r.out + r.err }
   }
 }
+/**
+ * Starts the conversation: Claude Code as a host such as T3 Code runs it, one process with messages in
+ * and events out as lines of JSON, or, with `--terminal`, its own terminal interface in a terminal of
+ * its own. It may run `it` and nothing else without asking, as It's own reopening of a conversation
+ * allows, and in the terminal `it setup` and `it` by their whole paths too.
+ */
+function startConversation() {
+  notStopping()
+  const allowed = ['Bash(it:*)', ...(inTerminal ? [`Bash(${SETUP}:*)`, `Bash(${IT_THERE}:*)`] : [])]
+  const asked = ['--session-id', session, '--allowedTools', ...allowed, '--debug-file', debugFile]
+  const [program, ...argv] = inTerminal
+    ? ['python3', path.join(root, 'e2e', 'apps', 'codex', 'terminal.py'), '120', '40', CLAUDE, ...asked]
+    : [CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...asked]
+  conversation = spawn(program, argv, { cwd: folders.work, env: base, stdio: ['pipe', 'pipe', 'pipe'] })
+  let buf = ''
+  conversation.stdout.on('data', (d) => {
+    if (inTerminal) {
+      claudeSaid += d
+      return
+    }
+    buf += d
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+      const line = buf.slice(0, i)
+      buf = buf.slice(i + 1)
+      try {
+        events.push(JSON.parse(line))
+      } catch {}
+    }
+  })
+  conversation.stderr.on('data', (d) => (claudeSaid += d))
+  conversation.on('error', (err) => (conversationFault = err))
+}
+const ended = () => conversation.exitCode !== null || conversationFault !== null
+/** What Claude Code wrote down of the conversation, a line at a time. */
+function transcript() {
+  const projects = path.join(folders.claude, 'projects')
+  for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
+    const file = path.join(projects, folder, `${session}.jsonl`)
+    if (!existsSync(file)) continue
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .flatMap((row) => {
+        try {
+          return [JSON.parse(row)]
+        } catch {
+          return []
+        }
+      })
+  }
+  return []
+}
+/** The turns that are over, as Claude Code itself says: by its events, or, in its terminal, by what it wrote down of the conversation. */
+const finished = () =>
+  inTerminal
+    ? transcript().flatMap((r) =>
+        r.type === 'assistant' && r.message?.stop_reason === 'end_turn'
+          ? [{ subtype: 'success' }]
+          : r.type === 'user' && JSON.stringify(r.message?.content ?? '').includes('[Request interrupted by user')
+            ? [{ subtype: 'interrupted' }]
+            : [],
+      )
+    : events.filter((e) => e.type === 'result')
+const untilFinished = async (n, ms) => {
+  const end = Date.now() + ms
+  while (finished().length < n && Date.now() < end && !ended()) await sleep(200)
+  return finished().length >= n
+}
+/** Says something to the conversation, as the person or the host does: in the terminal it is typed, and Enter pressed once it is there. */
+async function say(text) {
+  if (!inTerminal) return void conversation.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`)
+  conversation.stdin.write(text)
+  await sleep(500)
+  conversation.stdin.write('\r')
+}
+/** What the terminal has shown, without the terminal's own codes. */
+const shown = () =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a terminal's codes begin with ESC
+  claudeSaid.replace(/\x1b\[[0-9;?<>=]*[A-Za-z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>()78][A-Za-z0-9]?/g, ' ')
+/**
+ * The conversation that installs It, as most people meet It: Claude Code is open, with no It on the
+ * machine, and its own Bash tool runs `it setup`. Gives what that command gave, read as `it` reads it.
+ */
+async function setupFromInside() {
+  startConversation()
+  // Typed once its terminal has been still for a moment, with the prompt drawn
+  let length = -1
+  for (const end = Date.now() + 60_000; Date.now() < end && !ended() && (claudeSaid.length !== length || length < 200); await sleep(1500))
+    length = claudeSaid.length
+  await say('Install It for this conversation.')
+  const over = await untilFinished(1, 300_000)
+  const result = model.turns.flatMap((t) => t.results).find(Boolean)
+  const out = textOf(result?.content)
+  let json = null
+  try {
+    json = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1))
+  } catch {}
+  return { code: over && result && !result.is_error ? 0 : 1, out: out || shown().slice(-1500), err: conversationFault?.message ?? '', json }
+}
+
 const statusOf = async (ms) => {
   const r = await it('status', { ms })
   return { claudeCode: r.json?.harnesses?.find((h) => h.id === 'claude-code'), said: r.out + r.err }
@@ -234,6 +348,14 @@ const serviceLog = path.join(scratch, 'service.log')
 const debugFile = path.join(scratch, 'claude-debug.txt')
 const events = []
 let claudeSaid = ''
+// The conversation's id is chosen here, so that It can be asked about it before anything is said in it
+const session = randomUUID()
+/** Where `it setup` leaves the `it` command. */
+const IT_THERE = path.join(folders.it, 'bin', 'it')
+/** Whether the open conversation's shell did not find `it` by its name. */
+let notFound = false
+/** `it setup` for Claude Code alone, as a command its Bash tool runs before there is an `it` on its PATH. */
+const SETUP = [...IT, 'setup'].join(' ')
 
 let sessionAtFirst = null
 const clickTurns = []
@@ -243,6 +365,8 @@ const wokenSteps = {}
 let slowTurn = 2
 /** What a reopened turn sets the page's state to: the first as before, and each after it by its number. */
 const pressedBy = (n) => (n === 2 ? 'again' : `woken-${n}`)
+/** What the person asks for where they start a conversation from It, the page its agent makes, and the first request that conversation makes of the model. */
+const STARTED = { prompt: 'Make a page for the start', page: 'from-a-start', turn: null }
 
 try {
   // The script the stand-in answers by. The person's message makes a page; the page's result
@@ -252,12 +376,24 @@ try {
   model = await standInModel((turn) => {
     const result = turn.results[0]
     const resultText = result ? (typeof result.content === 'string' ? result.content : JSON.stringify(result.content)) : ''
+    // As It's skill tells an agent whose shell does not find `it`: the same command, from where the program is
+    if (inTerminal && result?.is_error && /command not found/.test(resultText)) {
+      const [command] = turn.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.id === result.tool_use_id)
+      if (!notFound) console.log('       `it` is not on the PATH of the open conversation’s shell: the agent runs it from where it is')
+      notFound = true
+      return runs(command.input.command.replace(/^it /, `${IT_THERE} `), 'Running it from where it is.')
+    }
+    if (!result && /^Install It for this conversation/.test(turn.text)) return runs(`${SETUP} --only claude-code --no-service`, 'Setting It up.')
     if (!result && /^Make a page with one button/.test(turn.text)) {
       sessionAtFirst = turn.session
       return runs(
         `it create "One button" --id ${PAGE} --state '{"pressed":"no"}' --open --html '<p>Pressed: <b id="seen" data-it-bind="pressed">no</b></p><button id="go">Press</button><script>document.getElementById("go").onclick = () => It.action("press")</script>'`,
         'Making the page.',
       )
+    }
+    if (!result && turn.text.includes(STARTED.prompt)) {
+      STARTED.turn = turn
+      return runs(`it create "Started" --id ${STARTED.page} --open --html '<p>Started from It</p>'`, 'Making the page.')
     }
     if (!result && turn.text.startsWith('[It]')) {
       clickTurns.push(turn)
@@ -277,13 +413,25 @@ try {
     }
     // A turn the person starts, which works for a while: a few seconds, or until it is stopped.
     // Claude Code refuses a long `sleep` by itself, so a long one is several short ones
-    if (!result && /^Work on this for a while/.test(turn.text)) return runs('sleep 6', 'Working on it.')
+    if (!result && /^Work on this for a while/.test(turn.text)) return runs(`sleep ${windows ? 24 : 6}`, 'Working on it.')
     if (!result && /^Work on this until you are stopped/.test(turn.text))
       return runs(Array.from({ length: 10 }, () => 'sleep 9').join(' && '), 'Working on it.')
     if (result) return words(result.is_error ? `The command failed: ${resultText.slice(0, 300)}` : 'Done.')
     return words('Nothing to do.')
   })
-  Object.assign(base, { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: MADE_UP_KEY })
+  Object.assign(base, { ANTHROPIC_BASE_URL: model.url, ...(inTerminal ? {} : { ANTHROPIC_API_KEY: MADE_UP_KEY }) })
+  // A Claude Code that is signed in and has been used before in this folder: what it asks a new person is answered
+  if (inTerminal)
+    writeFileSync(
+      path.join(folders.home, '.claude.json'),
+      JSON.stringify({
+        primaryApiKey: MADE_UP_KEY,
+        hasCompletedOnboarding: true,
+        theme: 'dark',
+        projects: { [folders.work]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } },
+      }),
+      { mode: 0o600 },
+    )
 
   const version = (await claude('--version')).out.trim()
   console.log(`Claude Code ${version}, installed from its package into ${prefix}\n`)
@@ -302,7 +450,7 @@ try {
   )
   must('no `it` is on the PATH the run gives its programs', already.length === 0, already.join(', '))
   // The first run on a fresh machine, connecting Claude Code and no other app
-  const setup = await it('setup', '--only', 'claude-code', '--no-service', { ms: 300_000 })
+  const setup = inTerminal ? await setupFromInside() : await it('setup', '--only', 'claude-code', '--no-service', { ms: 300_000 })
   const connected = setup.json?.harnesses?.find((h) => h.id === 'claude-code')
   must('`it setup --only claude-code` connects Claude Code', setup.code === 0 && connected?.addon === 'connected', setup.out + setup.err)
 
@@ -341,21 +489,24 @@ try {
   let now = await statusOf()
   check('and `it status` agrees that Claude Code is connected', now.claudeCode?.addon === 'connected', now.said)
 
-  const off = await claude('plugin', 'disable', PLUGIN, '--scope', 'user')
-  ;({ found, said } = await listed())
-  check('Claude Code turns It’s plugin off with its own command', off.code === 0 && found?.enabled === false, off.out + off.err + said)
-  now = await until(statusOf, (s) => s.claudeCode?.addon === 'disabled', patience(20_000))
-  check(
-    'and `it status` says that the add-on is turned off in Claude Code',
-    now.claudeCode?.addon === 'disabled' && /turned off/.test(now.claudeCode?.detail ?? ''),
-    now.said,
-  )
+  // Not with the conversation already open, whose add-on this would take out again under it
+  if (!inTerminal) {
+    const off = await claude('plugin', 'disable', PLUGIN, '--scope', 'user')
+    ;({ found, said } = await listed())
+    check('Claude Code turns It’s plugin off with its own command', off.code === 0 && found?.enabled === false, off.out + off.err + said)
+    now = await until(statusOf, (s) => s.claudeCode?.addon === 'disabled', patience(20_000))
+    check(
+      'and `it status` says that the add-on is turned off in Claude Code',
+      now.claudeCode?.addon === 'disabled' && /turned off/.test(now.claudeCode?.detail ?? ''),
+      now.said,
+    )
 
-  const on = await claude('plugin', 'enable', PLUGIN, '--scope', 'user')
-  ;({ found, said } = await listed())
-  check('Claude Code turns it back on with its own command', on.code === 0 && found?.enabled === true, on.out + on.err + said)
-  now = await until(statusOf, (s) => s.claudeCode?.addon === 'connected', patience(20_000))
-  must('and `it status` says that Claude Code is connected again', now.claudeCode?.addon === 'connected', now.said)
+    const on = await claude('plugin', 'enable', PLUGIN, '--scope', 'user')
+    ;({ found, said } = await listed())
+    check('Claude Code turns it back on with its own command', on.code === 0 && found?.enabled === true, on.out + on.err + said)
+    now = await until(statusOf, (s) => s.claudeCode?.addon === 'connected', patience(20_000))
+    must('and `it status` says that Claude Code is connected again', now.claudeCode?.addon === 'connected', now.said)
+  }
 
   if (!setupOnly) {
     // ---------- the loop, with a stand-in for the model ----------
@@ -371,66 +522,25 @@ try {
     await tab.goto(pairing)
     await tab.locator('header.bar').waitFor({ timeout: 30_000 })
 
-    // Claude Code as a host such as T3 Code runs it: one process, messages in and events out as
-    // lines of JSON. It may run `it` and nothing else without asking, as It's own reopening of
-    // a conversation allows.
-    // The conversation's id is chosen here, so that It can be asked about it before anything is said in it
-    const session = randomUUID()
-    notStopping()
-    conversation = spawn(
-      CLAUDE,
-      [
-        '-p',
-        '--input-format',
-        'stream-json',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        '--session-id',
-        session,
-        '--allowedTools',
-        'Bash(it:*)',
-        '--debug-file',
-        debugFile,
-      ],
-      {
-        cwd: folders.work,
-        env: base,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    )
-    let buf = ''
-    conversation.stdout.on('data', (d) => {
-      buf += d
-      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
-        const line = buf.slice(0, i)
-        buf = buf.slice(i + 1)
-        try {
-          events.push(JSON.parse(line))
-        } catch {}
-      }
-    })
-    conversation.stderr.on('data', (d) => (claudeSaid += d))
-    conversation.on('error', (err) => (conversationFault = err))
-    const ended = () => conversation.exitCode !== null || conversationFault !== null
-    const finished = () => events.filter((e) => e.type === 'result')
-    const untilFinished = async (n, ms) => {
-      const end = Date.now() + ms
-      while (finished().length < n && Date.now() < end && !ended()) await sleep(200)
-      return finished().length >= n
-    }
-
+    if (!inTerminal) startConversation()
     // The add-on, once Claude Code has loaded it, asks the connector for the conversation's clicks
     // and puts It's folder on the PATH of the commands the conversation runs. Until then a command
     // that names no conversation and an `it` that is not found would say nothing of the add-on:
     // the person's first message is typed once It says that a click would arrive by itself, as
     // a person typing takes longer than that.
     const asWhat = { IT_HARNESS: 'claude-code', IT_SESSION: session }
-    const heard = await until(
-      (ms) => it('status', { env: asWhat, ms }),
-      (s) => s.json?.arrives?.byItself === true,
-      patience(60_000),
-    )
+    const hears = (time) =>
+      until(
+        (ms) => it('status', { env: asWhat, ms }),
+        (s) => s.json?.arrives?.byItself === true,
+        time,
+      )
+    let heard = await hears(inTerminal ? 15_000 : patience(60_000))
+    if (inTerminal && heard.json?.arrives?.byItself !== true) {
+      console.log('       Claude Code did not load the add-on into the open conversation by itself: /reload-plugins is typed')
+      await say('/reload-plugins')
+      heard = await hears(60_000)
+    } else if (inTerminal) console.log('       Claude Code loaded the add-on into the open conversation by itself')
     const loaded = () => (existsSync(debugFile) ? readFileSync(debugFile, 'utf8') : '')
     must(
       'Claude Code loads It’s add-on, and It says that a click on that conversation’s page arrives by itself through it',
@@ -441,13 +551,19 @@ try {
         .join('\n')}`,
     )
 
-    conversation.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'Make a page with one button on It.' } })}\n`)
-    const firstDone = await untilFinished(1, patience(120_000))
-    const created = model.turns.flatMap((t) => t.results).find(Boolean)
+    // The turns that were over before the page's: the one that installed It, where the conversation did that
+    const before = finished().length
+    const asked = model.turns.length
+    await say('Make a page with one button on It.')
+    const firstDone = await untilFinished(before + 1, patience(120_000))
+    const created = model.turns
+      .slice(asked)
+      .flatMap((t) => t.results)
+      .at(-1)
     must(
       'the first turn runs `it create --open` through Claude Code’s own Bash tool, and ends',
-      firstDone && finished()[0]?.subtype === 'success' && created && !created.is_error,
-      JSON.stringify({ created, result: finished()[0]?.subtype }),
+      firstDone && finished()[before]?.subtype === 'success' && created && !created.is_error,
+      JSON.stringify({ created, result: finished()[before]?.subtype }),
     )
     const made = await it('read', PAGE)
     must(
@@ -483,7 +599,9 @@ try {
     await frame.locator('#go').click()
     const clickBy = Date.now() + patience(90_000)
     while (!clickTurns.length && Date.now() < clickBy && !ended()) await sleep(200)
-    const action = (await it('read', PAGE)).json?.recentActions?.[0]
+    const reading = await it('read', PAGE)
+    const action = reading.json?.recentActions?.[0]
+    if (!action) console.log(`       \`it read\` gave no click (exit ${reading.code}): ${reading.out.slice(0, 600)}${reading.err.slice(0, 600)}`)
     const turn = clickTurns[0]
     must(
       'the click comes back into Claude Code as a new turn, asked of the model',
@@ -512,13 +630,17 @@ try {
       recorded?.delivery === 'handed_off' && recorded?.route === 'addon',
       JSON.stringify(recorded ?? handed.err),
     )
-    check('and the turn ends', await untilFinished(2, patience(60_000)), JSON.stringify(finished()))
+    check('and the turn ends', await untilFinished(before + 2, patience(60_000)), JSON.stringify(finished()))
     const state = await until(
       (ms) => it('state', PAGE, { ms }),
       (s) => s.json?.state?.pressed === 'yes',
       patience(15_000),
     )
-    check('the agent’s `it patch` changed the page’s state', state.json?.state?.pressed === 'yes', state.out + state.err)
+    check(
+      'the agent’s `it patch` changed the page’s state',
+      state.json?.state?.pressed === 'yes',
+      `${state.out}${state.err}\nwhat the command gave the model: ${JSON.stringify(model.turns.slice(model.turns.indexOf(turn) + 1).flatMap((t) => t.results))}`,
+    )
     const seen = await frame
       .locator('#seen', { hasText: 'yes' })
       .waitFor({ timeout: 15_000 })
@@ -542,29 +664,43 @@ try {
       } while (Date.now() < end)
       return now
     }
-    const say = (text) => conversation.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`)
-    say('Work on this for a while.')
+    await say('Work on this for a while.')
     const whileItRuns = await barSays('Claude Code is working', patience(30_000))
     check(
       'while a turn the person started runs, the bar above the page says that Claude Code is working, and offers no Stop',
       whileItRuns === 'Claude Code is working' && (await tab.locator('.page-nav button[aria-label="Stop Claude Code"]').count()) === 0,
       JSON.stringify({ whileItRuns }),
     )
-    const ran = await untilFinished(3, patience(60_000))
+    // The button is pressed while that turn's command runs. The click waits for the command's result
+    // and is given to the model with it, in the same turn: none of its own is started for it
+    const midTurn = model.turns.length
+    await frame.locator('#go').click()
+    const ran = await untilFinished(before + 3, patience(60_000))
+    const joined = model.turns.slice(midTurn).find((t) => t.results.length)
+    const during = (await it('read', PAGE)).json?.recentActions?.[0]
+    check(
+      'a click made while a command of that turn runs is given to the model with the command’s result, and starts no turn of its own',
+      during?.id && during.id !== action?.id && JSON.stringify(joined?.messages ?? '').includes(`[action ${during.id}]`) && clickTurns.length === 1,
+      JSON.stringify({ click: during, given: joined?.messages?.slice(-2), turnsOfClicks: clickTurns.length }),
+    )
     const afterIt = await barSays(null, patience(15_000))
     check('and once that turn has ended, it says so no more', ran && afterIt === null, JSON.stringify({ ran, afterIt }))
-    say('Work on this until you are stopped.')
+    await say('Work on this until you are stopped.')
     const longOne = await barSays('Claude Code is working', patience(30_000))
     await sleep(3000)
-    conversation.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: 'it-e2e-stop', request: { subtype: 'interrupt' } })}\n`)
+    conversation.stdin.write(
+      inTerminal ? '\x1b' : `${JSON.stringify({ type: 'control_request', request_id: 'it-e2e-stop', request: { subtype: 'interrupt' } })}\n`,
+    )
     const stoppedAt = Date.now()
     const afterStop = await barSays(null, patience(15_000))
     check(
-      'a turn stopped as a host such as T3 Code stops it is said to be over within a few seconds',
+      inTerminal
+        ? 'a turn stopped with Escape is said to be over within a few seconds'
+        : 'a turn stopped as a host such as T3 Code stops it is said to be over within a few seconds',
       longOne === 'Claude Code is working' && afterStop === null,
       JSON.stringify({ longOne, afterStop, after: Date.now() - stoppedAt }),
     )
-    await untilFinished(4, patience(30_000))
+    await untilFinished(before + 4, patience(30_000))
 
     // ---------- a closed conversation, reopened ----------
     // Claude Code is closed, and the page is pressed again. It's service, which was given the
@@ -584,7 +720,9 @@ try {
     await frame.locator('#go').click()
     const wokenBy = Date.now() + patience(120_000)
     while (clickTurns.length < 2 && Date.now() < wokenBy) await sleep(250)
-    const second = (await it('read', PAGE)).json?.recentActions?.[0]
+    const rereading = await it('read', PAGE)
+    const second = rereading.json?.recentActions?.[0]
+    if (!second) console.log(`       \`it read\` gave no click (exit ${rereading.code}): ${rereading.out.slice(0, 600)}${rereading.err.slice(0, 600)}`)
     const woken = clickTurns[1]
     must(
       'a click on the page of the closed conversation reopens it through Claude Code’s own command, as a new turn asked of the model',
@@ -594,19 +732,7 @@ try {
     // The conversation was begun without a window and with no mode, which Claude Code 2.1.302 and later start in Manual, and
     // earlier ones in Auto. Reopened in Auto, the starting value, a Manual conversation is said on the bar to run in more than
     // it was in, once Claude Code has written down that it does; one that was in Auto is said nothing of
-    const firstMode = (() => {
-      for (const folder of readdirSync(path.join(folders.claude, 'projects'))) {
-        const file = path.join(folders.claude, 'projects', folder, `${session}.jsonl`)
-        if (!existsSync(file)) continue
-        for (const row of readFileSync(file, 'utf8').split('\n')) {
-          try {
-            const r = JSON.parse(row)
-            if (r.type === 'user' && r.permissionMode) return r.permissionMode
-          } catch {}
-        }
-      }
-      return null
-    })()
+    const firstMode = transcript().find((r) => r.type === 'user' && r.permissionMode)?.permissionMode ?? null
     const raised =
       'This conversation was last in Manual, and It reopened it in Auto. To keep it in Manual, choose Manual beside Claude Code’s Auto-wake under Machines'
     const barNow = async (ms) => {
@@ -739,6 +865,49 @@ try {
       if (settingsBefore === null) rmSync(settingsFile, { force: true })
       else writeFileSync(settingsFile, settingsBefore)
     }
+
+    // ---------- a conversation started from It ----------
+    // As the site's composer starts one, by the paired browser's own session, with a model and an
+    // effort chosen. Not on Windows, whose job is long as it is
+    if (!windows) {
+      const owner = await tab.evaluate(async () => ({
+        displayKey: localStorage.getItem('it.display'),
+        token: (await (await fetch('/session/token', { method: 'POST', headers: { 'x-it-site': '1' } })).json()).token,
+      }))
+      const backend = `http://127.0.0.1:${PORT + 40}`
+      const machine = (await ask('query', 'machines:list', {}, owner.token, backend)).value?.[0]
+      const start = await ask(
+        'mutation',
+        'workspaces:start',
+        {
+          machineId: machine?.id,
+          harness: 'claude-code',
+          folder: folders.work,
+          prompt: STARTED.prompt,
+          model: 'sonnet',
+          effort: 'low',
+          displayKey: owner.displayKey,
+          clientId: `e2e-start-${randomUUID()}`,
+        },
+        owner.token,
+        backend,
+      )
+      const workspace = await until(
+        async () => (start.ok ? (await ask('query', 'workspaces:get', { key: start.value.key }, owner.token, backend)).value : null),
+        (w) => (w?.bound && w.face?.slug === STARTED.page) || !start.ok,
+        90_000,
+      )
+      check(
+        'a conversation started from It, with a model and an effort chosen, runs in the real Claude Code and asks the model what the person asked, with both',
+        /sonnet/.test(STARTED.turn?.model ?? '') && STARTED.turn?.effort === 'low' && STARTED.turn.session !== session,
+        JSON.stringify({ start, starts: machine?.starts, model: STARTED.turn?.model, effort: STARTED.turn?.effort, status: workspace?.status }),
+      )
+      check(
+        'and the page its agent opens becomes the page of the workspace it was started for',
+        workspace?.bound === true && workspace.face?.slug === STARTED.page,
+        JSON.stringify(workspace),
+      )
+    }
     if (model.faults.length) check('the stand-in for the model answered every request', false, model.faults.join('; '))
   }
 } catch (err) {
@@ -836,7 +1005,7 @@ function report() {
           : '(nothing)'
       }`,
     )
-    console.log(`\n--- Claude Code’s events\n${events.map((e) => `${e.type} ${e.subtype ?? ''}`).join('\n')}\n${claudeSaid.slice(-2000)}`)
+    console.log(`\n--- Claude Code’s events\n${events.map((e) => `${e.type} ${e.subtype ?? ''}`).join('\n')}\n${shown().slice(-2000)}`)
     if (model)
       console.log(
         `\n--- what the stand-in for the model was asked\n${model.turns.map((t) => JSON.stringify({ text: t.text.slice(0, 200), results: t.results.length, session: t.session })).join('\n')}\nasides: ${model.asides.join(', ')}`,

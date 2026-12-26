@@ -57,6 +57,7 @@ import {
   type WorkspaceCardRow,
   workspaceCard,
 } from './grid-data'
+import { useMachineList } from './heard'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, onAnswered, onShownAgain, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
@@ -66,7 +67,8 @@ import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound,
 import { openPill, Pill } from './pill'
 import { byFinger } from './pointer'
 import { useKept } from './quietly'
-import type { MachineRow, ScreenRow } from './start-data'
+import { useSession } from './session'
+import type { ScreenRow } from './start-data'
 import { onceDrawnFor } from './still'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
@@ -278,7 +280,7 @@ export function PagesGrid({
   onQuery: (q: string) => void
 }) {
   const list = useKept(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
-  const machines = useKept(api.machines.list, {}) as MachineRow[] | undefined
+  const machines = useMachineList()
   const takesScreens = useBackendTakes(TAKES.screens)
   const screensSaid = useKept(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip', true) as ScreenRow[] | undefined
   // On Back the screen names may still be loading. Keep the cards in place so the
@@ -290,10 +292,11 @@ export function PagesGrid({
   const now = useNow(5_000)
   /** The time machines are judged by, and so whether the agents on them are at work. */
   const heard = heardBy(now)
+  const { user } = useSession()
   // What the person opened here, over this grid or in another tab of the browser, which is as good as seen in both
   const written = useSyncExternalStore(hearSeen, seenWritten)
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again each time what is kept of it has changed
-  const seen = useMemo(() => seenKept(serverNow()), [written])
+  const seen = useMemo(() => seenKept(serverNow(), user), [written, user])
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>('newest')
@@ -1197,7 +1200,8 @@ function ArchivedPage({
   if (said) had.current = said
   const got = said ?? had.current
   const unarchive = useMutation(api.workspaces.unarchive)
-  const [seen] = useState(() => seenKept(serverNow()))
+  const { user } = useSession()
+  const [seen] = useState(() => seenKept(serverNow(), user))
   const unreachable = useUnreachable()
   const first = got?.workspaces[0]?.key
   useLayoutEffect(() => {

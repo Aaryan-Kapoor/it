@@ -20,6 +20,7 @@ import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
 import { newsOf } from './grid-data'
+import { useMachineList } from './heard'
 import { hearFrame } from './keyboard'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, keepIn, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
@@ -60,7 +61,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
 import { UpdatedOverPage } from './service'
 import { useSession } from './session'
-import { awake, type MachineRow } from './start-data'
+import { awake } from './start-data'
 import { theirs } from './theirs'
 import { used } from './used'
 import {
@@ -143,16 +144,21 @@ const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: 
 const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
 /** The workspace at `/w/<key>`. One that is not the person's, or no longer there, is the site's to say so of, as of a page (app.tsx). */
-export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
-  return <WorkspaceIn key={workspaceKey} wkey={workspaceKey} />
+/** `onGiven` is told the workspace once It has given it to this tab, which it does for no one but whose it is. */
+export function WorkspaceView({ workspaceKey, onGiven }: { workspaceKey: string; onGiven?: (key: string) => void }) {
+  return <WorkspaceIn key={workspaceKey} wkey={workspaceKey} onGiven={onGiven} />
 }
 
 type Phase = 'forming' | 'changing' | 'page'
 
-function WorkspaceIn({ wkey }: { wkey: string }) {
+function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string) => void }) {
   const { user: who, role, service } = useSession()
   const user = who ?? ''
   const { w: got, now, status, failure } = useWorkspace(wkey)
+  const given = Boolean(got)
+  useEffect(() => {
+    if (given) onGiven?.(wkey)
+  }, [given, wkey, onGiven])
   const slug = got?.face?.slug
   const page = useKept(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip', true)
   // A call made for the page itself is answered wherever the page may be acted on, on a screen too, as
@@ -171,7 +177,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const takesLock = useBackendTakes(TAKES.displayLock)
   const connected = useConnected()
   const display = useKept(api.displays.mine, { key: displayKey() }, true)
-  const machines = useKept(api.machines.list, allowed.retry ? {} : 'skip', true) as MachineRow[] | undefined
+  const machines = useMachineList(true, allowed.retry)
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // A screen is not given the machines: the workspace says it there. (Functions from before they said it say nothing of it)
   const system = machine?.system ?? w?.machine.system ?? null

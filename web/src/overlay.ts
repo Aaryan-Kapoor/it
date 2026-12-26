@@ -33,6 +33,8 @@ const asking = (): HTMLElement | null => {
   if (at instanceof HTMLElement && at !== document.body) return at
   return pressed && performance.now() - pressed.at < OPENED_BY_MS ? pressed.on : null
 }
+/** The dialogs that are open now, the last opened last. */
+export const openDialogs = (): readonly HTMLElement[] => layers
 const boxOf = (at: Element | null) => layers.find((box) => box.contains(at))
 /** What a dialog that has the keyboard was asked for by, where one has it. */
 export const askedFrom = (at: Element | null): HTMLElement | null => askedBy.get(boxOf(at)!) ?? null

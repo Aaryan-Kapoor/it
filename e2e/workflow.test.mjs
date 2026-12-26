@@ -258,35 +258,41 @@ describe('what the jobs are held to running', () => {
     expect(stepWith('test', 'uses: oven-sh/setup-bun@')).toBeGreaterThan(-1)
   })
 
-  test('each system’s unit tests are cut into halves that together run every test file, and what is run beside them is run once, in the first half', () => {
+  test('each system’s unit tests are cut into parts that together run every test file, and what is run beside them is run once, in the first part', () => {
     const job = jobs.test.filter((line) => !/^\s*#/.test(line)).join('\n')
-    // Every system has both halves, and the job's name says which half it is. The whole of what
-    // the job is run for is held to, so that nothing takes a half of a system away again
+    // Every system has as many parts as it says it is cut into, and the job's name says which part it
+    // is. The whole of what the job is run for is held to, so that nothing takes a part of a system away
     const own = job.split('\n')
     expect(own.slice(own.indexOf('    strategy:'), own.indexOf('    steps:'))).toEqual([
       '    strategy:',
       '      fail-fast: false',
       '      matrix:',
       '        os: [ubuntu-latest, macos-latest, windows-latest]',
-      '        shard: [1, 2]',
+      '        shard: [1, 2, 3]',
+      '        exclude:',
+      '          - os: macos-latest',
+      '            shard: 3',
       '        include:',
       '          - os: ubuntu-latest',
       '            experimental: false',
+      '            of: 3',
       '          - os: macos-latest',
       '            experimental: false',
+      '            of: 2',
       '          - os: windows-latest',
       '            experimental: true',
+      '            of: 3',
     ])
-    expect(job).toMatch(/^ {4}name: Unit tests \(\$\{\{ matrix\.os \}\}, \$\{\{ matrix\.shard \}\} of 2\)$/m)
-    // The one run of vitest is told which half it is, of as many as there are
+    expect(job).toMatch(/^ {4}name: Unit tests \(\$\{\{ matrix\.os \}\}, \$\{\{ matrix\.shard \}\} of \$\{\{ matrix\.of \}\}\)$/m)
+    // The one run of vitest is told which part it is, of as many as there are
     const tests = steps('test').filter((step) => /run: npm test\b/.test(step))
     expect(tests).toHaveLength(1)
-    expect(tests[0]).toMatch(/run: npm test -- --shard=\$\{\{ matrix\.shard \}\}\/2$/m)
+    expect(tests[0]).toMatch(/run: npm test -- --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.of \}\}$/m)
     expect(tests[0]).toMatch(/if: \$\{\{ !cancelled\(\) \}\}$/m)
-    // What the tests need is come by in each half, before the tests run
+    // What the tests need is come by in each part, before the tests run
     const at = stepWith('test', 'run: npm test')
     for (const step of steps('test').slice(0, at)) expect(step).not.toMatch(/matrix\.shard/)
-    // What is run beside them under Bun, in the first half alone
+    // What is run beside them under Bun, in the first part alone
     const beside = steps('test').slice(at + 1)
     expect(beside.length).toBeGreaterThan(0)
     for (const step of beside) expect(step).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1\b/)
@@ -316,6 +322,7 @@ describe('what the jobs are held to running', () => {
       'node e2e/ready.mjs',
       'node e2e/run.mjs $SUITE',
       'node e2e/push.mjs',
+      'node e2e/controls.mjs',
       'kill "$(cat it-stack.pid)"',
       'node e2e/logs.mjs',
       'actions/upload-artifact@',
@@ -360,7 +367,7 @@ describe('what the jobs are held to running', () => {
     }
     expect([...inside]).toEqual(['begin', ...parts, 'writtenDown'])
     // What is checked beside the run is checked in one part's job, and that is a part there is
-    for (const text of ['node e2e/push.mjs', 'node e2e/https.mjs']) {
+    for (const text of ['node e2e/push.mjs', 'node e2e/controls.mjs', 'node e2e/https.mjs']) {
       const only = /matrix\.part == '(\w+)'/.exec(steps('e2e')[stepWith('e2e', text)])?.[1]
       expect(parts, text).toContain(only)
     }
@@ -472,6 +479,14 @@ describe('what the jobs are held to running', () => {
       /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
     )
     expect(push).not.toMatch(/continue-on-error/)
+  })
+
+  test('the site’s own controls are checked with the standalone program, whatever became of the suite before them', () => {
+    const controls = steps('e2e')[stepWith('e2e', 'node e2e/controls.mjs')]
+    expect(controls).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
+    expect(controls).not.toMatch(/continue-on-error/)
   })
 
   test('the audit of everything is run whatever the audit of what the product depends on found', () => {
@@ -689,8 +704,10 @@ describe.skipIf(!shell || process.platform === 'win32').each([
     const standIn = [
       '#!/bin/sh',
       '[ "$1" = e2e/stack.mjs ] || exit 0',
+      asked === 'at once' ? '' : asked === 'never' ? `trap '' TERM` : `trap 'exit ${asked}' TERM`,
+      // Said once it knows what to do when it is asked to stop, and not before
       'echo "ready" > "$IT_STACK_LOGS/service.log"',
-      asked === 'at once' ? 'exit 3' : asked === 'never' ? `trap '' TERM` : `trap 'exit ${asked}' TERM`,
+      asked === 'at once' ? 'exit 3' : '',
       // It ends by itself within the minute, so that none is left running whatever becomes of the test
       'n=0; while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done',
       '',
@@ -708,9 +725,11 @@ describe.skipIf(!shell || process.platform === 'win32').each([
     }
     const began = asRunner(start, { env, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] })
     expect(began.status, began.stderr).toBe(0)
-    // The stack is started behind the step, and has written its process id down a moment later
+    // The stack is started behind the step, and has written its process id down and is ready a moment later
     const noted = path.join(temp, 'it-stack.pid')
-    for (const end = Date.now() + 10_000; !(existsSync(noted) && readFileSync(noted, 'utf8').trim()) && Date.now() < end; ) spawnSync('sleep', ['0.05'])
+    const said = (file) => existsSync(file) && readFileSync(file, 'utf8').trim()
+    const ready = path.join(env.IT_STACK_LOGS, 'service.log')
+    for (const end = Date.now() + 10_000; !(said(noted) && said(ready)) && Date.now() < end; ) spawnSync('sleep', ['0.05'])
     const pid = Number(readFileSync(noted, 'utf8'))
     expect(pid).toBeGreaterThan(1)
     started.push(pid)
@@ -726,8 +745,12 @@ describe.skipIf(!shell || process.platform === 'win32').each([
       temp,
       alive,
       // Where the step says for itself how long it waits, it is run with this in its place
-      stops: (waits) =>
-        asRunner(stop.replace(/seq 1 \d+/, `seq 1 ${waits}`), { env: { ...env, WAITS: String(waits) }, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] }),
+      stops: (waits, cameUp = 'success') =>
+        asRunner(stop.replace(/seq 1 \d+/, `seq 1 ${waits}`), {
+          env: { ...env, WAITS: String(waits), CAME_UP: cameUp },
+          cwd: temp,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }),
       kept: () => (existsSync(path.join(temp, 'it-kept')) ? readdirSync(path.join(temp, 'it-kept')).sort() : null),
       setAside: () => readFileSync(output, 'utf8'),
     }
@@ -760,6 +783,17 @@ describe.skipIf(!shell || process.platform === 'win32').each([
     expect(it.setAside()).toBe('set-aside=yes\n')
   }, 60_000)
 
+  test('a stack in which It never came up fails the step as that, and not as an It that did not stop, and what it wrote is set aside', async () => {
+    expect(own.find((step) => step.includes('id: stop'))).toMatch(/^ {10}CAME_UP: \$\{\{ steps\.stack\.outcome \}\}$/m)
+    const it = runner('at once')
+    for (const end = Date.now() + 10_000; !existsSync(path.join(it.temp, 'it-stack.ended')) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50))
+    const ran = it.stops(20, 'failure')
+    expect(ran.status).toBe(1)
+    expect(ran.stdout).toMatch(/::error::The stack ended with 3, and It had not come up before that/)
+    expect(ran.stdout).not.toContain('did not stop')
+    expect(it.setAside()).toBe('set-aside=yes\n')
+  }, 60_000)
+
   test('a stack that has not ended when the wait is over fails the step, is not killed, and nothing it wrote is copied, so that nothing is read or kept', () => {
     const it = runner('never')
     const ran = it.stops(2)
@@ -778,6 +812,42 @@ describe.skipIf(!shell || process.platform === 'win32').each([
 // one that is empty. The step is run as it is written, with a stand-in that writes that file.
 describe.skipIf(!shell || process.platform === 'win32')('the browser suite on macOS and Windows', () => {
   const stackAt = flow.findIndex((step) => step.includes('node e2e/stack.mjs'))
+
+  // Git's bash hands on to whatever it starts there that Ctrl-C is switched off, and the backend program stops on nothing else
+  test('starts the stack on Windows so that what it starts hears Ctrl-C, and as it is everywhere else', () => {
+    const start = scriptOf(flow.find((step) => step.includes('id: stack')))
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'it-platforms-test-'))
+    try {
+      const bin = path.join(temp, 'bin')
+      mkdirSync(bin)
+      // Each stand-in notes how it was run, and the one for PowerShell runs what it was given
+      writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho "node $*" >> "$NOTED"\n')
+      writeFileSync(path.join(bin, 'powershell.exe'), '#!/bin/sh\necho "powershell $*" >> "$NOTED"\nwhile [ "$1" != node ]; do shift; done\n"$@"\n')
+      for (const name of ['node', 'powershell.exe']) chmodSync(path.join(bin, name), 0o755)
+      for (const system of ['Windows', 'macOS']) {
+        const own = path.join(temp, system)
+        mkdirSync(own)
+        const noted = path.join(own, 'noted')
+        const ran = asRunner(`${start}\nfor _ in $(seq 1 50); do [ -s "$RUNNER_TEMP/it-stack.ended" ] && break; sleep 0.1; done`, {
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NOTED: noted, RUNNER_OS: system, RUNNER_TEMP: own, IT_STACK_LOGS: path.join(own, 'logs') },
+          cwd: root,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        expect(ran.status, ran.stderr).toBe(0)
+        const lines = readFileSync(noted, 'utf8').trim().split('\n')
+        expect(lines.sort(), system).toEqual(
+          [
+            'node e2e/ready.mjs 300',
+            'node e2e/stack.mjs',
+            ...(system === 'Windows' ? ['powershell -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 node e2e/stack.mjs'] : []),
+          ].sort(),
+        )
+        expect(readFileSync(path.join(own, 'it-stack.ended'), 'utf8').trim()).toBe('0')
+      }
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
 
   test('says that the job was cut off where Windows ended the stack with it, and waits for a stack everywhere else', () => {
     const stop = flow.find((step) => step.includes('id: stop'))

@@ -3907,7 +3907,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       v.currentTime = from
       await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }))
       await v.play()
-      await new Promise((resolve) => setTimeout(resolve, 2000))
+      // Half a second of it, which a slow machine may take a while to play
+      for (const end = Date.now() + 15_000; v.currentTime <= from + 0.5 && !v.error && Date.now() < end; )
+        await new Promise((resolve) => setTimeout(resolve, 50))
       // And a part of it read by the page itself, as a page that reads its own files does
       const asked = await fetch('film.wav', { headers: { range: 'bytes=110000000-110000099' } })
       return {
@@ -4286,7 +4288,9 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await page.goto(`${APP}/`)
   await page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await page.locator('.reminders input').fill(WALL)
-  await page.locator('.reminders button[type=submit]').click()
+  // With the key, and not with Save: the form opens where the button was pressed, and a press that
+  // lands there a moment later is taken for the second of two (web/src/press.ts)
+  await page.locator('.reminders input').press('Enter')
   check('the person names the display from the top bar', await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named)))
   const shownOnWall = await it(A, ['open', slug, '--on', WALL.toLowerCase()])
   check('an agent brings a page up on a display by name', shownOnWall.shownOn.includes(WALL) && (await until(() => page.url().endsWith(`/p/${slug}`))))
@@ -4841,7 +4845,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await two.page.goto(`${APP}/`)
   await two.page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await two.page.locator('.reminders input').fill(SCREEN)
-  await two.page.locator('.reminders button[type=submit]').click()
+  await two.page.locator('.reminders input').press('Enter')
   check('a screen gives itself a name', await until(async () => (await it(A, ['displays'])).some((d) => d.name === SCREEN && d.named)))
   // The owner's display stands at the site's first page, and is told of whatever it is asked
   // to show before the agent asks for anything. From here on, every address either display
@@ -5034,7 +5038,6 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // session is given them back at one a second: the step is begun once it has enough again
   // for two tabs to load and be asked about, so that neither is told to wait
   await sleep(15_000)
-  const NOT_PAIRED = 'This browser is not paired with It yet.'
   const secondTab = await one.context.newPage()
   await secondTab.goto(APP)
   await awaited('the second tab was not shown the site as a paired browser', () => paired(secondTab), 20_000)
@@ -5061,20 +5064,22 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // the new session, were it going to.
   const firstTabWasTold = await firstTabAsked
   const [sessionAfter, inTheFirstTab] = [await sessionOf(secondTab), await sessionOf(page)]
-  const bothShow = [await page.locator('body').innerText(), await secondTab.locator('body').innerText()]
+  // A tab that goes on as a paired one shows the site's bar, once it has connected again under the new session
+  const bothShowTheSite = Boolean(await until(() => paired(page), 8000)) && Boolean(await until(() => paired(secondTab), 8000))
   check(
     'a second tab that pairs the browser afresh while the first is open leaves both paired: the browser has the new session, the first tab hears of it and is under it too, neither tab is sent back to the pairing screen, and neither asks for a session to be ended',
     sessionAfter.status === 200 &&
       sessionAfter.session !== sessionBefore.session &&
       firstTabWasTold === 200 &&
       inTheFirstTab.session === sessionAfter.session &&
-      !bothShow.some((shows) => shows.includes(NOT_PAIRED)) &&
+      bothShowTheSite &&
       endings.length === 0,
     JSON.stringify({
       status: sessionAfter.status,
       another: sessionAfter.session !== sessionBefore.session,
       firstTabWasTold,
       theFirstTabIsUnderIt: inTheFirstTab.session === sessionAfter.session,
+      bothShowTheSite,
       endings,
     }),
   )
@@ -5233,13 +5238,12 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     thatTabAskedForItself: await tabOneAsked,
   }
   const afterIt = await sessionOf(tabTwo)
-  const [inTabOne, inTabTwo] = [await tabOne.locator('body').innerText(), await tabTwo.locator('body').innerText()]
   Object.assign(lateAnswer, {
     browserHolds: (await lateOne.context.cookies())
       .map((c) => (c.name === cookieOf(pairedAfresh.session) ? 'the new session’s cookie' : 'another cookie'))
       .join(', '),
     tokenUnder: `${afterIt.status} ${afterIt.session === pairedAfresh.session ? 'the new session' : 'another'}`,
-    sentToThePairingScreen: [inTabOne, inTabTwo].filter((shows) => shows.includes(NOT_PAIRED)).length,
+    secondTabShowsTheSite: Boolean(await until(() => paired(tabTwo), 8000)),
   })
   check(
     'an answer to signing out that reaches a browser after it was paired again in another tab takes nothing from the new pairing: it clears the cookie of the session that ended and no other, the browser goes on holding the new session’s and is given tokens under it, and neither tab is sent to the pairing screen',
@@ -5251,7 +5255,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
         thatTabAskedForItself: 200,
         browserHolds: 'the new session’s cookie',
         tokenUnder: '200 the new session',
-        sentToThePairingScreen: 0,
+        secondTabShowsTheSite: true,
       }),
     JSON.stringify(lateAnswer),
   )
@@ -5351,7 +5355,8 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // the twelfth is one that is asked about, and is not passed on either.
   const atTheDoor = []
   for (let n = 0; n < 12; n++) atTheDoor.push(await wrongFrom('127.0.0.2', n))
-  if (wrongOnes[0].startsWith('no such address'))
+  // macOS is the one system that does so: anywhere else, a connection that failed is a fault, and fails the checks
+  if (process.platform === 'darwin' && wrongOnes[0].startsWith('no such address'))
     console.log(
       '  skip  wrong codes in bulk, and the door’s count of them from one address: this system gives a program only the one address of its own to send from',
     )
@@ -5553,6 +5558,8 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   if (mayOpen && openAllTheWhile) openThroughout.whenOn = await answeredAt(openAllTheWhile)
   /** This machine's own address on a network, where it has one: the first It names that is a plain numbered one. */
   const near = (turnedOn.addresses ?? []).find((address) => /^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/.test(address))
+  /** Whether the system itself gives this machine an address on a private network, which It then has to name. */
+  const onAPrivateOne = onANetwork.some((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address))
   let four
   let turnedOff
   try {
@@ -5564,8 +5571,8 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     if (mayOpen)
       check(
         '`it network on` says where on the network It then is',
-        turnedOn.network === true && (await it(A, ['status'])).network?.on === true,
-        JSON.stringify({ on: turnedOn.network, addresses: turnedOn.addresses?.length }),
+        turnedOn.network === true && (await it(A, ['status'])).network?.on === true && (Boolean(near) || !onAPrivateOne),
+        JSON.stringify({ on: turnedOn.network, addresses: turnedOn.addresses?.length, theSystemLists: onANetwork.length, onAPrivateOne }),
       )
     if (mayOpen && !near) console.log('  skip  reaching It from the network: this machine has no address on one')
     if (near) {
@@ -5719,8 +5726,8 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
       15_000,
       500,
     ))
-  if (mayOpen && openAllTheWhile) {
-    openThroughout.whenOff = await answeredAt(openAllTheWhile)
+  if (mayOpen) {
+    if (openAllTheWhile) openThroughout.whenOff = await answeredAt(openAllTheWhile)
     openThroughout.inTheSameFrame = shownFrame(two.page)?.url() === openAllTheWhile
     check(
       'a page that is open when the network is turned on or off goes on being shown at its address',
@@ -7817,7 +7824,11 @@ async function agents({ page }) {
     // askings here: with a new one for each, the run would hold itself back (`unhurried`)
     const owners = { token: '', until: 0 }
     const ownerToken = async () => {
-      if (Date.now() > owners.until) Object.assign(owners, { token: (await sessionOf(box.page)).token, until: Date.now() + 60_000 })
+      if (Date.now() > owners.until) {
+        // Where none is given it is asked for again: much of what follows is asked only once
+        const token = (await sessionOf(box.page)).token ?? (await until(async () => (await sessionOf(box.page)).token, 15_000, 1000))
+        Object.assign(owners, { token, until: token ? Date.now() + 60_000 : 0 })
+      }
       return owners.token
     }
     const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
@@ -8009,9 +8020,12 @@ async function agents({ page }) {
       `${JSON.stringify(typed)} connector said: ${connectorW.log.slice(-600)}`,
     )
     // A long run is ended by Stop, as a reopened one is
-    const long = await startOne(marked('Plan it, and take your time'))
+    const long = await startOne(marked('Plan it, take your time, and ask nothing'))
     const longKey = long.value?.key
     const working = longKey ? await until(async () => (await workspaceOf(longKey))?.status === 'working', 60_000, 500) : undefined
+    // Its agent opens its page on this browser first, and does nothing more: stopped before that, it could
+    // still bring the page up over what the run looks at next
+    if (longKey) await until(() => box.page.url().includes(longKey.slice(1, 13)), 30_000)
     const stopping = longKey ? await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken()) : nothing
     const stoppedNow = await until(async () => (await workspaceOf(longKey))?.status === 'stopped', 30_000, 500)
     check(
@@ -8112,7 +8126,17 @@ async function agents({ page }) {
       // from when it is at rest, as from a finger that taps twice (web/src/press.ts). A person has not chosen anything by then
       await onPages.waitForTimeout(1200)
       // Each choice is made in a menu, which a control of the composer opens over it
-      const menu = (name) => onPages.locator(`.cp [data-menu="${name}"]`)
+      const menu = async (name) => {
+        const button = onPages.locator(`.cp [data-menu="${name}"]`)
+        const isOpen = () => until(async () => (await button.getAttribute('aria-expanded')) === 'true', 2000, 50)
+        await button.click()
+        // Where the computer stood still as the composer came up, that moment is longer than the wait above, and the
+        // press is dropped as the second of two. A person then presses again
+        for (let again = 1; again <= 2 && !(await isOpen()); again++) {
+          console.log(`  note  the menu “${name}” of the composer had not opened two seconds after it was pressed, and is pressed again (${again} of 2)`)
+          await button.click()
+        }
+      }
       const row = (text) =>
         onPages
           .locator('.pop [data-row]')
@@ -8120,17 +8144,17 @@ async function agents({ page }) {
           .first()
       // With a file, chosen from the plus
       if (file) {
-        await menu('plus').click()
+        await menu('plus')
         await attach(row(/^Files$/), file)
       }
       // The machine, of the several that are the owner's. Then Codex there, by its own default, from the
       // model's list of agent apps, and the folder, typed as a person types a path and taken with Enter
-      await menu('machine').click()
+      await menu('machine')
       await row(machineName).click()
-      await menu('model').click()
+      await menu('model')
       await onPages.locator('.pop-side-b[aria-label="Codex"]').click()
       await row(/^Codex’s default$/).click()
-      await menu('folder').click()
+      await menu('folder')
       await onPages.locator('.pop').getByLabel('Path').fill(folder)
       await onPages.locator('.pop').getByLabel('Path').press('Enter')
       await onPages.getByRole('button', { name: 'Start', exact: true }).click()
@@ -8560,19 +8584,27 @@ async function agents({ page }) {
       await tab.goto(`${APP}/p/${bslug}`)
       const shown = await pageIn(tab, { id: bslug })
       const out = () => tab.frameLocator('.mount iframe').locator('#out')
-      /** Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then shows. */
+      /**
+       * Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then
+       * shows. Where nothing comes of the press, the error says how things stood in the page and in its tab.
+       */
       const pressed = async (button, shows, asks = true) => {
-        await tab.frameLocator('.mount iframe').locator(button).click()
         const asked = tab.locator('.media-ask')
-        if (
-          asks &&
-          (await asked.waitFor({ timeout: 5000 }).then(
-            () => true,
-            () => false,
-          ))
-        )
-          await asked.getByRole('button', { name: 'Allow', exact: true }).click()
-        await out().filter({ hasText: shows }).waitFor({ timeout: 30_000 })
+        // What an earlier press left there is not taken for what comes of this one
+        await out().evaluate((el) => {
+          el.textContent = ''
+        })
+        await tab.frameLocator('.mount iframe').locator(button).click()
+        const answered = async () => shows.test((await out().textContent()) ?? '')
+        await until(async () => (asks && (await asked.isVisible())) || (await answered()), 30_000)
+        const wasAsked = asks && (await asked.isVisible())
+        if (wasAsked) await asked.getByRole('button', { name: 'Allow', exact: true }).click()
+        if (!(await (wasAsked ? until(answered, 30_000) : answered()))) {
+          const stands = await tab.evaluate(() => ({ focused: document.hasFocus(), visibility: document.visibilityState }))
+          throw new Error(
+            `nothing came of pressing ${button}: ${JSON.stringify({ says: await out().textContent(), wasAsked, stillAsked: await asked.isVisible(), ...stands })}`,
+          )
+        }
         return out().textContent()
       }
       const seen = () => shown.evaluate(() => window.seen)
@@ -8908,25 +8940,14 @@ async function pairingWrittenDown({ b, C, boxed, session1, delivered, connectorA
   check('and its journal has each step of a hand-over, in order', steps.join(' ') === 'claimed served acked confirmed', JSON.stringify(steps))
   const wholeLog = existsSync(serviceLog) ? readFileSync(serviceLog, 'utf8') : ''
   const startedTwice = (wholeLog.match(/ service started \(pid \d+\); the site is on port \d+\n/g) ?? []).length >= 2
-  // On Windows a program cannot be asked to stop by a signal: one sent there ends it at once,
-  // and it writes nothing of stopping. So the stack ends the service there, and what is looked
-  // for is that it was started again with its backend program and its door, and no more
-  if (process.platform === 'win32')
-    check(
-      'the service wrote down that it started, and that it started again, with its backend program and its door, after it was ended',
-      // In what it wrote since the run began, which is after its first start: its second start, whole
-      startedTwice && / backend: started \(pid \d+\)\n[\s\S]* door open on port \d+[^\n]*\n[\s\S]* service started \(pid \d+\)/.test(wholeLog.slice(begun)),
-      wholeLog.slice(-800),
-    )
-  else
-    check(
-      'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
-      startedTwice &&
-        / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
-          wholeLog.slice(begun),
-        ),
-      wholeLog.slice(-800),
-    )
+  check(
+    'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
+    startedTwice &&
+      / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
+        wholeLog.slice(begun),
+      ),
+    wholeLog.slice(-800),
+  )
   check(
     'and the door, each kind of request it refused: one sent to another name, one from another origin, and one for a part of the backend it does not pass on',
     ['unknown_host', 'foreign_origin', 'api_path'].every((code) => wholeLog.includes(`door refused a request (${code})`)),

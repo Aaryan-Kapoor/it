@@ -15,7 +15,7 @@ import { type Problem, VERSION } from './src/lib'
 import * as backend from './src/serve/backend'
 import { aloneAt } from './src/serve/backend'
 import { removeInstallationFiles, withInstallationLock } from './src/uninstall-files'
-import { fetchNewer, keepBase, LOOKS_EVERY_MS, latest, programName, releases, sweepOldPrograms, watch, watched, watching } from './src/upgrade'
+import { fetchNewer, keepBase, LOOKS_EVERY_MS, latest, programName, releases, saysItIs, sweepOldPrograms, watch, watched, watching } from './src/upgrade'
 
 vi.mock('node:fs', async (original) => ({ ...(await original<typeof import('node:fs')>()) }))
 vi.mock('./src/serve/backend', async (original) => ({ ...(await original<typeof import('./src/serve/backend')>()) }))
@@ -55,6 +55,33 @@ describe('which version is newer', () => {
       ['0.1.1; rm -rf', '0.1.0'],
     ] as const)
       expect(newer(a, b), `${a} over ${b}`).toBe(false)
+  })
+})
+
+// On Windows the service has another process start a program it has just fetched, since starting it holds up whoever does it
+// for as long as the program is looked through: here the runtime that runs the tests stands for the one inside the program
+describe.skipIf(process.platform === 'win32')('what version a program says it is, where another process starts it', () => {
+  test('is what the program says, and it is not started from here, nor told to be a runtime itself', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'it-says-'))
+    try {
+      const program = path.join(dir, 'it')
+      const started = () => readFileSync(path.join(dir, 'started'), 'utf8').trim().split('\n')
+      const says = (version: string) => `#!/bin/sh\necho "$PPID $1 [$BUN_BE_BUN]" >> '${dir}/started'\nprintf '{"version": "%s"}' '${version}'\n`
+      writeFileSync(program, says('1.2.3'), { mode: 0o755 })
+      expect(await saysItIs(program, process.execPath)).toBe('1.2.3')
+      expect(started()).toEqual([expect.stringMatching(/^\d+ --version \[\]$/)])
+      expect(started()[0]!.split(' ')[0]).not.toBe(String(process.pid))
+      // Where the other process cannot be started, the program is started from here
+      expect(await saysItIs(program, path.join(dir, 'missing'))).toBe('1.2.3')
+      expect(started()[1]).toBe(`${process.pid} --version []`)
+      // One that does not start, or says something else, says nothing
+      for (const other of ['#!/bin/sh\nexit 1\n', says('newest')]) {
+        writeFileSync(program, other)
+        expect(await saysItIs(program, process.execPath)).toBeNull()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -189,6 +189,7 @@ vi.mock('./src/t3', async (original) => ({
     if (stand.t3.claimsUnread) return false
     return of.ids.some((id) => stand.t3.threads.get(id) === thread)
   },
+  t3Said: () => ({}),
   t3Running: async (_t3: unknown, of: { harness: string; ids: readonly string[] }, known?: string) => {
     stand.t3.looked.push({ harness: of.harness, ids: [...of.ids], ...(known === undefined ? {} : { known }) })
     for (const [thread, run] of stand.t3.runs) if (run.now.harness === of.harness && of.ids.includes(run.now.id)) return { thread, before: run.before }
@@ -471,6 +472,23 @@ const settled = async () => {
     await Promise.allSettled([...stand.saving])
     await new Promise((r) => reallyNext(r))
   } while (stand.saving.size)
+}
+/**
+ * How much longer each of the connector's passes takes, in milliseconds, where IT_TEST_SLOW_PASS
+ * says so, as a pass takes longer on a busy machine. It is for finding the tests here that hold
+ * only where a pass is quick: one that waits until a pass is over (`settled`) waits for this too.
+ *   IT_TEST_SLOW_PASS=12 npx vitest run packages/cli/connector.test.ts
+ */
+const SLOW_PASS_MS = Number(process.env.IT_TEST_SLOW_PASS) || 0
+if (SLOW_PASS_MS) {
+  // Every pass begins with this, whatever else it does
+  const { pruneWaiters } = DeliveryRecovery.prototype
+  DeliveryRecovery.prototype.pruneWaiters = function (...args) {
+    const slow = new Promise<void>((r) => really(r, SLOW_PASS_MS))
+    stand.saving.add(slow)
+    void slow.then(() => stand.saving.delete(slow))
+    return slow.then(() => pruneWaiters.apply(this, args))
+  }
 }
 /** The connector's once-a-second timer is a stand-in, and its other waits too when asked: its passes run when a test says. To be called before it starts. */
 const standIn = (waits = false) => vi.useFakeTimers({ toFake: [...(waits ? (['setTimeout', 'clearTimeout'] as const) : []), 'setInterval', 'clearInterval'] })
@@ -1241,8 +1259,13 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
-    const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
-    expect(heard?.clicks).toHaveLength(1)
+    // Asked again until it is there: while a pass is under way, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
   })
 
   test('an app still running an earlier build of the add-on that speaks the same delivery API is given its clicks and listened for, and is said once in the log to want a restart', async () => {
@@ -1250,8 +1273,14 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 1, version: 'earlier-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
-    const first = await local<{ clicks: { id: string }[]; runtime?: unknown }>('/clicks', { method: 'POST', body: report })
-    expect(first?.clicks.map((c) => c.id)).toEqual(['click-1'])
+    // Asked again until it is there, as an add-on asks every second: where a pass is under way, as one is once the
+    // person's choice is heard, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
     const health = await local<{ sessions: string[]; addons: Record<string, { state: string; outdated?: boolean; detail: string }> }>('/health')
     expect(health?.sessions).toEqual(['pi:session-one'])
     expect(health?.addons.pi).toMatchObject({ state: 'active', outdated: true })
@@ -3968,6 +3997,9 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         }),
       ),
     )
+    // The pass that the click begins is over before the add-on asks: its asking is then what begins the next
+    offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
+    await settled()
     const write = files.writePrivateAsync
     let resume = () => {}
     const blocked = new Promise<void>((resolve) => {
@@ -3980,7 +4012,6 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await write(...args)
     })
     try {
-      offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
       let answered = false
       const asking = local<{ clicks: unknown[] }>('/clicks?harness=pi&session=thread-8').finally(() => {
         answered = true
@@ -4953,6 +4984,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     offered(click('pi', 20))
     await until(() => called('delivery:claim').includes('click-20'))
     offered(click('pi', 20), click('pi', 21))
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The second conversation is heard from, and the first one's add-on asks: answering it begins
@@ -5180,6 +5212,8 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
   }, 30_000)
 
   test('an add-on that went away while its asking was being answered is counted as given nothing: the click claimed for it meanwhile is not written down as handed over, and is handed to it when it asks again', async () => {
+    // No pass but those the click and the askings begin
+    standIn()
     const info = await start()
     const session = { harness: 'pi', id: 'conversation-1' }
     const click = { id: 'click-1', artifact: 'plan', title: 'A page', name: 'approve', payload: '{}', at: Date.now() - 1000, attended: true, session }
@@ -5194,6 +5228,7 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
         .map((line) => line.event)
     // The click is there before its conversation is heard from, so nothing is done with it yet
     stand.watching.get('delivery:inboxPage')!([click])
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The add-on asks, by the bytes, on a connection of its own, and its asking is what has the click claimed for it
@@ -7006,7 +7041,9 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
       await retry(600)
       stand.t3.asked.at(-1)!.answer('t3-thread-c')
       await settled()
+      // The pass it begins sees it before `advance` takes it out of what is offered
       offered({ ...click(3), id: 'after-recovery' })
+      await settled()
       await advance(10)
       await until(() => stand.t3.sent.length === 1)
       expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
@@ -8867,7 +8904,8 @@ describe.skipIf(process.platform !== 'win32')('a closed conversation reopened on
   /**
    * A stand-in for an agent app's script, which Node runs: it keeps what it is given, and then
    * ends at once or works on. Working on, it starts a program of its own apart from it, as a
-   * command an agent leaves running is, which only the run's job is there to end.
+   * command an agent leaves running is, which only the run's job is there to end. Each file it
+   * writes gets its name once it is whole, since it is read as soon as it is there.
    */
   const agent = (folder: string, mode: 'done' | 'wait') => `const fs = require('fs')
 const path = require('path')
@@ -8882,7 +8920,8 @@ process.stdin.on('end', () => {
     left = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true, windowsHide: true })
     left.unref()
   }
-  fs.writeFileSync(path.join(folder, 'pids-' + n + '.json'), JSON.stringify({ own: process.pid, left: left && left.pid }))
+  fs.writeFileSync(path.join(folder, 'pids-' + n + '.part'), JSON.stringify({ own: process.pid, left: left && left.pid }))
+  fs.renameSync(path.join(folder, 'pids-' + n + '.part'), path.join(folder, 'pids-' + n + '.json'))
   fs.writeFileSync(path.join(folder, 'given-' + n + '.part'), input)
   fs.renameSync(path.join(folder, 'given-' + n + '.part'), path.join(folder, 'given-' + n))
   if (left) setInterval(() => {}, 1000)
@@ -8909,7 +8948,8 @@ process.stdin.on('end', () => {
           return false
         }
       }, 15_000)
-  })
+    // Cut off, it would have the file's own clean-up left out as well, and the next test would find what this one left
+  }, 60_000)
   /**
    * An app as npm installs it on Windows, in a folder that is the whole of the PATH beside Node's:
    * a command script, and the script it starts, which is the stand-in. Nothing else on the
@@ -9067,11 +9107,11 @@ describe('how what is done on a conversation’s pages would reach it, as the co
 
   test('a conversation whose add-on is listening is said to be listening, and one that is not is said not to be', async () => {
     await start()
-    expect(await way('codex', 'thread-1')).toEqual({ connected: true, listening: true, runtime: 'inactive', thread: 'none' })
+    expect(await way('codex', 'thread-1')).toEqual({ connected: true, chosen: true, listening: true, runtime: 'inactive', thread: 'none' })
     await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1' } })
     expect(await way('codex', 'thread-1')).toMatchObject({ connected: true, listening: true, thread: 'none' })
     // An app the person has not connected here is said to be not connected
-    expect(await way('opencode', 'ses_abc')).toMatchObject({ connected: false, listening: false, thread: 'none' })
+    expect(await way('opencode', 'ses_abc')).toMatchObject({ connected: false, chosen: false, listening: false, thread: 'none' })
   })
 
   test('an open idle Codex queue makes arrivals automatic after a minute without a hook', async () => {
@@ -9109,7 +9149,7 @@ describe('how what is done on a conversation’s pages would reach it, as the co
     stand.t3.running = true
     stand.t3.threads.set(claude, 't3-thread-a')
     await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] })
-    expect(await way('claude-code', claude)).toEqual({ connected: true, listening: false, runtime: 'inactive', thread: 'held' })
+    expect(await way('claude-code', claude)).toEqual({ connected: true, chosen: true, listening: false, runtime: 'inactive', thread: 'held' })
     // Only whether a thread runs it now is asked, and the whole workspace is never searched for it
     expect(stand.t3.runsAsked).toEqual([[claude]])
     expect(stand.t3.asked).toEqual([])
@@ -9503,6 +9543,20 @@ describe('how what is done on a conversation’s pages would reach it, as the co
       writeFileSync(path.join(home, 't3-threads.json'), 'not a note'),
     )
     expect(await way('claude-code', claude)).toMatchObject({ thread: 'unknown' })
+  })
+
+  test('a conversation that a thread of T3 Code holds is said to arrive there with the add-on turned off, and not once the person has not chosen its app', async () => {
+    stand.t3.running = true
+    stand.t3.threads.set(claude, 't3-thread-a')
+    const session = { harness: 'claude-code', id: claude }
+    const found = [{ id: 'claude-code', version: '2.1.322', addon: 'disabled' }]
+    await start('socket', { wanted: ['claude-code'], found })
+    const off = await way('claude-code', claude)
+    expect(off).toMatchObject({ connected: false, chosen: true, thread: 'held' })
+    expect(arrives({ session, addonHere: false, route: off! })).toMatchObject({ byItself: true, via: 't3' })
+    stand.watching.get('machines:me')!({ wanted: [] })
+    await until(async () => (await way('claude-code', claude))?.chosen === false)
+    expect(arrives({ session, addonHere: false, route: (await way('claude-code', claude))! })).toMatchObject({ byItself: false })
   })
 })
 

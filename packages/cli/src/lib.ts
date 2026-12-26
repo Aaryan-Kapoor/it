@@ -22,7 +22,6 @@ import {
 } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { type Harness, PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
@@ -31,10 +30,12 @@ import { ConvexError } from 'convex/values'
 import { importJWK, type JWK, SignJWT } from 'jose'
 import { agentAppsAbove } from './ancestry'
 import { CODEX_SHUT_SAID } from './codex-settings'
-import { installationHome } from './installation'
+import { home, inHome } from './home'
 import { keepToOwner, keepToOwnerAsync } from './owner'
 import { keepOriginal, putAbsent, removeOriginal, restoreAbsent } from './preserve'
 import { added, shellEnv } from './shell-env'
+
+export { home, inHome } from './home'
 
 export const VERSION = '0.1.51'
 export const api: any = anyApi
@@ -59,19 +60,6 @@ export class Problem extends Error {
 }
 
 // ---------- files on this machine ----------
-
-// An IT_HOME that is set and empty names no folder, and is taken for not being set. One named
-// from where the shell stands is read from there once and for all: a file's address made from
-// it is then the same file when it is written into a service or a launcher, which start from
-// somewhere else.
-let resolvedHome: { setting: string | undefined; folder: string } | undefined
-export const home = () => {
-  const setting = process.env.IT_HOME
-  if (!resolvedHome || resolvedHome.setting !== setting)
-    resolvedHome = { setting, folder: setting ? path.resolve(setting) : (installationHome() ?? path.join(os.homedir(), '.it')) }
-  return resolvedHome.folder
-}
-export const inHome = (...parts: string[]) => path.join(home(), ...parts)
 
 /**
  * A piece of text as PowerShell reads it back exactly. Between apostrophes nothing is more
@@ -1284,6 +1272,11 @@ function piecesOf(stream: ReadableStream<Uint8Array>): Pieces {
   }
 }
 
+/** How many requests this program has sent by `direct` to each place, by its origin, that have not been answered yet. */
+const unanswered = new Map<string, number>()
+/** How many requests this program has sent by `direct` to the place an address is at that have not been answered yet. */
+export const awaited = (address: string): number => unanswered.get(new URL(address).origin) ?? 0
+
 /**
  * One request to It's backend or its door, taken and answered as `fetch` takes and answers one,
  * and sent as `ask` sends it: on a connection of this program's own, which no proxy named in
@@ -1320,22 +1313,30 @@ export async function direct(
     throw unsendable('a header of it cannot be one')
   }
   headers.set('host', url.host)
-  const answered = await ask(
-    // An address that names no port means the one plain http is asked at. One that names a port means that port and no other
-    { host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? 80 : Number(url.port) },
-    {
-      method: init.method?.toUpperCase(),
-      path: `${url.pathname}${url.search}`,
-      headers,
-      body:
-        body instanceof ArrayBuffer
-          ? new Uint8Array(body)
-          : stream
-            ? piecesOf(body as ReadableStream<Uint8Array>)
-            : (body as string | Uint8Array | Pieces | undefined),
-      signal: init.signal ?? undefined,
-    },
-  )
+  unanswered.set(url.origin, (unanswered.get(url.origin) ?? 0) + 1)
+  let answered: Answered
+  try {
+    answered = await ask(
+      // An address that names no port means the one plain http is asked at. One that names a port means that port and no other
+      { host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? 80 : Number(url.port) },
+      {
+        method: init.method?.toUpperCase(),
+        path: `${url.pathname}${url.search}`,
+        headers,
+        body:
+          body instanceof ArrayBuffer
+            ? new Uint8Array(body)
+            : stream
+              ? piecesOf(body as ReadableStream<Uint8Array>)
+              : (body as string | Uint8Array | Pieces | undefined),
+        signal: init.signal ?? undefined,
+      },
+    )
+  } finally {
+    const left = unanswered.get(url.origin)! - 1
+    if (left) unanswered.set(url.origin, left)
+    else unanswered.delete(url.origin)
+  }
   if (answered.status > 599) throw notHttp()
   const empty = answered.status === 204 || answered.status === 205 || answered.status === 304
   return new Response(empty ? null : new Uint8Array(answered.body), { status: answered.status, headers: answered.headers })
@@ -1689,7 +1690,7 @@ export async function translate(err: unknown): Promise<never> {
     throw refused
   }
   const text = String((err as Error)?.message ?? err)
-  if (clashed(err)) throw new Problem('It is busy just now. Try again in a moment.', 'unavailable')
+  if (clashed(err) || turnedAway(err)) throw new Problem('It is busy just now. Try again in a moment.', 'unavailable')
   let tried = 'the address it was given'
   try {
     tried = backend().api
@@ -1737,6 +1738,34 @@ export async function overClashes<T>(
   }
 }
 
+/**
+ * The backend turned a call away because it had more to run, or more to write down, than it
+ * could get to in time. Nothing of the call was done. The backend's functions know the same
+ * sentences (convex/lib/clash.ts).
+ */
+export const turnedAway = (err: unknown): boolean =>
+  /Too many concurrent (requests|commits) in a short period of time/.test(String((err as Error)?.message ?? err))
+/** For how long a call that keeps being turned away is asked again. A machine that is busy may be so for some seconds, so this is a time and not a number of tries. */
+const TURNED_AWAY_MS = 15_000
+/** Makes one call, and makes it again while the backend turns it away, for as long as that. */
+export async function overBusy<T>(
+  run: () => Promise<T>,
+  pause: (ms: number) => Promise<unknown> = waited,
+  now: () => number = () => performance.now(),
+): Promise<T> {
+  const until = now() + TURNED_AWAY_MS
+  for (let n = 1; ; n++) {
+    try {
+      return await run()
+    } catch (err) {
+      // A little longer each time, up to about a second, and never the same for two callers
+      const wait = 100 + Math.random() * Math.min(200 * n, 1000)
+      if (!turnedAway(err) || now() + wait >= until) throw err
+      await pause(wait)
+    }
+  }
+}
+
 /** One call to the backend as this machine. A token that has just expired is replaced once. */
 export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: unknown, args: Record<string, unknown> = {}, ending?: AbortSignal): Promise<T> {
   const attempt = async (force: boolean): Promise<T> => {
@@ -1756,7 +1785,14 @@ export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: u
   }
   // Only what is one transaction is asked again after a clash: nothing of it was done. An action
   // is several steps, some of which may have been, and it asks again for its own steps itself.
-  const once = (force: boolean) => (kind === 'mutation' ? overClashes(() => attempt(force)) : attempt(force))
+  // A query does nothing, and is asked again as well where the backend was too busy to run it.
+  const once = (force: boolean) => {
+    if (kind === 'action') return attempt(force)
+    return overBusy(
+      () => (kind === 'mutation' ? overClashes(() => attempt(force)) : attempt(force)),
+      (ms) => waited(ms, ending),
+    )
+  }
   try {
     return await once(false)
   } catch (err) {

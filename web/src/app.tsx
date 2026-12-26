@@ -17,7 +17,9 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { keepAskingMachines } from './heard'
 import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
+import { usePageList } from './lately'
 import {
   api,
   backendTakes,
@@ -625,10 +627,11 @@ function useKeptAsked(on: boolean): void {
   const archived = useBackendTakes(TAKES.archived)
   const calls = useBackendTakes(TAKES.attention)
   const reloads = useBackendTakes(TAKES.reloadReport)
+  const heard = useBackendTakes(TAKES.heard)
   useEffect(() => {
     if (!on) return
     const stops = [
-      keepAsking(convex, api.machines.list, {}),
+      keepAskingMachines(convex, heard),
       keepAsking(convex, api.deletions.list, {}),
       ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
       ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
@@ -638,7 +641,7 @@ function useKeptAsked(on: boolean): void {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [convex, on, screens, archived, calls, reloads])
+  }, [convex, on, screens, archived, calls, reloads, heard])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
@@ -659,7 +662,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(guardPresses, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
-  const pages = useKept(api.artifacts.list, {}, !onPages)
+  const pages = usePageList(!onPages)
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
@@ -1195,10 +1198,13 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [onPage],
   )
 
+  /** The workspace It last gave this tab. An archived one is in no list here, and is this person's all the same. */
+  const [givenHere, setGivenHere] = useState<string | null>(null)
   // The card that is open is noted for the grid, as the one the keys go back to, on a screen too,
   // whose remote has only the arrows. And for the owner's as seen, when it is opened and again when
   // it is left, since what its agent did while the person looked at it they saw. A page that is a
-  // workspace's face is that workspace's card too
+  // workspace's face is that workspace's card too. One that is not among this person's is none of
+  // theirs, as where the browser was paired anew under a tab that had another's open
   const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const openPage = openSlug
@@ -1211,15 +1217,16 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
   }, [openWorkspace, openSlug])
+  const openIsTheirs = listedAt || (openWorkspace !== undefined && givenHere === openWorkspace)
   useEffect(() => {
-    if (!owners || !(openWorkspace || openSlug)) return
+    if (!owners || !openIsTheirs || !(openWorkspace || openSlug)) return
     const cards = [
       ...(openWorkspace ? [workspaceCard(openWorkspace)] : []),
       ...(openSlug ? [pageCard(openSlug)] : []),
       ...(openFaceOf ? [workspaceCard(openFaceOf)] : []),
     ]
     const seen = () => {
-      for (const card of cards) noteSeen(card, serverNow())
+      for (const card of cards) noteSeen(card, serverNow(), user)
     }
     seen()
     window.addEventListener('pagehide', seen)
@@ -1227,7 +1234,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       seen()
       window.removeEventListener('pagehide', seen)
     }
-  }, [owners, openWorkspace, openSlug, openFaceOf])
+  }, [owners, openIsTheirs, openWorkspace, openSlug, openFaceOf, user])
   // The grid of pages answers at `/pages` too, and is shown at `/`, unless a page was brought up here meanwhile, just above
   useEffect(() => {
     if (path === '/pages' && location.pathname === path) navigate('/', true)
@@ -1362,7 +1369,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             </p>
             <Guard key={path} shown={slug} onNone={() => setNoneAt({ path, listed: listedAt })}>
               {workspace && isWorkspaceId(workspace) ? (
-                <WorkspaceView workspaceKey={workspace} />
+                <WorkspaceView workspaceKey={workspace} onGiven={setGivenHere} />
               ) : slug && holding ? (
                 // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
                 <main className="page-view" role="status" aria-busy="true" />

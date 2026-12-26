@@ -540,7 +540,15 @@ export class NoSandbox extends Error {}
 export class WallsDown extends Error {}
 
 /** A browser that did not come up, or whose walls could not be tried, in the time there is, as on a computer that is busy. It is given no page either. */
-export class OutOfTime extends Error {}
+export class OutOfTime extends Error {
+  /** How much of that time was given only because the browser was slow: so much sooner the next is started. */
+  constructor(
+    why: string,
+    readonly more = 0,
+  ) {
+    super(why)
+  }
+}
 
 /** Ports of this machine's own, opened to see whether what is started for pictures can reach them: whether anything has come since last asked, and what closes them. */
 export async function listening(): Promise<{ tcp: number; udp: number; came(): boolean; close(): void }> {
@@ -575,7 +583,13 @@ export async function listening(): Promise<{ tcp: number; udp: number; came(): b
 
 /** How long a browser has to start, and its walls to show that they stand: long, as a slow or busy machine takes long. */
 export const START_MS = 90_000
-const PROVE_MS = 15_000
+/**
+ * How long a browser's walls have to stand once one was seen not to; and how long they may be
+ * tried where none was, and the browser has only not come to the end of it, as on a slow machine.
+ */
+const PROVE_MS = { seen: 15_000, most: 60_000 } as const
+/** How long a wall has at the least to come to stand after it was first seen not to, where that was seen late. */
+const STANDS_MS = 3000
 /** How long WebRTC is given to say what it offers, the first time it is asked, and twice as long each time it has said nothing. */
 const SAYS_MS = 3000
 
@@ -597,13 +611,29 @@ const onNetwork = (): boolean =>
  * what it was told of WebRTC a moment after a page is opened. Silence says only that the browser is
  * slow, so it is asked again, for as long as there is, and is not used where it has still not said.
  * With no network to send on it may never say, and there two silences are no reason to refuse it: no
- * page is given WebRTC. Nor is it asked in bubblewrap, where there is no network ever.
+ * page is given WebRTC. Nor is it asked in bubblewrap, where there is no network ever. `slow` is
+ * told once it has taken as long as a wall that does not stand is given, with nothing seen.
  */
-async function prove(browser: Browser): Promise<void> {
+async function prove(browser: Browser, slow: () => void, within: { seen: number; most: number }): Promise<void> {
   const ports = await listening()
   let late: NodeJS.Timeout | undefined
+  const began = performance.now()
+  /** Where it has come to, as the log names it. */
+  let step: 'page' | 'webrtc' | 'proxy' = 'page'
   /** What was seen of a wall that does not stand, last. */
   let why = ''
+  let since = 0
+  const saw = (what: string) => {
+    why = what
+    since ||= performance.now()
+  }
+  /** Whether anything has come to the ports since this was last asked, told by whichever of the two below hears it first. */
+  let heard = false
+  const reached = () => {
+    const had = ports.came() || heard
+    heard = false
+    return had
+  }
   let over = false
   const tried = async (): Promise<void> => {
     const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
@@ -618,33 +648,44 @@ async function prove(browser: Browser): Promise<void> {
       setTimeout(say, ${ms}, null)
     })`
     let patience = SAYS_MS
+    if (browser.numbered) step = 'webrtc'
     while (browser.numbered && !over) {
       const said = (await browser.send('Runtime.evaluate', { expression: expression(patience), awaitPromise: true, returnByValue: true }, sessionId)) as {
         result?: { value?: unknown }
       }
       // What had come to the port by now is heard first, where this program was busy too
       await new Promise((resolve) => setImmediate(resolve))
-      const sent = ports.came()
+      const sent = reached()
       const offered = said.result?.value
       if (!sent && (offered === false || (offered === null && !why && patience > SAYS_MS && !onNetwork()))) break
-      if (offered === true) why = 'WebRTC offered an address'
-      else if (sent) why = 'WebRTC sent something past the proxy that is nowhere'
-      else if (offered === undefined) why ||= 'WebRTC could not be asked what it offers'
+      if (offered === true) saw('WebRTC offered an address')
+      else if (sent) saw('WebRTC sent something past the proxy that is nowhere')
+      else if (offered === undefined && !why) saw('WebRTC could not be asked what it offers')
       if (offered === null) patience *= 2
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
+    step = 'proxy'
     const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${ports.tcp}/` }, sessionId)
     await browser.send('Target.closeTarget', { targetId })
-    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED' || ports.came()) throw new Error('a request was not sent to the proxy that is nowhere')
+    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED' || reached()) throw new Error('a request was not sent to the proxy that is nowhere')
   }
   try {
     await Promise.race([
       tried(),
       new Promise<never>((_, reject) => {
-        late = setTimeout(() => {
-          if (ports.came()) why ||= 'something reached this machine'
-          reject(why ? new Error(why) : new OutOfTime('its walls could not be tried in time'))
-        }, PROVE_MS)
+        let told = false
+        const look = () => {
+          heard ||= ports.came()
+          if (heard && !why) saw('something reached this machine')
+          const left = within.most - (performance.now() - began)
+          if (why && (left <= 0 || performance.now() - since >= STANDS_MS)) return reject(new Error(why))
+          if (left <= 0) return reject(new OutOfTime(`its walls could not be tried in time (${step})`, within.most - within.seen))
+          if (!told) slow()
+          told = true
+          // What is seen from here on is looked for now and then, and not only at the end
+          late = setTimeout(look, Math.min(left, 1000))
+        }
+        late = setTimeout(look, within.seen)
       }),
     ])
   } catch (err) {
@@ -667,12 +708,21 @@ const WITHOUT_WEBRTC = 'delete globalThis.RTCPeerConnection; delete globalThis.w
 /**
  * Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be
  * set up, that one. Where PowerShell was to start it (`mark`) and had not yet, that is PowerShell's
- * first error, which it writes as XML to a program that reads it.
+ * first error, which it writes as XML to a program that reads it, and broken at a width, within a
+ * path as anywhere: all of it up to the line that says where in the script it was. What is written
+ * down of any of this goes through `withoutFolders`.
  */
 export function whyNotStarted(told: string, mark?: string): { line: string; sandbox: boolean } {
   if (mark && stepOf(told, mark).browser === null) {
-    const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, ' ').trim())
-    return { line: (errors.find(Boolean) ?? '').slice(0, 300), sandbox: false }
+    const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, '').replace(/&amp;/g, '&'))
+    const where = errors.findIndex((l) => /:\s*\d+\D+\d+\s*$/.test(l))
+    return {
+      line: errors
+        .slice(0, where > 0 ? where : undefined)
+        .join('')
+        .trim(),
+      sandbox: false,
+    }
   }
   const lines = told
     .split('\n')
@@ -680,7 +730,26 @@ export function whyNotStarted(told: string, mark?: string): { line: string; sand
     .filter((l) => l && !(mark && l.includes(mark)))
   const sandbox = lines.find((l) => /FATAL:(sandbox\/|[^\]]*zygote_host)/.test(l) || l.includes('No usable sandbox'))
   const line = sandbox ?? lines.findLast((l) => l.includes('FATAL') || l.startsWith('bwrap:')) ?? lines.at(-1) ?? ''
-  return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
+  return { line, sandbox: sandbox !== undefined }
+}
+
+/** Where in Chrome's own source a line of Chrome's was written, as such a line begins: `[1:1:1225/175734.163020:FATAL:sandbox/linux/a.cc:172]`. No folder of this computer's. */
+const CHROMES_OWN = String.raw`\[[\d:./]+[A-Z]+\d*:\w[\w./\\-]*[:(]\d+\)?\]`
+/** From the first folder that is named to the last, with whatever is between: a folder's name can have spaces in it, so nothing says where a path ends. */
+const FOLDERS = new RegExp(String.raw`(${CHROMES_OWN})|(?<![^\s'"=(\]])[^\s'"=(\]]*[\\/](?:.*[\\/])?`, 'gs')
+/**
+ * What a browser or the system said, as it may be written down, 300 characters of it at most: a file
+ * by its last name alone, and the name of the person's home folder nowhere. It is only read by people:
+ * what is decided by such words is decided by them as they came.
+ */
+export function withoutFolders(said: string): string {
+  const cut = said.normalize().replace(FOLDERS, (_, own?: string) => own ?? '')
+  const name = os.homedir().normalize().split(/[\\/]/).findLast(Boolean)
+  // The system's own word, which Chrome says for another reason, and no person's name
+  if (!name || name === 'root') return cut.slice(0, 300)
+  // As it is, and as it is in an address
+  const names = [name, encodeURI(name.replace(/\p{Cs}/gu, ''))].map((one) => one.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\s+/g, '\\s+'))
+  return cut.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.join('|')})(?![\\p{L}\\p{N}])`, 'giu'), '~').slice(0, 300)
 }
 
 /**
@@ -698,13 +767,15 @@ const OVER_3_AND_4 = 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'
  * or throws where it does not come up, with why, or where a wall does not stand. Outside bubblewrap
  * its profile is a folder of its own, which is removed once it has ended. `begun` is given it at
  * once, to be ended before it has come up. `more` and `within` are for tests: more of what the
- * browser is started with, and how long it has to come up.
+ * browser is started with, and how long it has to come up. `proving.slow` is told where its walls
+ * take long to try, and how long they may is for tests too.
  */
 export async function launch(
   renderer: { browser: string; bwrap?: string },
   more: string[] = [],
   begun: (browser: Browser) => void = () => {},
   within: number = START_MS,
+  proving: { slow?: () => void; seen?: number; most?: number } = {},
 ): Promise<Browser> {
   const over = (command: string[], env?: NodeJS.ProcessEnv) =>
     spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...command], { stdio: ['pipe', 'pipe', 'pipe'], env })
@@ -781,7 +852,7 @@ export async function launch(
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
-    await prove(browser)
+    await prove(browser, proving.slow ?? (() => {}), { ...PROVE_MS, ...proving })
   } catch (err) {
     await browser.end()
     throw err
@@ -791,8 +862,8 @@ export async function launch(
 }
 
 /** What draws, started: WebKit where that is what there is, and otherwise a browser of Chrome's family. */
-const start = (renderer: { browser: string; bwrap?: string }, begun: (browser: Browser | WebKit) => void): Promise<Browser | WebKit> =>
-  renderer.browser === OSASCRIPT ? WebKit.start({}, begun) : launch(renderer, [], begun)
+const start = (renderer: { browser: string; bwrap?: string }, begun: (browser: Browser | WebKit) => void, slow: () => void): Promise<Browser | WebKit> =>
+  renderer.browser === OSASCRIPT ? WebKit.start({}, begun) : launch(renderer, [], begun, START_MS, { slow })
 
 /** A page to draw: its files, by path, its version, and its kept state as It's script is given it. */
 export interface PageToDraw {
@@ -802,6 +873,8 @@ export interface PageToDraw {
   state: unknown
   /** Told whether the page is still at work, each time it says other than it did (`WATCH`). */
   heard?(atWork: boolean): void
+  /** Told once something that came in has been put at its end, before the page is heard. */
+  cameIn?(): void
 }
 
 /**
@@ -821,6 +894,8 @@ export const HOLDER = '__it/page'
 /** What the page asks for to say that it is still at work, and that it is no longer. */
 const AT_WORK = '__it/at-work'
 const DONE = '__it/done'
+/** Asked for once something that comes in has been put at its end, before the page says how it is. */
+const CAME_IN = '__it/came-in'
 /**
  * Put first in a page being drawn, before anything of its own: says a moment after the page loaded
  * whether it is still at work, and when it no longer is. It is at work while its text or elements change,
@@ -868,7 +943,9 @@ const WATCH = `(() => {
     end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
     const loaded = now()
     set(() => {
-      for (const one of moving()) if (whole(one) <= ${PICTURE.comesInMs} || now() + left(one) <= loaded + ${PICTURE.comesInMs}) one.finish()
+      const coming = moving().filter((one) => whole(one) <= ${PICTURE.comesInMs} || now() + left(one) <= loaded + ${PICTURE.comesInMs})
+      for (const one of coming) one.finish()
+      if (coming.length) ask('/${CAME_IN}').catch(() => {})
       look()
     }, ${SETTLE_MS / 2})
   })
@@ -923,6 +1000,10 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     }
     if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
     if (file === '__it/keep') return give('', 'text/plain', 204)
+    if (file === CAME_IN) {
+      page.cameIn?.()
+      return give('', 'text/plain', 204)
+    }
     if (file === AT_WORK || file === DONE) {
       page.heard?.(file === AT_WORK)
       return give('', 'text/plain', 204)
@@ -941,6 +1022,8 @@ export interface Open {
   wait(ms: number): Promise<void>
   /** Shows the page as a screen set to this scheme does. */
   show(scheme: 'light' | 'dark'): Promise<void>
+  /** Has the page laid out anew, in the same size as before, where the browser may be behind the page. */
+  layOut?(): Promise<void>
   /** The top of the page as PNG, at a quarter of its size. */
   glance(): Promise<Buffer>
   /** The top of the page as WebP or JPEG, this wide. */
@@ -964,6 +1047,7 @@ export async function draw(
   let working = false
   /** Whether the page has said how it is at all, which it does once what comes in has been put at its end. */
   let told = false
+  let cameIn = false
   let reading = 0
   let read = 0
   const heard: PageToDraw = {
@@ -971,6 +1055,9 @@ export async function draw(
     heard: (atWork) => {
       working = atWork
       told = true
+    },
+    cameIn: () => {
+      cameIn = true
     },
     read: async (file, most) => {
       reading += 1
@@ -989,7 +1076,17 @@ export async function draw(
     // Well within that time, but for a computer that is slow, on which what comes in would not be there yet. One that
     // cannot say so is not waited for any longer than one that is still blank
     for (const until = Math.min(performance.now() + AGAIN_MS, began + ENOUGH_MS); !told && performance.now() < until; ) await open.wait(STEP_MS)
-    for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
+    const rest = async () => {
+      for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
+    }
+    await rest()
+    // On a busy computer Chrome may go on showing what was put at its end as it was before. Laid out anew, it shows the
+    // page as it is. A page may notice that and draw something again, which it is given the time for
+    if (cameIn && open.layOut) {
+      await open.layOut()
+      await open.wait(STEP_MS)
+      await rest()
+    }
     /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
     const shows = async () => differing(await open.glance()) >= SHOWN_POINTS
     // A page still drawing itself is given a moment more
@@ -1071,7 +1168,8 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
     await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
     await strip(session)
-    await ask('Emulation.setDeviceMetricsOverride', { width: ACROSS, height: DOWN, deviceScaleFactor: 1, mobile: false })
+    const size = (height: number) => ask('Emulation.setDeviceMetricsOverride', { width: ACROSS, height, deviceScaleFactor: 1, mobile: false })
+    await size(DOWN)
     const show = async (scheme: 'light' | 'dark') => {
       await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] })
     }
@@ -1088,6 +1186,12 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
         await browser.lower()
       },
       show,
+      layOut: async () => {
+        await size(DOWN + 1)
+        // Long enough to be drawn: with the two at once, a busy browser may never show the page at the other size
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        await size(DOWN)
+      },
       glance: () => shoot(0.25, { format: 'png' }),
       shoot: (width) => shoot(width / ACROSS, { format: 'webp', quality: 82 }),
       close,
@@ -1268,10 +1372,12 @@ export function startOffline({
   const startUp = async (made: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => {
     let without = ''
     void sweep()
-    const up = await start(made, begin).catch((err) => {
+    // The last that is waited for before it is taken for one that cannot draw: that is said now, and not only once it has had all its time
+    const slow = () => void (notStarted + 1 >= SLOW_AT_MOST && !stopped && tell(false))
+    const up = await start(made, begin, slow).catch((err) => {
       if (!(err instanceof NoSandbox) || !made.bwrap || stopped) throw err
-      without = `, as bubblewrap could not hold it: ${err.message}`
-      return start({ browser: made.browser }, begin)
+      without = `, as bubblewrap could not hold it: ${withoutFolders(err.message)}`
+      return start({ browser: made.browser }, begin, slow)
     })
     const by = made.bwrap && !without ? 'bubblewrap, which gives it no network, and by its own walls' : `its own walls alone${without}`
     if (by !== held) say(`pictures: ${browserName(made.browser)} is held by ${by}`)
@@ -1375,10 +1481,10 @@ export function startOffline({
           const slow = err instanceof OutOfTime
           cannot = !slow || notStarted >= SLOW_AT_MOST
           const waits = slow ? SLOW_MS : RETRY_MS
-          const wait = waits[Math.min(notStarted, waits.length) - 1]!
+          const wait = waits[Math.min(notStarted, waits.length) - 1]! - (slow ? err.more : 0)
           startAt = Date.now() + wait
-          const why = err instanceof Error ? err.message : String(err)
-          say(`pictures: ${err instanceof WallsDown ? `${browserName(renderer.browser)} was ${why}` : why} (tried again in ${Math.round(wait / 60_000)} min)`)
+          const why = withoutFolders(err instanceof Error ? err.message : String(err))
+          say(`pictures: ${err instanceof WallsDown ? `${browserName(renderer.browser)} was ${why}` : why} (tried again in ${Math.ceil(wait / 60_000)} min)`)
           await tell(!cannot)
           return false
         }
@@ -1401,7 +1507,7 @@ export function startOffline({
           if ('why' in came && came.why === 'slow') await endBrowser()
           return came
         } catch (err) {
-          if (err instanceof WallsDown) say(`pictures: ${browserName(renderer.browser)} was ${err.message}`)
+          if (err instanceof WallsDown) say(`pictures: ${browserName(renderer.browser)} was ${withoutFolders(err.message)}`)
           await endBrowser()
           return { why: 'browser' }
         }
