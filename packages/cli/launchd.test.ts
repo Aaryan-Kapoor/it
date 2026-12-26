@@ -224,6 +224,12 @@ exit 1
   }
 }
 
+/** What is said with no login at the Mac's own screen, and with the label switched off as well. */
+const NO_LOGIN =
+  'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. Its definition is kept, so It starts by itself when you next log in there.'
+const NO_LOGIN_AND_OFF =
+  'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run `it setup` again.'
+
 /** What `install` threw, or nothing where it registered the service. */
 const refusal = (): Error | undefined => {
   try {
@@ -356,21 +362,58 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the b
     onAMac((mac) => {
       mac.set('no-login')
       const err = refusal()
-      // No refusal of launchd's: there was nothing to ask, and what is said is what was said before
+      // No refusal of launchd's: there was nothing to load it into, which is what is said, with when It starts
       expect(err).not.toBeInstanceOf(LaunchdRefused)
-      expect(err!.message).toBe('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
-      expect(mac.asked()).toEqual(['bootout', 'print'])
+      expect(err!.message).toBe(NO_LOGIN)
+      expect(mac.asked()).toEqual(['bootout', 'print', 'print-disabled'])
       expect(existsSync(mac.definition)).toBe(true)
       expect(launchdHas()).toEqual({ has: 'no login' })
       expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
       expect(startsByItself()).toBe(true)
     }))
 
+  test.each(['another folder’s', 'this folder’s, with another port'])(
+    'with no login at the screen and an earlier definition there, %s, the new one is kept, as what is said of the next login says',
+    (whose) =>
+      onAMac((mac) => {
+        const [here, port] = [process.env.IT_HOME, process.env.IT_PORT]
+        try {
+          if (whose.startsWith('another')) process.env.IT_HOME = path.join(mac.user, 'another')
+          const earlier = launchdPlist(command(), { IT_PORT: '4800' })
+          process.env.IT_HOME = here
+          process.env.IT_PORT = '4900'
+          mkdirSync(path.dirname(mac.definition), { recursive: true })
+          writeFileSync(mac.definition, earlier)
+          mac.set('no-login')
+          expect(refusal()!.message).toBe(NO_LOGIN)
+          expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
+          expect(kept()).toMatchObject({ IT_PORT: '4900' })
+          expect(mac.asked()).not.toContain('bootstrap')
+        } finally {
+          if (port === undefined) delete process.env.IT_PORT
+          else process.env.IT_PORT = port
+        }
+      }),
+  )
+
+  test('with no login at the screen, a definition that is not a property list is not promised to start: that is said, and the earlier one is put back', () =>
+    onAMac((mac) => {
+      const earlier = launchdPlist(command(), { IT_PORT: '4800' })
+      mkdirSync(path.dirname(mac.definition), { recursive: true })
+      writeFileSync(mac.definition, earlier)
+      mac.set('no-login')
+      mac.set('invalid')
+      const err = refusal()
+      expect(err).toBeInstanceOf(LaunchdRefused)
+      expect(err!.message).toContain('which is not a valid property list')
+      expect(readFileSync(mac.definition, 'utf8')).toBe(earlier)
+    }))
+
   test('with no login at the screen and the label switched off, the kept definition is no registration: launchd will not load it at the next login', () =>
     onAMac((mac) => {
       mac.set('no-login')
       mac.set('disabled')
-      expect(refusal()!.message).toBe('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
+      expect(refusal()!.message).toBe(NO_LOGIN_AND_OFF)
       expect(existsSync(mac.definition)).toBe(true)
       // The label is switched off for the person, with or without a login, so launchd is asked through the domain it has for them without one
       expect(launchdHas()).toEqual({ has: 'disabled' })

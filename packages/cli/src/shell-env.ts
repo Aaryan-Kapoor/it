@@ -12,6 +12,7 @@
  * written anywhere, and where the shell cannot be asked the apps get what the service has.
  */
 import { spawn } from 'node:child_process'
+import type { Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -43,6 +44,29 @@ export function shellFlags(shell: string): string[][] | null {
   ]
 }
 
+/** The environment that stands whole between the two marks in what a shell has printed so far. Null where there is none. */
+function between(out: string): NodeJS.ProcessEnv | null {
+  const from = out.indexOf(MARK)
+  const to = out.lastIndexOf(MARK)
+  if (from < 0 || to <= from) return null
+  try {
+    const found = JSON.parse(out.slice(from + MARK.length, to)) as unknown
+    return found && typeof found === 'object' && !Array.isArray(found) ? (found as NodeJS.ProcessEnv) : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether a program has this number now. One that may not be signalled has it too. */
+function there(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 function ask(shell: string, flags: string[], self: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<NodeJS.ProcessEnv | null> {
   return new Promise((resolve) => {
     let out = ''
@@ -50,7 +74,8 @@ function ask(shell: string, flags: string[], self: string[], env: NodeJS.Process
     const end = (found: NodeJS.ProcessEnv | null) => {
       if (over) return
       over = true
-      clearTimeout(timer)
+      // With an answer the limit stands, for whatever goes on holding the output
+      if (!found) clearTimeout(timer)
       resolve(found)
     }
     // The program is named in variables and not in the command's text, so that no shell has a path to quote
@@ -69,6 +94,9 @@ function ask(shell: string, flags: string[], self: string[], env: NodeJS.Process
       return resolve(null)
     }
     const quit = () => {
+      // The system gives the shell's number to no other program while anything is left in its
+      // group. So where the shell has gone and a program has that number, it is another's.
+      if (child.pid && (child.exitCode !== null || child.signalCode !== null) && there(child.pid)) return
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL')
       } catch {
@@ -77,26 +105,33 @@ function ask(shell: string, flags: string[], self: string[], env: NodeJS.Process
     }
     const timer = setTimeout(() => {
       quit()
+      // A job in a session of its own is not in the group, and lives on. The output it holds is let go of here,
+      // so that one which prints again may end then
+      child.stdout?.destroy()
       end(null)
     }, timeoutMs)
     child.stdout?.on('data', (d: Buffer) => {
+      if (over) return
       out += d.toString('utf8')
-      if (out.length > 4_000_000) {
+      const found = between(out)
+      if (found) {
+        // Taken as soon as it is said. A job that one of the person's files left running, or a
+        // shell that does not end, can still hold the output open. It was started for this asking,
+        // and is ended when the time allowed is up, or each asking would leave one more. Until
+        // then what it prints is read and dropped. None of it keeps this program from ending.
+        end(found)
+        timer.unref()
+        child.unref()
+        ;(child.stdout as Socket | null)?.unref?.()
+      } else if (out.length > 4_000_000) {
         quit()
         end(null)
       }
     })
     child.once('error', () => end(null))
     child.once('close', () => {
-      const from = out.indexOf(MARK)
-      const to = out.lastIndexOf(MARK)
-      if (from < 0 || to <= from) return end(null)
-      try {
-        const found = JSON.parse(out.slice(from + MARK.length, to)) as unknown
-        end(found && typeof found === 'object' && !Array.isArray(found) ? (found as NodeJS.ProcessEnv) : null)
-      } catch {
-        end(null)
-      }
+      clearTimeout(timer)
+      end(null)
     })
   })
 }

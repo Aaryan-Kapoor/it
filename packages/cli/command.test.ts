@@ -430,6 +430,126 @@ function atTerminal(m: { home: string; it: string; bin: string }, args: string[]
   })
 }
 
+const LED_AT_A_TERMINAL = `
+import json, os, pty, select, sys, time
+presses = json.loads(sys.argv[1])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+shown = b''
+due = None
+while True:
+    if due is None and presses and presses[0][0].encode() in shown:
+        due = time.time() + presses.pop(0)[1]
+    if due is not None and time.time() >= due:
+        os.write(fd, b'\\r')
+        due = None
+    if not select.select([fd], [], [], 0.05)[0]:
+        continue
+    try:
+        piece = os.read(fd, 65536)
+    except OSError:
+        break
+    if not piece:
+        break
+    shown += piece
+status = os.waitpid(pid, 0)[1]
+sys.stdout.buffer.write(shown)
+sys.exit(os.waitstatus_to_exitcode(status))
+`
+/**
+ * `it setup` as a person leads it at a terminal, on a machine whose own It is running: `answer`
+ * says what that It returns for each function. Enter is pressed once for each of `presses`, that
+ * many seconds after its words were first shown. Gives what was shown, in plain text.
+ */
+async function ledSetup(
+  m: { home: string; it: string; bin: string },
+  args: string[],
+  answer: (asked: Asked) => unknown,
+  presses: [words: string, seconds: number][] = [],
+  before: string[] = [],
+) {
+  const held = await holdBase(58_000, 10)
+  const servers = await Promise.all(
+    [0, PORTS.backendApi, PORTS.backendSite].map(
+      (offset) =>
+        new Promise<http.Server>((resolve) => {
+          const server = http.createServer((req, res) => {
+            const chunks: Buffer[] = []
+            req
+              .on('data', (c: Buffer) => chunks.push(c))
+              .on('end', () => {
+                const json = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+                if (req.url === '/health') return json({ ok: true, it: true })
+                const call = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { path?: string; args?: [Record<string, unknown>] }
+                // This machine is known to it, so that setup does not enrol it again
+                const value = call.path === 'bridge:machine' ? {} : (answer({ path: call.path ?? '', args: call.args?.[0] ?? {} }) ?? null)
+                json({ status: 'success', value, logLines: [] })
+              })
+          })
+          server.listen(held.base + offset, '127.0.0.1', () => resolve(server))
+        }),
+    ),
+  )
+  const site = `http://127.0.0.1:${held.base + PORTS.backendSite}`
+  writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'test', key: { d: 'made-up' } }))
+  writeFileSync(path.join(m.it, 'token.json'), JSON.stringify({ token: 'a-token', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site }))
+  writeFileSync(
+    path.join(m.it, 'service.json'),
+    JSON.stringify({ port: held.base, network: false, instanceSecret: 'a'.repeat(64), adminKey: 'it-000000000000|made-up', sessionSecret: 'made-up' }),
+  )
+  // Named so that none is fetched. It is never run: the It that answers is running already
+  // `CI` keeps a browser from being opened, and leaves this computer alone as what setup offers first, whatever network the tests run on
+  const env = { IT_BACKEND_BIN: process.execPath, IT_HARNESSES: 'pi', IT_TELEMETRY_ENABLED: 'false', NO_COLOR: '1', CI: '1' }
+  try {
+    return await new Promise<{ code: number | null; shown: string }>((resolve) => {
+      const child = execFile(
+        python!,
+        ['-c', LED_AT_A_TERMINAL, JSON.stringify(presses), process.execPath, ...before, program, 'setup', ...args],
+        { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, ...env }, timeout: 60_000 },
+        (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r+\n/g, '\n') }),
+      )
+      child.stdin?.end()
+    })
+  } finally {
+    await Promise.all(
+      servers.map((server) => {
+        server.closeAllConnections()
+        return new Promise<void>((resolve) => server.close(() => resolve()))
+      }),
+    )
+    await held.release()
+  }
+}
+
+describe.skipIf(!python)('a setup a person leads, where no screen is paired any more', () => {
+  test('notices that a browser whose pairing had ended is paired again, and does not take one that still is not for a new screen', async () => {
+    let looked = 0
+    const ran = await ledSetup(
+      machine(),
+      ['--yes', '--no-service'],
+      (asked) =>
+        asked.path === 'network:current'
+          ? { on: false, wanted: false, tailnet: false, internet: false }
+          : asked.path === 'sessions:inviteOwner'
+            ? { code: 'Ab3dEf6hIj9kLm2nOp5q' }
+            : asked.path === 'displays:list'
+              ? // The same display all along: setup finds it unpaired, and so does its first look while it waits
+                [{ id: 'jh7kitchen', name: 'Kitchen', paired: ++looked > 2 }]
+              : null,
+      [
+        ['My tailnet only', 0],
+        // Pressed only if the browser is never noticed, in place of the ten minutes setup would wait
+        ['waiting for a browser to pair', 10],
+      ],
+    )
+    expect(ran.shown).toMatch(/First screen +Kitchen/)
+    expect(ran.shown).not.toContain('not paired yet')
+    expect(ran.shown).not.toContain('No screen is paired yet')
+    expect([ran.code, looked]).toEqual([0, 3])
+  }, 60_000)
+})
+
 describe('help respects persistent telemetry opt-outs', () => {
   for (const env of [{ IT_TELEMETRY_ENABLED: 'false' }, { DO_NOT_TRACK: '1' }] as Record<string, string>[])
     test(`persists ${Object.keys(env)[0]} before returning help without beginning counts`, async () => {
@@ -1644,6 +1764,17 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       said = printed(await run(m, ['open', 'board'], b.env))
       expect(said.url).toBe('http://studio.tail1234.ts.net:21000/p/board')
       expect(said).not.toHaveProperty('urlNote')
+      // And where that place is reached over https, in what a refusal says as well
+      answer = { ...answer, link: 'https://studio.tail1234.ts.net:21002/p/board' }
+      said = printed(await run(m, ['open', 'board'], b.env))
+      expect(said.url).toBe('https://studio.tail1234.ts.net:21002/p/board')
+      expect(said).not.toHaveProperty('urlNote')
+      const kept = answer
+      answer = { ...answer, displays: [], displayIds: [], notShown: [{ display: 'TV', displayId: 'k57tv', reason: 'not_paired' }] }
+      expect(error(await run(m, ['open', 'board', '--on', 'TV'], b.env)).hint).toMatch(
+        /give the user its link: https:\/\/studio\.tail1234\.ts\.net:21002\/p\/board$/,
+      )
+      answer = kept
       // Where it cannot be there, this machine's address, with why
       answer = { ...answer, link: undefined, unlinked: { to: 'tailnet', why: 'off' } }
       said = printed(await run(m, ['open', 'board'], b.env))
@@ -6019,7 +6150,7 @@ esac
     }
   }, 60_000)
 
-  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and what is said is as it was', async () => {
+  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and that is what is said', async () => {
     const m = machine()
     launchd(m, 'no-login')
     const events = counted(m)
@@ -6029,7 +6160,7 @@ esac
       expect(ran.code).toBe(1)
       expect(ran.err.split('\n')).toEqual(
         expect.arrayContaining([
-          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          'It could not be registered as a background service: macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. Its definition is kept, so It starts by itself when you next log in there.',
           SERVE_YOURSELF,
         ]),
       )
@@ -6042,6 +6173,46 @@ esac
     }
   }, 60_000)
 
+  test('with no login at the screen, an It that answers is said to be an `it serve` started by hand, and never a background service from before', async () => {
+    const m = machine()
+    launchd(m, 'no-login')
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      // Something that answers as a connector does, where this folder's connector would
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err).not.toContain('from the background service that was registered before')
+      expect(ran.err.split('\n')).toContain('It is running now, from an `it serve` that was started by hand, and stops when that does.')
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+
+  test.skipIf(!python)(
+    'with no login at the screen, a setup a person leads says when It starts by itself, and not that nothing starts it',
+    async () => {
+      const m = machine()
+      launchd(m, 'no-login')
+      const ran = await ledSetup(m, ['--yes'], () => null, [], asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.shown).toContain('Its definition is kept, so It starts by itself when you next log in there.')
+      expect(ran.shown).toContain('It is set up, and it is not running. To use it before it next starts by itself, two things are yours to do:')
+      expect(ran.shown).not.toContain('Nothing starts it by itself')
+      // Switched off as well, nothing does
+      const off = machine()
+      launchd(off, 'no-login', 'disabled')
+      expect((await ledSetup(off, ['--yes'], () => null, [], asMac(off))).shown).toContain(
+        'Nothing starts it by itself on this machine, so two things are yours to do:',
+      )
+    },
+    60_000,
+  )
+
   test('with no login at the screen and the label switched off, the kept definition is counted as failed: launchd will not load it at the next login', async () => {
     const m = machine()
     launchd(m, 'no-login', 'disabled')
@@ -6050,10 +6221,10 @@ esac
     try {
       const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
       expect(ran.code).toBe(1)
-      // What is said is what is said of any Mac with no login at the screen: `it serve` is what runs It there meanwhile
+      // Both are said, and nothing of a next login that would start It: `it serve` is what runs It there meanwhile
       expect(ran.err.split('\n')).toEqual(
         expect.arrayContaining([
-          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          'It could not be registered as a background service: macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run `it setup` again.',
           SERVE_YOURSELF,
         ]),
       )

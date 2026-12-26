@@ -164,7 +164,7 @@ import { joinedBefore, login, runsItsOwn } from './login'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
-import { conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
+import { chosenLink, conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { failure as endedSaying } from './serve/ended'
@@ -684,7 +684,7 @@ interface Shown {
 }
 /** The page's address to give the person, as `it create` gives it: `url`, and `urlNote` where it is not at the place chosen for links. */
 function addressOf(shown: Shown): { url?: string; urlNote?: string } {
-  const link = typeof shown.link === 'string' && /^http:\/\/[^/?#]+\/p\//.test(shown.link) ? shown.link : undefined
+  const link = chosenLink(shown.link)
   const url = link ?? (typeof shown.url === 'string' ? throughDoor(shown.url) : undefined)
   if (!url) return {}
   return { url, ...(shown.unlinked && !link ? { urlNote: unlinkedNote(shown.unlinked) } : {}) }
@@ -2354,7 +2354,6 @@ const fromAfar = (): boolean => Boolean(process.env.SSH_CONNECTION || process.en
  */
 const led = (a: Args): boolean => forPerson(a) && flow.live() && !elsewhere() && !a.flags.none
 
-/** Waits until a display is there that was not before, and gives its name. Nothing when the time runs out first. */
 /**
  * Asks one question at a plain terminal. Where the person ends it without an answer (Ctrl-C,
  * Ctrl-D, the terminal closed), that is said as what it is and the command ends: under the
@@ -2386,7 +2385,12 @@ function answerTo(rl: readline.Interface, question: string): Promise<string> {
   })
 }
 
-async function newDisplay(before: Set<string>, forMs: number, given?: AbortSignal): Promise<string | undefined> {
+/**
+ * Waits until a screen is paired, where none is, and gives its name. Nothing when the time runs
+ * out first. A browser whose pairing had ended is the same display once it is paired again, so
+ * what is looked for is a display that is paired, and not one that was not there before.
+ */
+async function pairedDisplay(forMs: number, given?: AbortSignal): Promise<string | undefined> {
   const until = Date.now() + forMs
   while (Date.now() < until && !given?.aborted) {
     // Given up the moment the person says to: left to run out its time, it would hold the command open for that long
@@ -2400,9 +2404,9 @@ async function newDisplay(before: Set<string>, forMs: number, given?: AbortSigna
       given?.addEventListener('abort', done, { once: true })
     })
     if (given?.aborted) break
-    const now = await call<{ id: string; name: string }[]>('query', api.displays.list).catch(() => [])
-    const made = now.find((d) => !before.has(d.id))
-    if (made) return made.name
+    const now = await call<{ name: string; paired?: boolean }[]>('query', api.displays.list).catch(() => [])
+    const paired = now.find((d) => d.paired !== false)
+    if (paired) return paired.name
   }
   return undefined
 }
@@ -2654,7 +2658,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
         flow.line()
         const screen = flow.step('First screen', 'waiting for a browser to pair · enter to skip')
         const skipped = new AbortController()
-        const paired = await flow.unlessEnter(newDisplay(new Set(displays.map((d) => d.id)), 10 * 60_000, skipped.signal)).finally(() => skipped.abort())
+        const paired = await flow.unlessEnter(pairedDisplay(10 * 60_000, skipped.signal)).finally(() => skipped.abort())
         if (paired) screen.done(paired)
         else screen.warn('not paired yet')
         if (!paired) left.push('No screen is paired yet. `it site` prints a new address to open.')
@@ -2677,7 +2681,11 @@ async function settingUpLed(a: Args, begunAlready = false) {
     const byPath = process.platform === 'win32' ? `& '${process.execPath.replace(/'/g, "''")}'` : `'${process.execPath.replace(/'/g, `'\\''`)}'`
     const it = process.env.IT_INSTALL_FLOW && process.env.IT_INSTALL_ON_PATH !== '1' ? byPath : 'it'
     if (!stays) {
-      flow.line(`${flow.bold('It is set up, and it is not running.')} Nothing starts it by itself on this machine, so two things are yours to do:`)
+      // A definition that is kept for the next login starts It then, and only until then is starting it the person's to do
+      const later = service.installedHereOr(false)
+        ? 'To use it before it next starts by itself, two things are yours to do:'
+        : 'Nothing starts it by itself on this machine, so two things are yours to do:'
+      flow.line(`${flow.bold('It is set up, and it is not running.')} ${later}`)
       flow.line()
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
@@ -3000,7 +3008,8 @@ async function settingUp(a: Args, joined: boolean) {
         say(trouble)
         // Something runs It all the same: said as what it is, where that can be told, and not as stopped
         if (await answering(1500)) {
-          const registered = service.installedHereOr(undefined)
+          // With no login at the Mac's own screen launchd runs nothing, though the definition waits there
+          const registered = process.platform === 'darwin' && service.launchdHas().has === 'no login' ? false : service.installedHereOr(undefined)
           say(
             registered === false
               ? `It is running now, from an \`${itForAgent()} serve\` that was started by hand, and stops when that does.`
