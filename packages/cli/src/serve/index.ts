@@ -39,6 +39,9 @@ import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
 import { watchTask } from './task'
 
+/** How often the file by which the service is asked to stop is looked for, which costs next to nothing. */
+const STOP_LOOK_MS = 100
+
 /**
  * Runs the service until it is asked to stop. A backend that ends by itself, and a newer It
  * installed on the machine, end it too, as a failure, so that whatever keeps it running starts
@@ -66,10 +69,13 @@ export async function serve(say: (line: string) => void = (line) => void process
   rmSync(stopFile(), { force: true })
   const asking = setInterval(() => {
     if (!existsSync(stopFile())) return
-    rmSync(stopFile(), { force: true })
-    say('asked to stop')
+    // Another program may have it open for a moment, as one that looks into every new file does. The service stops all the same
+    try {
+      rmSync(stopFile(), { force: true })
+    } catch {}
+    if (!asked.signal.aborted) say('asked to stop')
     hear('SIGTERM')
-  }, 500)
+  }, STOP_LOOK_MS)
   // On Windows, where Task Scheduler told to stop It's task ends only the console the launcher
   // runs in, the service stops by itself once that has gone, as it does when it is asked to, and
   // ends well, which ends its launcher with it: see `./task`
