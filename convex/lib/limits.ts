@@ -3,6 +3,7 @@
 import { LIMITS } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { internal } from '../_generated/api'
+import type { Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { fail } from './errors'
 import { log } from './log'
@@ -115,13 +116,24 @@ const RULES = {
 } as const
 export type Rule = keyof typeof RULES
 
+/**
+ * The limits that everything a person has open, and all their agents, count against at once. The
+ * backend program begins a function again when a record it read has been written meanwhile, and
+ * gives up on it when that keeps happening. Were such a count one record, a page that saves
+ * without a pause would keep every other page of the person's from saving, since each save of the
+ * one is written while the other's still runs. So these are kept in parts, each its share of the
+ * whole. A call takes from one of them, chosen by chance, and seldom from the same as another at
+ * the same moment. Only where that one runs low are all of them looked at, and evened out: what
+ * may be taken in all is what one record would allow.
+ */
+const IN_PARTS: ReadonlySet<Rule> = new Set<Rule>(['submitAction', 'actionKilobytes', 'storeSet', 'storeKilobytes', 'patchState', 'stateKilobytes'])
+const PARTS = 16
+
 /** How far ahead of now a count's last time must be for it to have been written before the clock was set back: more than callers at once ever are apart. */
 const SET_BACK_MS = 60_000
 
-export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost = 1): Promise<void> {
-  const { perMinute, burst } = RULES[rule]
-  const key = `${rule}:${who}`
-  const now = Date.now()
+/** One count, or one part of one, as it stands now: what may be taken from it, and as of when. */
+async function standing(ctx: MutationCtx, key: string, now: number, { perMinute, burst }: { perMinute: number; burst: number }) {
   const row = await ctx.db
     .query('rateLimits')
     .withIndex('by_key', (q) => q.eq('key', key))
@@ -137,9 +149,25 @@ export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost 
   const tokens = !row || ahead > SET_BACK_MS ? burst : Math.min(burst, row.tokens + (Math.max(0, -ahead) / 60_000) * perMinute)
   // Counted from the later of the two times, so that what came out of order is not given the same moments twice.
   const counted = row && ahead > 0 && ahead <= SET_BACK_MS ? row.updatedAt : now
+  // Older versions restarted the count but kept the warning's old time, leaving it beyond the
+  // count's timestamp. Save its new time even when this call leaves enough tokens to write no warning.
+  const warningAhead = (row?.saidAt ?? now) - now
+  const saidAt = warningAhead > 0 && (ahead > SET_BACK_MS || warningAhead > ahead) ? now : row?.saidAt
+  return { key, id: row?._id, tokens, counted, saidAt }
+}
+
+export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost = 1): Promise<void> {
+  const parts = IN_PARTS.has(rule) ? PARTS : 1
+  const { perMinute, burst } = RULES[rule]
+  const now = Date.now()
+  const part = (n: number) => standing(ctx, n === 0 ? `${rule}:${who}` : `${rule}:${who}:${n}`, now, { perMinute: perMinute / parts, burst: burst / parts })
+  let taken = [await part(Math.floor(Math.random() * parts))]
+  if (parts > 1 && taken[0]!.tokens < 2 * cost) taken = await Promise.all(Array.from({ length: parts }, (_, n) => part(n)))
+  const tokens = taken.reduce((sum, one) => sum + one.tokens, 0)
   if (tokens < cost) {
     // Not written down here: a caller past a limit can ask as often as it likes, and each
     // refusal would be a line. It is written down below, when the limit is reached.
+    const counted = Math.max(...taken.map((one) => one.counted))
     fail('rate_limited', 'Too many requests. Try again in a moment.', { retryAfterMs: Math.ceil(counted - now + ((cost - tokens) / perMinute) * 60_000) })
   }
   // The call that leaves too little for another like it is the one that is written down: the
@@ -149,16 +177,18 @@ export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost 
   // same again the next time, so the line is left with the scheduler, which a failed call's
   // requests never reach.
   const left = tokens - cost
-  // Older versions restarted the count but kept the warning's old time, leaving it beyond the
-  // count's timestamp. Save its new time even when this call leaves enough tokens to write no warning.
-  const warningAhead = (row?.saidAt ?? now) - now
-  const saidAt = warningAhead > 0 && (ahead > SET_BACK_MS || warningAhead > ahead) ? now : row?.saidAt
-  const say = left < cost && now - (saidAt ?? 0) >= 60_000
-  if (row) await ctx.db.patch(row._id, { who, tokens: left, updatedAt: counted, saidAt: say ? now : saidAt })
-  const limit = row?._id ?? (await ctx.db.insert('rateLimits', { key, who, tokens: left, updatedAt: now, ...(say ? { saidAt: now } : {}) }))
+  const said = taken.flatMap((one) => one.saidAt ?? [])
+  const say = left < cost && now - Math.max(0, ...said) >= 60_000
+  let limit: Id<'rateLimits'> | undefined
+  for (const { key, id, counted, saidAt } of taken) {
+    const count = { who, tokens: left / taken.length, updatedAt: counted, saidAt: say ? now : saidAt }
+    if (id) await ctx.db.patch(id, count)
+    const written = id ?? (await ctx.db.insert('rateLimits', { key, ...count }))
+    limit ??= written
+  }
   // The line is asked for by the count's own record, which says whose it is: the backend
   // program keeps what a job was started with for days after it has run, and nobody is named there
-  if (say) await ctx.scheduler.runAfter(0, internal.logs.limitReached, { limit })
+  if (say) await ctx.scheduler.runAfter(0, internal.logs.limitReached, { limit: limit! })
 }
 
 /**
@@ -184,7 +214,7 @@ export async function forgetCounts(ctx: MutationCtx, who: string): Promise<void>
   const rows = await ctx.db
     .query('rateLimits')
     .withIndex('by_who', (q) => q.eq('who', who))
-    .take(100)
+    .take(500)
   for (const row of rows) await ctx.db.delete(row._id)
 }
 

@@ -1142,7 +1142,7 @@ export default defineSchema({
   // Machine proofs already used, so one cannot be used twice inside its minute.
   spentProofs: defineTable({ key: v.string(), expiresAt: v.number() }).index('by_key', ['key']).index('by_expiry', ['expiresAt']),
 
-  // Token buckets for rate limits.
+  // Token buckets for rate limits. A limit that much counts against at once has several, which are its parts (lib/limits.ts).
   rateLimits: defineTable({
     key: v.string(),
     /** Whom or what the bucket counts against, by its id, so that it can go when that record is erased. A line said only so often counts against nobody. */
