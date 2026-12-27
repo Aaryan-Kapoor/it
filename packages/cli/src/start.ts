@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { type Harness, LIMITS, newer, START_CHOICE, STARTS, type StartModelOffer, startModelsOf, WAKE_MODES } from '@it/protocol'
 import { readJson, WORKSPACE_ID, WORKSPACE_VARS } from './lib'
-import { conversationsFile } from './publish'
+import { conversationsFile } from './notes'
 import { KNOWN } from './setup'
 import { APP, type Carrying, CODEX_NOT_REVIEWED, CODEX_REVIEWED, claudeReopening, codexMode, WOKEN_POWERSHELL } from './wake'
 

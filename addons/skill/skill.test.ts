@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 import { describe, expect, onTestFinished, test } from 'vitest'
-import { RUNTIME } from '../../packages/content/src/runtime.generated'
+import { RUNTIME } from '../../packages/it/tests/assets'
 import {
   ATTENTION,
   attentionFault,
@@ -15,6 +15,7 @@ import {
   describeStart,
   LIMITS,
   MESSAGE,
+  NATIVE_COMMANDS,
   QUOTA,
   SEAT,
   SHRINK,
@@ -33,7 +34,9 @@ const more = Object.fromEntries(PARTS.map((part) => [part, source(`./more/${part
 /** Everything an agent can be told: most of what is held to the program here may stand in either. */
 const skill = [short, ...Object.values(more)].join('\n')
 const main = source('../../packages/cli/src/main.ts')
-const help = /const HELP = `([\s\S]*?)`\n/.exec(main)![1]!
+/** The same of the native program, whose commands are those an agent runs. */
+const native = (file: string) => source(`../../packages/it/src/${file}.rs`)
+const help = /const HELP = `([\s\S]*?)`\n/.exec(source('../../packages/cli/src/help.ts'))![1]!
 
 /** Everything the skill writes as code: what stands between backticks, and the lines of its examples. */
 const code = [...skill.matchAll(/```[a-z]*\n([\s\S]*?)```|`([^`\n]+)`/g)].flatMap((m) => (m[1] ?? m[2]!).split('\n'))
@@ -309,13 +312,15 @@ describe('the agent skill', () => {
     expect(more.page).toContain('`--state-file "<path>"` on `it.exe create`')
     expect(more.page).toContain('Do not pipe JSON into It from Windows PowerShell 5.1')
     // The program names the same form in what it says when it refuses such JSON
-    expect(main).toContain('it patch $' + '{slug} --file <path>')
+    expect(native('commands')).toContain('it patch {id} --file <path>')
   })
 
   test('names only commands that the `it` command has', () => {
     const named = [...new Set(commands.map((words) => words[1]!))].sort()
     expect(named.length).toBeGreaterThan(15)
-    for (const command of named) expect(main, `it ${command}`).toMatch(new RegExp(`case '${command}':|cmd === '${command}'`))
+    for (const command of named)
+      if (!(NATIVE_COMMANDS as readonly string[]).includes(command))
+        expect(main, `it ${command}`).toMatch(new RegExp(`case '${command}':|cmd === '${command}'`))
     // The one it names with a second word, in the two forms it names
     expect([...new Set(commands.filter((words) => words[1] === 'service').map((words) => words[2]))].sort()).toEqual(['logs', 'status'])
     for (const sub of ['logs', 'status']) expect(main).toContain(`sub === '${sub}'`)
@@ -342,7 +347,7 @@ describe('the agent skill', () => {
   })
 
   test('names only fields that the commands print', () => {
-    const commands = main + source('../../packages/cli/src/wait.ts')
+    const commands = main + ['actions', 'commands', 'pages', 'publish', 'wait'].map(native).join('\n')
     for (const field of [
       'url',
       'urlNote',
@@ -474,7 +479,7 @@ describe('the agent skill', () => {
   test('says how to call for the user in the limits and the names the program keeps, with an example of a small page whose buttons answer the call', () => {
     const attention = more.attention!
     // The command, as its own help prints this very part
-    expect(main).toContain("const calling = cmd === 'attention' ? MORE.attention : undefined")
+    expect(native('commands')).toContain('if command.name == "attention" { HELP_ATTENTION }')
     expect(LIMITS.attentionBytes).toBe(64 * 1024)
     expect(attention).toContain('one file of at most 64 KB')
     expect(LIMITS.attentionSentence).toBe(300)
@@ -501,7 +506,7 @@ describe('the agent skill', () => {
       'answer to your call',
     )
     // What the command prints
-    expect(main).toMatch(/return \{\n\s+call: begun\.call,[\s\S]{0,300}\n\s+replaced,/)
+    expect(native('commands')).toMatch(/for key in \["call", [\s\S]{0,200}"replaced"/)
     expect(attention).toContain('prints the call\'s id as `call`, and `"replaced": true`')
     // The example is a fragment with two buttons, each of which sends an action through It
     const example = /```\nit attention "([^"]+)" --html '([\s\S]*?)'\n```/.exec(attention)!
@@ -547,7 +552,7 @@ describe('the agent skill', () => {
     // What `arrives` says in a workspace, and what the backend does
     expect(more.workspace).toContain('`arrives` in a workspace says `"via": "reopen"`')
     expect(more.waiting).toContain('`"via": "reopen"`')
-    expect(source('../../packages/cli/src/arrives.ts')).toContain("via: 'reopen'")
+    expect(source('../../packages/it/src/arrives.rs')).toContain('Some("reopen")')
     expect(source('../../convex/machines.ts')).toContain('whether or not Auto-wake is on')
     expect(more.workspace).toContain('whether or not Auto-wake is on, in the mode they started it in')
   })
@@ -565,7 +570,7 @@ describe('the agent skill', () => {
     // A display that was asked for by name and shows nothing is said of that display, and not of all of them
     expect(skill).toContain('Where the one display you named takes nothing now, the command is refused as `it notify` is')
     // The word for a display that can be shown on is the program's own: what it says when there is none
-    expect(main).toContain('No display is paired yet')
+    expect(native('pages')).toContain('No display is paired yet')
     expect(skill).not.toMatch(/signed in|sign one in|signs? in\b/)
     expect(skill).toContain('`it status`')
     expect(skill).toContain('`it wait --id deploy-plan --timeout 100`')
@@ -575,14 +580,14 @@ describe('the agent skill', () => {
 
   test('says that a page which was published and could not be shown is published all the same, and what to read before saying anything of the displays', () => {
     // What the command does: the page and `notShown` on standard output, and a status of 1
-    expect(main).toMatch(/\.\.\.result,\s*shownOn: \[\],\s*notShown: \{ code: err\.code[\s\S]{0,600}?process\.exitCode = 1/)
+    expect(native('publish')).toMatch(/"shownOn", Value::List\(vec!\[\]\)\);\s*out\.put\("notShown", p\.value\(\)\);\s*r\.ends\.set\(1\)/)
     expect(skill).toMatch(/prints the page as usual on standard output, with `notShown` beside it, and exits with status 1/)
     expect(skill).toContain('read `notShown.code` before you say anything about displays')
     // Each code the skill names is one the command can give
-    const given = main + source('../../packages/cli/src/lib.ts')
+    const given = ['call', 'publish', 'service', 'token'].map(native).join('\n')
     for (const code of ['not_found', 'rate_limited', 'offline', 'timeout']) {
       expect(skill).toContain(`\`${code}\``)
-      expect(given, code).toContain(`'${code}'`)
+      expect(given, code).toContain(`"${code}"`)
     }
     expect(skill).toMatch(/do not publish the page again: `it open deploy-plan` asks the displays once more/)
   })
@@ -620,7 +625,7 @@ describe('the agent skill', () => {
     expect(skill).toContain('`localStorage` and `sessionStorage` last only while the page is open.')
     expect(skill).toContain('Anything the page must remember goes in `It.store`.')
     // Only the site may frame what the pages' port sends, so a page cannot frame a file of its own
-    expect(source('../../packages/content/src/index.ts')).toMatch(/frame-ancestors \$\{siteAt\(/)
+    expect(source('../../packages/it/src/serve/content.rs')).toMatch(/"frame-ancestors \{\}", self\.address\(true\)/)
   })
 
   test('gives the limits a page meets in the numbers the program keeps', () => {
@@ -662,7 +667,7 @@ describe('the agent skill', () => {
     expect(skill).toContain(`a page keeps at most ${LIMITS.storeKeys.toLocaleString('en-US')} values with \`It.store\``)
     expect(source('../../packages/runtime/src/it.ts')).toMatch(/result\.retryAfterMs !== undefined[\s\S]{0,400}toSend\.set\(key, setting\)/)
     // How often a page may ask for its own files, and how many conversations a machine listens for
-    const reads = /READS: limit\((\d+)\)/.exec(source('../../packages/content/src/limits.ts'))![1]!
+    const reads = /"READS", (\d+)\)/.exec(source('../../packages/it/src/serve/limits.rs'))![1]!
     expect(skill).toContain(`The files of one showing may be asked for ${Number(reads).toLocaleString('en-US')} times in a minute.`)
     const listening = /export const LISTENING_MOST = (\d+)/.exec(source('../../packages/protocol/src/index.ts'))![1]!
     expect(skill).toContain(`It also listens for at most ${listening} conversations on one machine at a time`)
@@ -705,14 +710,14 @@ describe('the agent skill', () => {
     expect(skill).toContain('What you run is known to be an agent’s, so you get JSON from those too, and `--json` asks for it')
     expect(main).toMatch(/import \{[^}]*\bforPerson\b[^}]*\} from '\.\/output'/)
     expect(source('../../packages/cli/src/output.ts')).toMatch(
-      /const forPerson = \(a: Args\): boolean => process\.stdout\.isTTY === true && a\.flags\.json !== true && sessionAsked\(\) === undefined/,
+      /const forPerson = \(a: Args\): boolean => process\.stdout\.isTTY === true && a\.flags\.json !== true && !byAgent\(\)/,
     )
   })
 
   test('tells an agent what a display that is not paired means, and how to change state only while it is as it was read', () => {
     // What the command prints of a display it was asked onto and that shows nothing, and the one reason there is
-    expect(main).toMatch(/notShownOn\?: \{ display: string; displayId\?: string; reason: string \}\[\]/)
-    expect(main).toContain("of('not_paired')")
+    expect(native('pages')).toContain('out.put("notShownOn"')
+    expect(native('pages')).toContain('of("not_paired")')
     expect(skill).toContain('If `notShownOn` is there, it lists each other display with a `reason`.')
     // Every reason the skill names is one the backend gives
     for (const reason of ['not_chosen', 'not_paired', 'agents_off', 'locked']) {
@@ -730,12 +735,12 @@ describe('the agent skill', () => {
     // A lock stops pages, and not notifications
     expect(skill).toContain('A locked display still gets notifications')
     expect(source('../../docs/screens.md')).toContain('It still gets notifications. A lock stops agents sending the screen pages, and not notifications')
-    expect(main).not.toMatch(/api\.displays\.(lock|unlock)\b/)
+    for (const file of ['commands', 'pages', 'table']) expect(native(file)).not.toMatch(/displays:(lock|unlock)\b/)
     expect(source('../../convex/displays.ts')).toMatch(/paired: await stillPaired\(ctx, d\)/)
     expect(skill).toContain("Each display has `paired`, which is `false` for one whose browser's pairing was ended")
     // The revision `it state` prints is the one `--if-revision` is held to, and a state that has moved on is refused as a conflict
-    expect(main).toMatch(/out\(\{ state: parseJson\(s\.json\) \?\? \{\}, revision: s\.revision \}\)/)
-    expect(main).toMatch(/const base = text\(a, 'if-revision'\)[\s\S]{0,400}baseRevision: Number\(base\)/)
+    expect(native('commands')).toContain('said.maybe("revision", got.get("revision"))')
+    expect(native('commands')).toMatch(/text\("if-revision"\)[\s\S]{0,600}"baseRevision"/)
     expect(source('../../convex/state.ts')).toMatch(/baseRevision !== at\.revision\) fail\('conflict'/)
     expect(skill).toContain('`it patch deploy-plan \'{"total":42}\' --if-revision 7`')
     expect(skill).toContain('refused with the code `conflict`')
@@ -1055,10 +1060,10 @@ describe('the agent skill', () => {
     expect(more.actions).toContain('answering the newest and stopping can leave older ones unanswered')
     expect(more.actions).toContain('with `it actions --id <id> --after 0`, and then with `--after` set to the `cursor` of the last one listed')
     // The notes it points to are the program's own words: it says older ones wait, how to read them, and that more wait after a page
-    const program = source('../../packages/cli/src/watch-actions.ts')
-    expect(program).toContain('than these. To read every one, oldest first, run \\`it actions --id ')
-    expect(program).toContain(' --after 0\\`, and again with --after set to the cursor of the last one listed.')
-    expect(program).toContain('More actions wait after these: run \\`it actions --id ')
+    const program = native('commands')
+    expect(program).toContain('than these. To read every one, oldest first, run `it actions --id ')
+    expect(program).toContain(' --after 0`, and again with --after set to the cursor of the last one listed.')
+    expect(program).toContain('More actions wait after these: run `it actions --id ')
   })
 
   test('says that `it actions` lists what is this conversation’s and what is no conversation’s, that --all lists the rest marked as another’s, and that none of it is a wall between agents', () => {
@@ -1069,8 +1074,8 @@ describe('the agent skill', () => {
     expect(more.actions).toContain('is not a wall between agents: any agent on the machine can list every action')
     // The program asks for the conversation the command is in, under every id the connector has
     // written down for it, and asks for everything only with --all or where no conversation is named
-    expect(main).toMatch(/const ids = asked \? conversationIds\(asked\.session\) : \[\][\s\S]{0,300}api\.delivery\.allWaiting, \{ for: s \}/)
-    expect(main).toMatch(/if \(ids\.length && !a\.flags\.all\)/)
+    expect(native('commands')).toMatch(/known_as\(r\.home\.json\("aliases\.json"\)[\s\S]{0,600}"delivery:allWaiting", object\(\[\("for"/)
+    expect(native('commands')).toContain('if mine.is_some() && !all {')
     // And the backend reads a conversation's by itself, with what is no conversation's
     expect(source('../../convex/delivery.ts')).toMatch(/export const allWaiting = query\(\{\s+args: \{ for: v\.optional\(session\) \}/)
     expect(source('../../convex/delivery.ts')).toMatch(/\.eq\('harness', undefined\)\.eq\('sessionId', undefined\)/)
@@ -1080,8 +1085,8 @@ describe('the agent skill', () => {
 
   test('says that a page is a conversation’s to keep or to take only where the harness names the conversation, and what to do where it does not', () => {
     // With no conversation named, the command does not ask for the page as its own, nothing is taken by opening it, and taking it is refused
-    expect(source('../../packages/cli/src/publish.ts')).toContain('...(input.own && !input.take && session ? { own: true } : {})')
-    expect(main).toMatch(/const mine = asked\?\.session[\s\S]{0,900}show\(slug, a, mine \? \{ session: mine, agent: mine\.harness \} : \{\}\)/)
+    expect(native('publish')).toContain('("own", input.own && !input.take && mine.is_some())')
+    expect(native('pages')).toContain('args.maybe("session", mine.map(Asking::value).as_ref())')
     expect(source('../../convex/displays.ts')).toMatch(
       /const took = mine && aimed\.to\.length \? \(await takePage\(ctx, artifact, machine, mine, agent\)\)\.took : false/,
     )

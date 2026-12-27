@@ -8,23 +8,23 @@
 // standalone program.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { STILL_MARK, stillPolicy } from '@it/content'
 import { AUDIENCE, contentPort, EMBED_HOSTS, SANDBOX, UPLOAD } from '@it/protocol'
-import { build } from 'esbuild'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
+import { BUILT, unpacked } from '../it/tests/assets'
+import { stillPolicy } from '../it/tests/content'
+import { type Arrival, answerSite, type DoorParts, makeDoor, type Site, startDoor } from '../it/tests/door'
 import { Problem, VERSION } from './src/lib'
 import { doorKey } from './src/serve/config'
-import { type Arrival, boundPort, type DoorParts, inheritable, makeContent, makeDoor, startDoor } from './src/serve/door'
-import { BRIDGE, isPrivate, networkCards } from './src/serve/network'
-import { answerSite, type Site } from './src/serve/site'
+import { BRIDGE, isPrivate } from './src/serve/network'
+import { createPush } from './src/serve/push'
 import { forgetTailnetName, tailnetName } from './src/serve/tailnet'
 
 type ServiceConfig = Parameters<typeof startDoor>[0]
@@ -372,10 +372,6 @@ const contentStandIn: Content = {
   upload: content.as('upload'),
   download: content.as('download'),
   control: content.as('control'),
-  read: async () => null,
-  close: async () => {
-    content.closed += 1
-  },
 }
 
 const file = (type: string, text: string) => ({ type, bytes: Buffer.from(text).toString('base64') })
@@ -608,6 +604,7 @@ const parts = (more: DoorParts = {}): DoorParts => ({ content: contentStandIn, s
 interface Opened {
   base: number
   said: string[]
+  change(to: ServiceConfig): Promise<unknown>
   stop(): Promise<void>
 }
 /**
@@ -621,7 +618,7 @@ async function open(network = false, more: DoorParts = {}, behind: Backend = bac
     const said: string[] = []
     try {
       const door = await startDoor(config(base, network, settings), behind, (line) => said.push(line), parts(more))
-      return { base, said, stop: () => door.stop() }
+      return { base, said, change: door.change, stop: () => door.stop() }
     } catch (err) {
       if (!(err instanceof Problem) || err.code !== 'port_taken' || tries > 20) throw err
     }
@@ -781,13 +778,8 @@ async function everyAnswer(port: number, bytes: string | Buffer, to = '127.0.0.1
   return answers
 }
 
-/**
- * What the site's port answers a request whose target, written out in full, names another place
- * than its Host. Under Node it is refused. Bun's own server drops the place such a target names,
- * and hands the door the Host with the path, so there it is the plain request for that path at
- * its Host, which the door has already held to the names it answers to.
- */
-const ELSEWHERE = 'Bun' in globalThis ? 200 : 400
+/** What a request is answered whose target names another place than its Host. */
+const ELSEWHERE = 400
 
 describe('The names the door answers to', () => {
   test('A request sent to localhost, to 127.0.0.1 or to [::1] on the port it arrived at is answered', async () => {
@@ -925,6 +917,46 @@ describe('The names the door answers to', () => {
     expect(api.heads).toEqual([])
   })
 
+  test('With the network off, whoever asks from another machine is refused, however the asking came to be here', async () => {
+    const shut = makeDoor(config(door.base), backend, () => {}, parts())
+    try {
+      const from = async (address: string, port: number) =>
+        (await shut.answer({ method: 'GET', target: '/', headers: new Headers({ host: `127.0.0.1:${port}` }), body: null, port, address })).status
+      for (const port of [door.base, door.base + 1])
+        for (const address of ['192.168.1.60', 'fd00::60', '100.64.0.9', '203.0.113.9'])
+          expect([port, address, await from(address, port)]).toEqual([port, address, 421])
+      expect(await from('127.0.0.1', door.base)).toBe(200)
+    } finally {
+      await shut.close()
+    }
+  })
+
+  test('A connection that was made while the door was open in another way is ended once it is not, and nothing more is answered on it', async () => {
+    const changing = await open()
+    const caller = { said: '', closed: false }
+    const socket = net.connect({ port: changing.base, host: '127.0.0.1' })
+    socket.on('error', () => {})
+    socket.on('data', (piece) => {
+      caller.said += piece
+    })
+    socket.on('close', () => {
+      caller.closed = true
+    })
+    const asks = `GET /sw.js HTTP/1.1\r\nHost: 127.0.0.1:${changing.base}\r\n\r\n`
+    try {
+      socket.write(asks)
+      await until(() => caller.said.includes('// the service worker'))
+      // Which names it answers by is part of how it is open, as is whom it answers
+      await changing.change({ ...config(changing.base), https: 'studio.tail1234.ts.net' })
+      await until(() => caller.closed)
+      expect(caller.said.match(/HTTP\/1\.1 200/g)).toHaveLength(1)
+      expect((await ask(changing.base, { path: '/sw.js' })).status).toBe(200)
+    } finally {
+      socket.destroy()
+      await changing.stop()
+    }
+  })
+
   // Left out where a test may not turn the network on: see `mayOpen`
   test.skipIf(!mayOpen)(
     'With the network on, the door answers to this machine’s host name and to its private addresses, and still to no other name',
@@ -964,7 +996,7 @@ describe('The names the door answers to', () => {
           if (a.internal) continue
           const oneLink = a.family === 'IPv6' && /^fe[89ab]/i.test(a.address)
           // A machine reaches its own address of one link reliably only on Linux: macOS sends it out on the link, which
-          // for a tunnel such as utun0 never comes back, and Windows does much the same. Elsewhere they are left to listenAt's own test
+          // for a tunnel such as utun0 never comes back, and Windows does much the same. Elsewhere they are left to the native program's own test
           if (oneLink && process.platform !== 'linux') continue
           // An address of one link is reached on the link it is on
           const to = oneLink ? `${a.address.split('%')[0]}%${link}` : a.address
@@ -1049,7 +1081,41 @@ describe('Where the door listens, as the machine moves between networks', () => 
     60_000,
   )
 
-  test('A private address the machine comes to have is listened for at the very next look, whatever list of its addresses was read a moment before', async () => {
+  test.skipIf(!mayOpen || !lan)(
+    'Kept off the network by a program that has its port there, the door answers there as soon as that program has gone',
+    async () => {
+      let other: net.Server | undefined
+      let opened: Awaited<ReturnType<typeof startDoor>> | undefined
+      const said: string[] = []
+      try {
+        for (let tries = 0; !opened; tries++) {
+          const base = 20_000 + Math.floor(Math.random() * 9_000)
+          other = net.createServer().listen(contentPort(base), lan)
+          if (!(await new Promise((resolve) => other!.once('listening', () => resolve(true)).once('error', () => resolve(false))))) continue
+          opened = await startDoor(config(base, true), backend, (line) => said.push(line), parts()).catch((err) => {
+            if (!(err instanceof Problem) || err.code !== 'port_taken' || tries > 20) throw err
+            other!.close()
+            return undefined
+          })
+          if (!opened) continue
+          for (const _ of [1, 2, 3]) {
+            expect(await reaches(lan!, base)).toBe('ECONNREFUSED')
+            await opened.refresh()
+          }
+          // Said once, however often it looks
+          expect(said.filter((line) => line.startsWith('door: could not listen'))).toHaveLength(1)
+          await new Promise((resolve) => other!.close(resolve))
+          await opened.refresh()
+          expect(await reaches(lan!, base)).toBe(200)
+        }
+      } finally {
+        other?.close()
+        await opened?.stop()
+      }
+    },
+  )
+
+  test('A private address the machine comes to have is listened for at the very next look', async () => {
     const listed = vi.spyOn(os, 'networkInterfaces').mockReturnValue({})
     const said: string[] = []
     let opened: Awaited<ReturnType<typeof startDoor>> | undefined
@@ -1061,21 +1127,14 @@ describe('Where the door listens, as the machine moves between networks', () => 
           return undefined
         })
       }
-      // The list the service goes by for what it says of itself is read, and is the one before the machine joins a network
-      expect(networkCards(0)).toEqual({})
       // An address the machine does not have in truth, so that nothing is opened to a network here: that it was tried is said
       listed.mockReturnValue({
         eth9: [{ address: '10.255.254.253', family: 'IPv4', internal: false, netmask: '255.0.0.0', mac: '00:00:00:00:00:09', cidr: '10.255.254.253/8' }],
       })
       await opened.refresh()
       expect(said.filter((line) => line.startsWith('door: could not listen at'))).toHaveLength(1)
-      // And what the door read is what the service then says of itself
-      listed.mockClear()
-      expect(networkCards()).toHaveProperty('eth9')
-      expect(listed).not.toHaveBeenCalled()
     } finally {
       listed.mockRestore()
-      networkCards(0)
       await opened?.stop()
     }
   })
@@ -1098,7 +1157,6 @@ describe('Where the door listens, as the machine moves between networks', () => 
       await opened.refresh()
       await opened.refresh()
       const missed = said.filter((line) => line.startsWith('door: could not listen at'))
-      // Under Bun, whose server says a port is in use where the address is not had, as under Node
       expect(missed).toEqual(['door: could not listen at one of this machine’s addresses (address_unavailable); trying again'])
       expect(said.join('\n')).not.toContain('10.255.254.253')
       // The door is open all the same, on the machine itself
@@ -1347,6 +1405,31 @@ describe('What the door passes on to the backend', () => {
     expect(site.asked).toEqual([])
   })
 
+  test('A path that is passed on is one of plain words, and what could be another path to whoever reads it next is answered here', async () => {
+    for (const pathname of ['/session//token', '/session/token/', '/session/to%6ben', '/bridge/enroll%2F..', '/bridge/a;b', '/bridge/'])
+      expect([pathname, (await ask(door.base, { method: 'POST', path: pathname, headers: [own(), ['x-it-site', '1']], body: '{}' })).status]).toEqual([
+        pathname,
+        404,
+      ])
+    expect(site.asked).toEqual([])
+  })
+
+  test('A request that goes 2,000 deep is refused, and the door goes on: whoever sends it could end it otherwise', async () => {
+    const headers = [own(), ['x-it-site', '1']] as [string, string][]
+    const body = `{"session":${'['.repeat(2000)}${']'.repeat(2000)}}`
+    expect((await ask(door.base, { method: 'POST', path: '/session/export/start', headers, body })).status).toBe(400)
+    expect((await ask(door.base)).status).toBe(200)
+  })
+
+  test('What the backend tells the door is not taken from Tailscale’s program on this machine, which hands on what others ask', async () => {
+    for (const pathname of ['/control/stage', '/internal/push/send'])
+      expect([pathname, (await ask(door.base, { method: 'POST', path: pathname, headers: [['X-Forwarded-For', '100.101.42.17']], body: '{}' })).body]).toEqual([
+        pathname,
+        '{"error":"not_local"}',
+      ])
+    expect(content.asked).toEqual([])
+  })
+
   test('A machine’s route is refused to a page of another site, by the origin its browser names, and passed on for the command, which names none', async () => {
     for (const pathname of ['/bridge/enroll', '/bridge/token']) {
       for (const origin of [
@@ -1382,7 +1465,7 @@ describe('What the door passes on to the backend', () => {
   test('An address that has had ten codes refused in a minute is asked to wait out the rest of it without the backend being asked, and no other address is slowed by that', async () => {
     let time = 1_000_000
     const said: string[] = []
-    const counting = makeDoor(config(door.base), backend, (line) => said.push(line), parts({ now: () => time }))
+    const counting = makeDoor(config(door.base, true, { internet: true }), backend, (line) => said.push(line), parts({ now: () => time }))
     /** A code put by a browser, or by a machine that asks to join, from one address. */
     const put = async (address: string, pathname: '/session/redeem' | '/session/code' | '/bridge/enroll', code: string, more: Record<string, string> = {}) => {
       const answer = await counting.answer({
@@ -1431,6 +1514,12 @@ describe('What the door passes on to the backend', () => {
     for (let n = 0; n < 9; n++) expect((await put(C, '/bridge/enroll', `wrong-${n}`)).status).toBe(401)
     for (let n = 0; n < 30; n++) expect((await put(B, '/session/redeem', 'the-right-code')).status).toBe(200)
     expect((await put(C, '/bridge/enroll', 'the-right-code')).status).toBe(200)
+    // The computer's clock being set back makes the minute no longer than one, and gives nobody a new one
+    expect((await put(C, '/bridge/enroll', 'wrong-9')).status).toBe(401)
+    time -= 3_600_000
+    expect(await put(C, '/bridge/enroll', 'the-right-code')).toMatchObject({ status: 429, wait: '60' })
+    time += 60_000
+    expect((await put(C, '/bridge/enroll', 'the-right-code')).status).toBe(200)
     // It is written down that it happened, by its code and with no address
     expect(said.filter((line) => line.includes('too_many_wrong_codes'))).toEqual(['door refused a request (too_many_wrong_codes)'])
     expect(said.join('\n')).not.toMatch(/192\.168|fd00/)
@@ -1467,7 +1556,7 @@ describe('What the door passes on to the backend', () => {
     })
     await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve))
     const behind = { ...backend, site: `http://127.0.0.1:${(slow.address() as net.AddressInfo).port}` }
-    const counting = makeDoor(config(door.base), behind, () => {}, parts({ now: () => time, patience: 300 }))
+    const counting = makeDoor(config(door.base, true, { internet: true }), behind, () => {}, parts({ now: () => time }))
     const routes = ['/session/redeem', '/session/code', '/bridge/enroll'] as const
     /** A code sent from an address, with the body the test gives it: whole, or still to be finished. */
     const put = (address: string, n: number, code: string, body: ReadableStream<Uint8Array> | null = new Response(JSON.stringify({ code })).body) => {
@@ -1488,8 +1577,24 @@ describe('What the door passes on to the backend', () => {
         .then((answer) => ({ status: answer.status, wait: answer.headers.get('retry-after') }))
     }
     const answerAll = async (count: number) => {
-      await until(() => held.length === count)
+      await until(() => held.length === count, 20_000)
       for (const answer of held.splice(0)) answer()
+    }
+    /**
+     * Sends so many at once, and has the backend answer the `reach` of them that reach it once each
+     * other one has been told to wait. On a slow computer the last can come long after the first:
+     * one that came after those before it had been answered would find a place, and be held here.
+     */
+    const together = async (address: string, many: number, reach: number, code: string) => {
+      let told = 0
+      const all = Array.from({ length: many }, async (_, n) => {
+        const answer = await put(address, n, code)
+        told += 1
+        return answer
+      })
+      await until(() => held.length === reach && told === many - reach, 20_000)
+      await answerAll(reach)
+      return Promise.all(all)
     }
     /** How many of the answers had each status. */
     const tally = (answers: { status: number }[]) => {
@@ -1508,7 +1613,7 @@ describe('What the door passes on to the backend', () => {
         }),
       )
       // Every one of the forty has gone one way or the other: ten are with the backend, and thirty have been answered
-      await until(() => arrived.length >= 10 && told === 30)
+      await until(() => arrived.length >= 10 && told === 30, 20_000)
       expect(arrived).toHaveLength(10)
       // While they wait, another address is answered as ever, and has ten of its own
       const other = put(B, 0, 'the-right-code')
@@ -1527,43 +1632,50 @@ describe('What the door passes on to the backend', () => {
         await answerAll(1)
         expect((await one).status).toBe(401)
       }
-      const five = Array.from({ length: 5 }, (_, n) => put(C, n, `wrong-more-${n}`))
-      await answerAll(3)
-      expect(tally(await Promise.all(five))).toEqual({ 401: 3, 429: 2 })
+      expect(tally(await together(C, 5, 3, 'wrong-too'))).toEqual({ 401: 3, 429: 2 })
 
       // Codes that are taken are waited for only until they are answered: ten together, and ten more after them
-      for (let round = 0; round < 2; round++) {
-        const ten = Array.from({ length: 12 }, (_, n) => put(D, n, 'the-right-code'))
-        await answerAll(10)
-        expect(tally(await Promise.all(ten))).toEqual({ 200: 10, 429: 2 })
-      }
+      for (let round = 0; round < 2; round++) expect(tally(await together(D, 12, 10, 'the-right-code'))).toEqual({ 200: 10, 429: 2 })
 
-      // Nor is one waited for whose body never arrives, or whose sender goes away before it has: each is given up on, and the address has its ten again
-      const before = arrived.length
-      const never = Array.from({ length: 5 }, (_, n) => put(E, n, '', new ReadableStream<Uint8Array>()))
-      const cut = Array.from({ length: 5 }, (_, n) =>
-        put(
-          E,
-          n,
-          '',
-          new ReadableStream<Uint8Array>({
-            pull: (controller) => pause(50).then(() => controller.error(new Error('the sender went away'))),
-          }),
-        ),
+      // Nor is one waited for whose sender goes away before its body has arrived: it is given up on, and the address has its ten again
+      let leave = () => {}
+      const left = new Promise<void>((resolve) => {
+        leave = resolve
+      })
+      const gone = Array.from({ length: 10 }, (_, n) =>
+        put(E, n, '', new ReadableStream<Uint8Array>({ pull: (controller) => left.then(() => controller.error(new Error('the sender went away'))) })),
       )
-      expect((await put(E, 0, 'the-right-code')).status).toBe(429)
-      expect(tally(await Promise.all([...never, ...cut]))).toEqual({ 408: 10 })
+      const before = arrived.length
+      for (const end = Date.now() + 20_000; (await counting.codes(E)) < 10 && Date.now() < end; ) await pause(10)
+      expect(await counting.codes(E)).toBe(10)
+      expect(await put(E, 0, 'the-right-code')).toEqual({ status: 429, wait: '1' })
+      leave()
+      expect(tally(await Promise.all(gone))).toEqual({ 408: 10 })
       expect(arrived).toHaveLength(before)
-      const again = Array.from({ length: 10 }, (_, n) => put(E, n, 'the-right-code'))
-      await answerAll(10)
-      expect(tally(await Promise.all(again))).toEqual({ 200: 10 })
+      expect(tally(await together(E, 10, 10, 'the-right-code'))).toEqual({ 200: 10 })
     } finally {
       await counting.close()
       slow.closeAllConnections()
       await new Promise((resolve) => slow.close(resolve))
     }
+    // Nor one whose body never arrives, once its time is up: ten, and ten more, and each is given up on by itself
+    const impatient = makeDoor(config(door.base, true, { internet: true }), behind, () => {}, parts({ patience: 500 }))
+    for (let round = 0; round < 2; round++) {
+      const never = Array.from({ length: 10 }, () =>
+        impatient.answer({
+          method: 'POST',
+          target: '/bridge/enroll',
+          headers: new Headers({ host: `127.0.0.1:${door.base}`, 'content-type': 'application/json' }),
+          body: new ReadableStream<Uint8Array>(),
+          port: door.base,
+          address: A,
+        } satisfies Arrival),
+      )
+      expect(tally(await Promise.all(never))).toEqual({ 408: 10 })
+    }
+    await impatient.close()
     // And a backend that cannot be reached at all leaves nothing waited for
-    const lonely = makeDoor(config(door.base), { ...backend, site: 'http://127.0.0.1:9' }, () => {}, parts())
+    const lonely = makeDoor(config(door.base, true, { internet: true }), { ...backend, site: 'http://127.0.0.1:9' }, () => {}, parts())
     for (let round = 0; round < 2; round++) {
       const ten = await Promise.all(
         Array.from({ length: 10 }, () =>
@@ -1580,7 +1692,7 @@ describe('What the door passes on to the backend', () => {
       expect(ten.map((answer) => answer.status)).toEqual(Array.from({ length: 10 }, () => 502))
     }
     await lonely.close()
-  })
+  }, 120_000)
 
   test('Thirty wrong codes that arrive on thirty connections at once are held to the same ten', async () => {
     const lone = await open()
@@ -2111,7 +2223,6 @@ describe('What the door passes on to the backend', () => {
       // waiting. Where the door counts what the backend has yet to say it has taken, it has
       // heard by now that all of it was: the backend said so, and what it said after that has
       // reached the caller, which it does only behind the answer.
-      if (underBun) await until(() => lone.answered() === 24 * each, 20_000)
       lone.say('all of it taken')
       await until(() => caller.text().includes('all of it taken') || caller.closed())
       caller.socket.write(framed(Buffer.alloc(64 * 1024 * 1024, 67), 2, true))
@@ -2140,140 +2251,24 @@ describe('What the door passes on to the backend', () => {
   })
 })
 
-// ---------- the door as a program of its own ----------
-//
-// A runtime decides when it starts whether its requests go through a proxy, and a browser has
-// to be shown the door as each runtime opens it. So the door is also opened in a program of its
-// own, under each runtime there is on this machine, with the content package and the notifier
-// it makes for itself and the stand-ins above behind it.
-
-const here = path.dirname(fileURLToPath(import.meta.url))
-const onPath = (name: string) =>
-  (process.env.PATH ?? '')
-    .split(path.delimiter)
-    .map((dir) => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name))
-    .find((file) => existsSync(file))
-const underBun = 'Bun' in globalThis
-const node = underBun ? onPath('node') : process.execPath
-const bun = underBun ? process.execPath : onPath('bun')
-// A test that opens the door under a runtime is left out where this machine has not got that
-// runtime, and the tests that drive a browser are left out under Bun: a line says so each time
-if (!bun) console.log('  skip  the tests that open the door under Bun: there is no `bun` on the PATH of this machine')
-if (!node) console.log('  skip  the tests that open the door under Node: there is no `node` on the PATH of this machine')
-if (underBun) console.log('  skip  the tests of a page shown in a browser: Playwright, which drives the browsers, does not run under Bun')
-
-let scratch = ''
-let built: Promise<string> | null = null
-/** The program, built the first time it is asked for. It is given the backend's two addresses, and a file of the site's files when the site is not to be empty. */
-function doorProgram(): Promise<string> {
-  built ??= (async () => {
-    scratch = mkdtempSync(path.join(os.tmpdir(), 'it-door-program-'))
-    const program = path.join(scratch, 'door.mjs')
-    // Before the door, one request by the runtime's own `fetch`, which shows whether a proxy is in force
-    const contents = `
-      import { readFileSync } from 'node:fs'
-      import { startDoor } from ${JSON.stringify(path.join(here, 'src/serve/door'))}
-      const [site, api, files] = process.argv.slice(2)
-      const plain = await fetch(site + '/plain').then((r) => r.status, () => 'failed')
-      const backend = { api, site, adminKey: 'x', stop: async () => {} }
-      const parts = { site: files ? JSON.parse(readFileSync(files, 'utf8')) : {} }
-      for (let tries = 0; ; tries++) {
-        const base = 20000 + Math.floor(Math.random() * 9000)
-        try {
-          const door = await startDoor({ port: base, network: false, instanceSecret: 'x', adminKey: 'x', sessionSecret: 'x' }, backend, () => {}, parts)
-          const stop = () => void door.stop().then(() => process.exit(0), () => process.exit(1))
-          process.on('SIGTERM', stop)
-          // Whoever started it holds the other end of this. When they are gone, however they went, so is the door
-          process.stdin.on('end', stop).on('close', stop).resume()
-          process.stdout.write(JSON.stringify({ plain, base }) + '\\n')
-          break
-        } catch (err) {
-          if (err?.code !== 'port_taken' || tries > 20) throw err
-        }
-      }
-    `
-    await build({
-      stdin: { contents, resolveDir: here, loader: 'ts' },
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      target: 'node22',
-      outfile: program,
-      banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
-      loader: { '.md': 'text', '.txt': 'text' },
-      logLevel: 'silent',
-    })
-    return program
-  })()
-  return built
-}
-afterAll(() => {
-  if (scratch) rmSync(scratch, { recursive: true, force: true })
-})
-
-/** Starts the program under a runtime, in a folder of its own, and waits for its door to be open. */
-async function program(runtime: string, env: Record<string, string>, behind: { site: string; api: string }, files?: Site) {
-  const file = await doorProgram()
-  const home = mkdtempSync(path.join(scratch, 'home-'))
-  const given = [behind.site, behind.api]
-  if (files) {
-    writeFileSync(path.join(home, 'site.json'), JSON.stringify(files))
-    given.push(path.join(home, 'site.json'))
-  }
-  const child = spawn(runtime, [file, ...given], { env: { PATH: process.env.PATH ?? '', IT_HOME: home, ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-  const stop = async () => {
-    child.kill('SIGTERM')
-    await Promise.race([exited, pause(10_000).then(() => child.kill('SIGKILL'))])
-  }
-  let [out, err] = ['', '']
-  child.stdout.on('data', (piece: Buffer) => {
-    out += piece.toString('utf8')
-  })
-  child.stderr.on('data', (piece: Buffer) => {
-    err += piece.toString('utf8')
-  })
-  try {
-    await Promise.race([until(() => out.includes('\n'), 30_000), exited.then(() => Promise.reject(new Error(`the door did not open: ${err.slice(-2000)}`)))])
-  } catch (failed) {
-    await stop()
-    throw failed
-  }
-  return { ...(JSON.parse(out) as { plain: number | string; base: number }), stop }
-}
-
 describe('With a proxy named in the environment', () => {
   /** A token that is written as the backend writes one, and signed by nobody: enough to send whoever checks it for the backend's keys. */
   const unsigned = ['{"alg":"ES256","kid":"k"}', '{"sub":"key"}', 'not a signature'].map((part) => Buffer.from(part).toString('base64url')).join('.')
 
-  /**
-   * Opens the door under a runtime with a proxy named in every variable either runtime reads,
-   * asks it for everything that makes it ask the backend, and gives what the proxy was asked
-   * and what the backend was. The proxy passes nothing on, and writes down the first line of
-   * whatever it is asked.
-   */
-  async function behindProxy(runtime: string, env: Record<string, string>) {
-    const proxied: string[] = []
+  test('Everything the door asks of the backend goes to the backend itself: what it passes on, a call of a function, the live connection, and the backend’s public keys', async () => {
+    // The proxy passes nothing on, and counts whoever comes
+    let proxied = 0
     const proxy = net.createServer((socket) => {
-      socket.on('error', () => {})
-      let got = ''
-      socket.on('data', (piece: Buffer) => {
-        const fresh = !got.includes('\r\n')
-        got += piece.toString('latin1')
-        if (!fresh || !got.includes('\r\n')) return
-        proxied.push(got.split('\r\n')[0]!)
-        socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
-      })
+      proxied += 1
+      socket.on('error', () => {}).destroy()
     })
     await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
     const through = `http://127.0.0.1:${(proxy.address() as net.AddressInfo).port}`
-    const named = { HTTP_PROXY: through, http_proxy: through, HTTPS_PROXY: through, https_proxy: through, ALL_PROXY: through, all_proxy: through }
-    const opened = await program(runtime, { ...named, NO_PROXY: '', no_proxy: '', ...env }, backend).catch(async (failed) => {
-      await new Promise<void>((resolve) => void proxy.close(() => resolve()))
-      throw failed
-    })
+    const names = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']
+    const env = { ...Object.fromEntries(names.map((name) => [name, through])), NO_PROXY: '', no_proxy: '' }
+    const push = createPush({ backendSite: backend.site })
+    const { base, stop } = await open(false, { env, content: undefined, push })
     try {
-      const { plain, base } = opened
       const json: [string, string] = ['Content-Type', 'application/json']
       const answers = {
         // A route passed on, and one with the browser's cookie beside the door's own key
@@ -2283,96 +2278,40 @@ describe('With a proxy named in the environment', () => {
         call: (await ask(base, { method: 'POST', path: '/api/query', headers: [json, ['Authorization', 'Bearer its.token']], body: '{}' })).status,
         // The live connection
         live: await answered(base, handshake(base)),
-        // And the backend's public keys, which the content package and the notifier each read when they are shown something signed
+        // And the backend's public keys, which the content service and the notifier each read when they are shown something signed
         ticket: (await ask(base + 1, { path: `/open/${unsigned}` })).status,
         push: (await ask(base, { path: '/internal/push/key', headers: [['Authorization', `Bearer ${unsigned}`]] })).status,
       }
-      return {
-        plain,
-        answers,
-        proxied,
-        asked: site.asked.map((asked) => asked.path),
-        key: site.asked.find((asked) => asked.path === '/health')?.headers['x-it-door'],
-        expected: doorKey(config(base)),
-        calls: api.calls.map((call) => [call.path, call.headers.authorization]),
-        lives: api.heads.length,
-      }
+      // The keys the stand-in gives are no keys, which is answered as the backend's trouble: what is held here is where they were asked for
+      expect(answers).toEqual({ health: 200, token: 401, call: 200, live: 101, ticket: 503, push: 503 })
+      expect(site.asked.map((asked) => asked.path)).toEqual(['/health', '/session/token', '/.well-known/jwks.json', '/.well-known/jwks.json'])
+      expect(site.asked[0]?.headers['x-it-door']).toBe(doorKey(config(base)))
+      expect(api.calls.map((call) => [call.path, call.headers.authorization])).toEqual([['/api/query', 'Bearer its.token']])
+      expect([api.heads.length, proxied]).toEqual([1, 0])
     } finally {
-      await opened.stop()
+      await stop()
       await new Promise<void>((resolve) => void proxy.close(() => resolve()))
     }
-  }
-  /** Everything reached the backend itself, the door's key with it, and the proxy was asked for nothing but the one request the runtime's own `fetch` made. */
-  const wentToTheBackend = (ran: Awaited<ReturnType<typeof behindProxy>>, plain: string[]) => {
-    // The keys the stand-in gives are no keys, which is answered as the backend's trouble: what is held here is where they were asked for
-    expect(ran.answers).toEqual({ health: 200, token: 401, call: 200, live: 101, ticket: 503, push: 503 })
-    expect(ran.asked.filter((asked) => asked !== '/plain')).toEqual(['/health', '/session/token', '/.well-known/jwks.json', '/.well-known/jwks.json'])
-    expect(ran.key).toBe(ran.expected)
-    expect(ran.calls).toEqual([['/api/query', 'Bearer its.token']])
-    expect(ran.lives).toBe(1)
-    expect(ran.proxied.length).toBe(plain.length)
-  }
-
-  test.skipIf(!bun)(
-    'Under Bun, which sends its own `fetch` through the proxy, everything the door asks of the backend goes to the backend itself: what it passes on, a call of a function, the live connection, and the backend’s public keys',
-    async () => {
-      const ran = await behindProxy(bun!, {})
-      expect(ran.proxied[0]).toMatch(/^GET http:\/\/127\.0\.0\.1:\d+\/plain HTTP\/1\.1$/)
-      wentToTheBackend(ran, ['/plain'])
-    },
-    90_000,
-  )
-
-  test.skipIf(!node)(
-    'Under Node told to use the environment’s proxy, which sends its own `fetch` through it, everything the door asks of the backend goes to the backend itself',
-    async () => {
-      const ran = await behindProxy(node!, { NODE_USE_ENV_PROXY: '1' })
-      expect(ran.proxied[0]).toMatch(/^CONNECT 127\.0\.0\.1:\d+ HTTP\/1\.1$/)
-      wentToTheBackend(ran, ['/plain'])
-    },
-    90_000,
-  )
-
-  test.skipIf(!node)(
-    'Under Node as it is by default, nothing is sent to the proxy at all',
-    async () => {
-      const ran = await behindProxy(node!, {})
-      expect([ran.plain, ran.proxied]).toEqual([200, []])
-      wentToTheBackend(ran, [])
-    },
-    90_000,
-  )
+  })
 })
 
 describe('A still copy of a page', () => {
-  test('An answer the content service marks as a still copy’s leaves with the still policy the door writes, and no other answer does', async () => {
+  test('Its answers leave the pages’ port with their own policy, which is narrower than a page’s, and anything else with the page’s', async () => {
     const door = await open()
     try {
-      // Whatever policy the content service put on it, the door writes its own, and the mark goes no further
-      const answering = (headers: Record<string, string>): Content => ({ ...contentStandIn, showing: async () => new Response('x', { headers }) })
-      const asked = async (content: Content) => {
+      const pages = contentPort(door.base)
+      const asked = async (policy: string) => {
+        const content: Content = { ...contentStandIn, showing: async () => new Response('x', { headers: { 'content-security-policy': policy } }) }
         const made = makeDoor(config(door.base), backend, () => {}, parts({ content }))
-        const pages = contentPort(door.base)
-        return made.answer({
-          method: 'GET',
-          target: '/s/token/v/1/index.html',
-          headers: new Headers({ host: `localhost:${pages}` }),
-          body: null,
-          port: pages,
-          address: '127.0.0.1',
-        } satisfies Arrival)
+        const headers = new Headers({ host: `localhost:${pages}` })
+        const answer = await made.answer({ method: 'GET', target: '/s/token/v/1/index.html', headers, body: null, port: pages, address: '127.0.0.1' })
+        return answer.headers.get('content-security-policy')
       }
-      const pagesHost = `localhost:${contentPort(door.base)}`
-      const nonce = 'n'.repeat(32)
-      const still = await asked(answering({ 'content-security-policy': 'default-src *', [STILL_MARK]: nonce }))
-      expect([still.headers.get('content-security-policy'), still.headers.has(STILL_MARK)]).toEqual([stillPolicy(door.base, pagesHost, false, nonce), false])
-      expect(still.headers.get('content-security-policy')).toMatch(new RegExp(`^sandbox allow-scripts; script-src 'nonce-${nonce}'; default-src 'none';`))
-      // A mark that holds no nonce lets no script run
-      const files = await asked(answering({ 'content-security-policy': 'default-src *', [STILL_MARK]: "x'; script-src *" }))
-      expect(files.headers.get('content-security-policy')).toBe(stillPolicy(door.base, pagesHost, false, null))
-      expect(files.headers.get('content-security-policy')).toContain("script-src 'none'")
-      const page = await asked(answering({ 'content-security-policy': stillPolicy(door.base, `localhost:${contentPort(door.base)}`) }))
-      expect(page.headers.get('content-security-policy')).toBe(`sandbox ${SANDBOX}; frame-ancestors http://localhost:${door.base}`)
+      const still = stillPolicy(door.base, `localhost:${pages}`, false, 'n'.repeat(32))
+      expect(still).toMatch(new RegExp(`^sandbox allow-scripts; script-src 'nonce-${'n'.repeat(32)}'; default-src 'none';`))
+      expect(await asked(still)).toBe(still)
+      // What does not say that it is a sandboxed document is given the words of one that is
+      expect(await asked('default-src *')).toBe(`sandbox ${SANDBOX}; frame-ancestors http://localhost:${door.base}`)
     } finally {
       await door.stop()
     }
@@ -2413,6 +2352,56 @@ describe('What the door will wait for', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  test('A connection whose headers do not arrive is ended, however slowly they go on coming, and one that is quick enough is answered', async () => {
+    const impatient = await open(false, { patience: 400 })
+    try {
+      const began = (piece: string, every: number) =>
+        new Promise<{ ms: number; said: string }>((resolve) => {
+          const since = Date.now()
+          let said = ''
+          const socket = net.connect({ port: impatient.base, host: '127.0.0.1' }, () => socket.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${impatient.base}\r\n`))
+          const more = setInterval(() => socket.write(piece), every)
+          socket.on('error', () => {})
+          socket.on('data', (d) => {
+            said += d
+            socket.destroy()
+          })
+          socket.on('close', () => {
+            clearInterval(more)
+            resolve({ ms: Date.now() - since, said })
+          })
+        })
+      const slow = await began('x-a: b\r\n', 50)
+      expect([slow.said, slow.ms < 10_000]).toEqual(['', true])
+      expect((await began('x-a: b\r\n\r\n', 50)).said).toMatch(/^HTTP\/1\.1 200 OK\r\n/)
+    } finally {
+      await impatient.stop()
+    }
+  })
+
+  test('A request with a line that ends in one byte, where another reader could see the end of its headers elsewhere, is not answered at all', async () => {
+    const said = (text: string) =>
+      new Promise<string>((resolve) => {
+        let all = ''
+        const socket = net.connect({ port: door.base, host: '127.0.0.1' }, () => socket.write(text))
+        socket.on('error', () => {})
+        socket.on('data', (d) => {
+          all += d
+          socket.destroy()
+        })
+        socket.on('close', () => resolve(all.split('\r\n')[0]!))
+      })
+    const host = `Host: 127.0.0.1:${door.base}`
+    expect(await said(`GET / HTTP/1.1\r\n${host}\r\n\r\n`)).toBe('HTTP/1.1 200 OK')
+    for (const text of [
+      `GET / HTTP/1.1\r\n${host}\nx-a: b\r\n\r\n`,
+      `GET / HTTP/1.1\n${host}\r\n\r\n`,
+      `GET / HTTP/1.1\r\n${host}\r\n\n\r\n\r\n`,
+      `GET / HTTP/1.1\r\n${host}\r\r\n\r\n`,
+    ])
+      expect([text, await said(text)]).toEqual([text, ''])
   })
 
   test('A body longer than the door allows is refused, whether or not it says how long it is', async () => {
@@ -3055,11 +3044,11 @@ describe('Pages', () => {
     content.asked.length = 0
 
     // The same request as it would arrive from another machine. What it says about itself in a header changes nothing.
-    const inner = makeDoor(config(door.base), backend, () => {}, parts())
-    const from = (address: string, method: string, pathname: string): Arrival => ({
+    const inner = makeDoor(config(door.base, true, { internet: true }), backend, () => {}, parts())
+    const from = (address: string, method: string, pathname: string, claims: Record<string, string> = { 'x-forwarded-for': '127.0.0.1' }): Arrival => ({
       method,
       target: pathname,
-      headers: new Headers({ host: `127.0.0.1:${door.base}`, 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '127.0.0.1', forwarded: 'for=127.0.0.1' }),
+      headers: new Headers({ host: `127.0.0.1:${door.base}`, 'x-real-ip': '127.0.0.1', forwarded: 'for=127.0.0.1', ...claims }),
       body: null,
       port: door.base,
       address,
@@ -3072,7 +3061,7 @@ describe('Pages', () => {
       expect([address, (await inner.answer(from(address, 'GET', '/'))).status]).toEqual([address, 200])
     }
     for (const address of ['127.0.0.1', '::1', '127.0.0.2'])
-      expect([address, (await inner.answer(from(address, 'POST', '/control/stage'))).status]).toEqual([address, 201])
+      expect([address, (await inner.answer(from(address, 'POST', '/control/stage', {}))).status]).toEqual([address, 201])
     expect(content.asked.map((asked) => asked.address)).toEqual(['127.0.0.1', '::1', '127.0.0.2'])
     expect(pushStandIn.asked).toEqual([])
   })
@@ -3089,24 +3078,6 @@ describe('Pages', () => {
     })
     await until(() => content.letGo === before + 1)
     expect(got).toBeGreaterThan(200_000)
-  })
-
-  test('When whoever asked goes away while the next piece of an answer is still being waited for, what was being sent is let go of then, and not when the piece comes', async () => {
-    const before = { letGo: content.letGo, stalled: content.stalled, later: content.later }
-    const socket = net.connect(door.base + 1, '127.0.0.1')
-    socket.on('error', () => {})
-    socket.on('connect', () => socket.write(`GET /stalled HTTP/1.1\r\nHost: 127.0.0.1:${door.base + 1}\r\n\r\n`))
-    let got = 0
-    socket.on('data', (piece: Buffer) => {
-      got += piece.length
-    })
-    // The first piece has arrived, and the door is waiting for a second that never comes
-    await until(() => got > 64 * 1024 && content.stalled === before.stalled + 1)
-    expect(content.letGo).toBe(before.letGo)
-    socket.destroy()
-    await until(() => content.letGo === before.letGo + 1)
-    // Nothing more was read from it to find that out
-    expect([content.stalled, content.later]).toEqual([before.stalled + 1, before.later])
   })
 
   test('A notification the backend asks for is handed to the part that sends it, with what was sent', async () => {
@@ -3133,20 +3104,21 @@ describe('The site', () => {
       writeFileSync(path.join(built, 'index.html'), '<title>It</title>')
       writeFileSync(path.join(built, 'app.js'), script)
       writeFileSync(path.join(built, 'icon.png'), picture)
-      const to = path.join(folder, 'site.generated.ts')
-      execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'site.mjs'), `--from=${built}`, `--to=${to}`], { stdio: 'pipe' })
-      const written = readFileSync(to, 'utf8')
-      const table = JSON.parse(written.slice(written.indexOf(' = ') + 3))
-      const packed = table['app.js']
+      const to = path.join(folder, 'site')
+      execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), '../it/site.mjs'), `--from=${built}`, `--to=${to}`], {
+        stdio: 'pipe',
+      })
+      const table = unpacked(to)
+      const packed = table['app.js']!
       expect(packed.encoding).toBe('gzip')
       expect(Object.keys(packed).sort()).toEqual(['bytes', 'encoding', 'type'])
       const compressed = Buffer.from(packed.bytes, 'base64')
       expect(compressed.byteLength).toBeLessThan(Buffer.byteLength(script) / 10)
       expect(gunzipSync(compressed).toString()).toBe(script)
-      expect(table['index.html'].encoding).toBeUndefined()
-      expect(Buffer.from(table['index.html'].bytes, 'base64').toString()).toBe('<title>It</title>')
-      expect(table['icon.png'].encoding).toBeUndefined()
-      expect(Buffer.from(table['icon.png'].bytes, 'base64').equals(picture)).toBe(true)
+      expect(table['index.html']!.encoding).toBeUndefined()
+      expect(Buffer.from(table['index.html']!.bytes, 'base64').toString()).toBe('<title>It</title>')
+      expect(table['icon.png']!.encoding).toBeUndefined()
+      expect(Buffer.from(table['icon.png']!.bytes, 'base64').equals(picture)).toBe(true)
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
@@ -3400,7 +3372,6 @@ describe('The site', () => {
     const rest = policy.replace(players.map((p) => ` ${p}`).join(''), '')
     expect(rest).not.toMatch(/unsafe-inline|unsafe-eval|\*|data:|blob:|https?:\/\/(?!127\.0\.0\.1:)/)
     // Reached on the port a browser leaves out of the name, the site frames the port after it and connects to its own
-    const { answerSite } = await import('./src/serve/site')
     const said = (host: string) => parts(answerSite(siteStandIn, 'GET', '/', new Headers({ host })).headers.get('content-security-policy')!)
     for (const [host, frames, connects] of [
       ['localhost', 'http://localhost:81', 'ws://localhost:80'],
@@ -3425,7 +3396,6 @@ describe('The site', () => {
   })
 
   test('The site as it is built has nothing in its page for that to stop: every script and style is a file of its own, from the site itself', async () => {
-    const { BUILT } = await import('./src/serve/site')
     const built = BUILT['index.html']
     // A program built before the site was has none to look at. Where `CI` is set the site is
     // built before the tests are run, and its not being there is a failure; anywhere else the
@@ -3478,7 +3448,6 @@ describe('The site', () => {
       await wide.stop()
     }
     // A name that only looks like this machine's own is not one
-    const { answerSite } = await import('./src/serve/site')
     for (const host of ['localhost.evil.example:80', '127.0.0.1.evil.example', '10.0.0.20:4700', 'evil.example', ''])
       expect([host, answerSite(siteStandIn, 'GET', '/', new Headers({ host })).headers.get('cross-origin-opener-policy')]).toEqual([host, null])
     // With or without a port in it, which a browser leaves out when it is the one plain http has
@@ -3505,12 +3474,11 @@ describe('The site', () => {
       writeFileSync(path.join(built, 'icon-192.png'), picture)
       writeFileSync(path.join(built, 'manifest.webmanifest'), '{}')
       writeFileSync(path.join(built, 'install.sh'), '#!/bin/sh')
-      const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'site.mjs')
+      const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '../it/site.mjs')
       const packed = (from: string): Site => {
-        const to = path.join(folder, 'site.generated.ts')
+        const to = path.join(folder, 'site')
         execFileSync(process.execPath, [script, `--from=${from}`, `--to=${to}`], { stdio: 'pipe' })
-        const written = readFileSync(to, 'utf8')
-        return JSON.parse(written.slice(written.indexOf(' = ') + 3)) as Site
+        return unpacked(to)
       }
       const table = packed(built)
       expect(Object.keys(table).sort()).toEqual([
@@ -3541,9 +3509,7 @@ describe('The site', () => {
   })
 })
 
-// Chromium and Firefox are driven from Node, so these run under Node alone: but the door they
-// are shown is opened under each runtime there is, as a program of its own.
-describe.skipIf(underBun)('A page shown in a browser', () => {
+describe('A page shown in a browser', () => {
   /** A page as an agent writes one: it says what it shows, and what its own origin is, as soon as It is there to say it to. */
   const PAGE =
     '<!doctype html><html><head><title>Plan</title></head><body><h1>Shown</h1><script>It.action("seen", { words: document.querySelector("h1").textContent, origin: self.origin })</script></body></html>'
@@ -3682,15 +3648,14 @@ describe.skipIf(underBun)('A page shown in a browser', () => {
   }
 
   /**
-   * Shows the page in a browser of one kind, through a door opened under one runtime, by each
-   * name the site is reached by, and gives what the site kept for each. Every wait in it is a
-   * stage of its own. The first load of the site in the browser is given two minutes, and each
-   * after it less.
+   * Shows the page in a browser of one kind, by each name the site is reached by, and gives what the
+   * site kept for each. Every wait in it is a stage of its own. The first load of the site in the
+   * browser is given two minutes, and each after it less.
    */
-  async function shown(kind: Kind, under: string, runtime: string): Promise<[string, Seen | null][]> {
+  async function shown(kind: Kind): Promise<[string, Seen | null][]> {
     const browser = await stage(`${kind} starting`, 200_000, () => browserOf(kind))
-    const opened = await stage(`the door opening under ${under}`, 60_000, async () =>
-      program(runtime, {}, { site: (await signs()).issuer, api: backend.api }, shows),
+    const opened = await stage('the door opening', 60_000, async () =>
+      open(false, { content: undefined, site: shows }, { ...backend, site: (await signs()).issuer }),
     )
     const kept: [string, Seen | null][] = []
     try {
@@ -3749,38 +3714,29 @@ describe.skipIf(underBun)('A page shown in a browser', () => {
     return kept
   }
 
-  for (const [under, runtime] of [
-    ['Node', node],
-    ['Bun', bun],
-  ] as const)
-    for (const kind of ['chromium', 'firefox'] as const)
-      test.skipIf(!runtime)(
-        `In ${kind === 'chromium' ? 'Chromium' : 'Firefox'}, with the door opened under ${under}, a page is shown and heard from by whichever name the site was reached, an IPv6 address among them`,
-        async ({ skip }) => {
-          if (!(await has(kind))) {
-            console.log(
-              `  skip  the test of a page shown in ${kind === 'chromium' ? 'Chromium' : 'Firefox'} with the door opened under ${under}: Playwright has not that browser installed on this machine`,
-            )
-            return skip()
-          }
-          const kept = await shown(kind, under, runtime!)
-          for (const [name, seen] of kept) {
-            // The page ran with It in it, as a document with an origin of its own, and reached the site that framed it
-            expect([name, seen?.stopped, seen?.live]).toEqual([name, [], 'open'])
-            expect([name, seen?.heard]).toEqual([
-              name,
-              [
-                expect.objectContaining({
-                  type: 'it:action',
-                  envelope: expect.objectContaining({ name: 'seen', payload: { words: 'Shown', origin: 'null' } }),
-                }),
-              ],
-            ])
-          }
-        },
-        // Each stage has its own deadline, so a wait that stands still fails by its name
-        1_500_000,
-      )
+  for (const kind of ['chromium', 'firefox'] as const)
+    test(`In ${kind === 'chromium' ? 'Chromium' : 'Firefox'} a page is shown and heard from by whichever name the site was reached, an IPv6 address among them`, async ({
+      skip,
+    }) => {
+      if (!(await has(kind))) {
+        console.log(`  skip  the test of a page shown in ${kind}: Playwright has not that browser installed on this machine`)
+        return skip()
+      }
+      const kept = await shown(kind)
+      for (const [name, seen] of kept) {
+        // The page ran with It in it, as a document with an origin of its own, and reached the site that framed it
+        expect([name, seen?.stopped, seen?.live]).toEqual([name, [], 'open'])
+        expect([name, seen?.heard]).toEqual([
+          name,
+          [
+            expect.objectContaining({
+              type: 'it:action',
+              envelope: expect.objectContaining({ name: 'seen', payload: { words: 'Shown', origin: 'null' } }),
+            }),
+          ],
+        ])
+      }
+    }, 1_500_000) // Each stage has its own deadline, so a wait that stands still fails by its name
 })
 
 describe('Over https, through Tailscale on this machine', () => {
@@ -3855,9 +3811,9 @@ describe('Over https, through Tailscale on this machine', () => {
       expect(page.status).toBe(200)
       expect(JSON.parse(page.body)).toMatchObject({ which: 'showing', path: '/s/x/index.html', host: `${NAME}:${contentPort(listening.base) + 2}` })
       // A target written out in full is still held to the place the request was sent to
-      expect((await handed(listening.base, `http://${NAME}:${listening.base + 2}/`)).status).toBe(200)
-      expect((await handed(listening.base, `http://elsewhere.example:${listening.base + 2}/`)).status).toBe(ELSEWHERE)
-      expect((await handed(listening.base, `http://${NAME}:${listening.base}/`)).status).toBe(ELSEWHERE)
+      expect((await handed(listening.base, `https://${NAME}:${listening.base + 2}/`)).status).toBe(200)
+      expect((await handed(listening.base, `https://elsewhere.example:${listening.base + 2}/`)).status).toBe(ELSEWHERE)
+      expect((await handed(listening.base, `https://${NAME}:${listening.base}/`)).status).toBe(ELSEWHERE)
     } finally {
       await listening.stop()
     }
@@ -3964,7 +3920,7 @@ describe('Kept to the tailnet', () => {
       '169.255.0.1',
       // Global addresses under IPv6, the kind a router may not stop, and ones that only begin like a private one
       '2001:db8:100:c690::4f1a',
-      '2601:cb:8100:701::e43f',
+      '2001:db8:8100:701::43',
       'fc::1',
       'fe7f::1',
       'fec0::1',
@@ -4104,72 +4060,6 @@ describe('Opening and closing', () => {
     }
   })
 
-  test('The handles a child would be given are read from the list Windows writes of a process’s handles, and an entry past what was written is left out', () => {
-    /** A list as Windows writes it: how many, then forty bytes for each, the handle first and its attributes at the thirty-second byte. */
-    const listOf = (entries: [bigint, number][], count = entries.length) => {
-      const table = new Uint8Array(16 + entries.length * 40)
-      const view = new DataView(table.buffer)
-      view.setBigUint64(0, BigInt(count), true)
-      entries.forEach(([handle, attributes], i) => {
-        view.setBigUint64(16 + i * 40, handle, true)
-        view.setUint32(16 + i * 40 + 32, attributes, true)
-      })
-      return table
-    }
-    // OBJ_INHERIT is 2, and other attributes beside it change nothing; a handle far above sixty-five thousand of them is read as it is
-    expect(
-      inheritable(
-        listOf([
-          [4n, 0],
-          [0x450n, 2],
-          [0x44c0cn, 2 | 0x10],
-          [0x900n, 0x10],
-        ]),
-      ),
-    ).toEqual([0x450n, 0x44c0cn])
-    // A count larger than what was written reads only what was written, and too little to hold the count reads nothing
-    expect(inheritable(listOf([[8n, 2]], 1000))).toEqual([8n])
-    expect(inheritable(new Uint8Array(8))).toEqual([])
-  })
-
-  test('The port a socket is bound to is read from the address Windows writes for it, under IPv4 and IPv6, and from nothing else', () => {
-    // AF_INET is 2 and AF_INET6 is 23 on Windows, written in the machine's order, and the port after it in the network's
-    const four = new Uint8Array([2, 0, 0x18, 0x6a, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
-    const six = new Uint8Array(28)
-    six.set([23, 0, 0x18, 0x6b])
-    expect(boundPort(four)).toBe(6250)
-    expect(boundPort(six)).toBe(6251)
-    expect(boundPort(new Uint8Array([1, 0, 0x18, 0x6a]))).toBeUndefined()
-    expect(boundPort(new Uint8Array([10, 0, 0x18, 0x6a]))).toBeUndefined()
-  })
-
-  test('Whoever connects to the door’s look at which addresses this machine has, and holds on, does not keep the door from opening', async () => {
-    const close = net.Server.prototype.close
-    const holding: net.Socket[] = []
-    // The first listener to be closed is that look. Before it is, something connects to it and says nothing more
-    net.Server.prototype.close = function (this: net.Server, ...rest: Parameters<net.Server['close']>) {
-      net.Server.prototype.close = close
-      const at = this.address()
-      if (!at || typeof at !== 'object') return close.apply(this, rest)
-      const socket = net.connect(at.port, at.address)
-      holding.push(socket)
-      socket.on('error', () => {})
-      // Closed only once the connection has been taken on the other side
-      socket.once('connect', () => setTimeout(() => close.apply(this, rest), 100))
-      return this
-    }
-    try {
-      const opened = await Promise.race([open(), pause(4000).then(() => null)])
-      expect(holding).toHaveLength(1)
-      expect(opened).not.toBeNull()
-      expect((await ask(opened!.base)).status).toBe(200)
-      await opened!.stop()
-    } finally {
-      net.Server.prototype.close = close
-      for (const socket of holding) socket.destroy()
-    }
-  })
-
   test('The door says one line when it opens and one when it closes, and a refusal seldom, by its code, and never by anything that was sent', async () => {
     const quiet = await open()
     expect(quiet.said).toEqual([`door open on port ${quiet.base} (the network is off: this machine only)`])
@@ -4210,7 +4100,7 @@ describe('Opening and closing', () => {
     expect(content.closed).toBe(before)
   })
 
-  test('A page that is open stays shown when the door is closed and opened anew with the one content package, which only whoever made it closes', async () => {
+  test('A page that is open stays shown when the door is closed and opened anew, for as long as It runs', async () => {
     const kept = process.env.IT_HOME
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-door-reopened-'))
     process.env.IT_HOME = folder
@@ -4239,11 +4129,9 @@ describe('Opening and closing', () => {
       (await ask(pages, { path: `${under}__it/keep` })).status,
       (await ask(pages, { path: `${under}v/1/index.html` })).body,
     ]
-    // Made once, by whoever runs the service, and given to each door it opens
-    const one = makeContent(config(base), behind, () => {})
-    const given = { content: one, site: siteStandIn, push: pushStandIn }
+    const given = { site: siteStandIn, push: pushStandIn }
     try {
-      const first = await startDoor(config(base), behind, () => {}, given)
+      const door = await startDoor(config(base), behind, () => {}, given)
       const declared = JSON.stringify({ prefix: PREFIX, files: [{ path: 'index.html', size: Buffer.byteLength(PAGE), sha256: sha256(PAGE) }] })
       const staged = await ask(base, {
         method: 'POST',
@@ -4266,28 +4154,19 @@ describe('Opening and closing', () => {
       expect([staged.status, uploaded.status]).toEqual([200, 200])
       const under = await shown()
       expect(await still(under)).toEqual([204, PAGE])
-      // The door is closed, as it is when the network is turned on or off, and the package it was given is not
-      await first.stop()
+      // The door is closed and opened anew where it is to answer by another name, as when `it https on` is run, and the content service is not
+      await door.change({ ...config(base), https: 'studio.tail1234.ts.net' })
       expect(holding()).toBe(1)
-      const second = await startDoor(config(base), behind, () => {}, given)
-      try {
-        // The showing that was open answers its keep and its files through the new door, and another can be opened beside it
-        expect(await still(under)).toEqual([204, PAGE])
-        expect(await still(await shown())).toEqual([204, PAGE])
-      } finally {
-        await second.stop()
-      }
-      // A door that is given none makes its own, which knows nothing of that showing, and closes its own
-      const alone = await startDoor(config(base), behind, () => {}, { site: siteStandIn, push: pushStandIn })
-      expect(holding()).toBe(2)
-      expect((await ask(pages, { path: `${under}__it/keep` })).status).toBe(401)
-      await alone.stop()
-      expect(holding()).toBe(1)
-      // The one that was given is still whole, and is closed by whoever made it
-      expect((await one.showing(new Request(`http://localhost:${pages}${under}__it/keep`), { port: pages, address: '127.0.0.1' })).status).toBe(204)
-    } finally {
-      await one.close()
+      // The showing that was open answers its keep and its files through it, and another can be opened beside it
+      expect(await still(under)).toEqual([204, PAGE])
+      expect(await still(await shown())).toEqual([204, PAGE])
+      await door.stop()
       expect(holding()).toBe(0)
+      // One that is started afterwards knows nothing of that showing
+      const later = await startDoor(config(base), behind, () => {}, given)
+      expect((await ask(pages, { path: `${under}__it/keep` })).status).toBe(401)
+      await later.stop()
+    } finally {
       if (kept === undefined) delete process.env.IT_HOME
       else process.env.IT_HOME = kept
       rmSync(folder, { recursive: true, force: true })

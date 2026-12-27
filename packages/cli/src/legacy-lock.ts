@@ -114,6 +114,9 @@ export function claimLock(file: string, legacyAgeMs: number, holder: string): ((
     }
   }
   try {
+    // Looked at before anything is written for it, since whoever waits asks many times a second
+    const first = ownerOf(file)
+    if (first && !gone(file, first)) return undefined
     try {
       if (!make(file)) {
         const seen = ownerOf(file)

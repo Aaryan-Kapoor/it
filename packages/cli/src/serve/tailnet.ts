@@ -25,9 +25,6 @@ export function inTailnet(address: string): boolean {
   return /^fd7a:115c:a1e0:/.test(plain)
 }
 
-/** Whether an address is this machine itself. */
-export const isLoopback = (address: string): boolean => /^(?:::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}$|^::1$/.test(address.toLowerCase().replace(/^\[|\]$/g, ''))
-
 /** This machine's addresses on a tailnet, IPv4 first. None where it is on none. */
 export function tailnetAddresses(interfaces: Interfaces = os.networkInterfaces()): string[] {
   const found: string[] = []

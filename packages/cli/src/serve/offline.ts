@@ -33,17 +33,18 @@
 // browser that shows the grid draw, with none of their scripts run (convex/pictures.ts). Nothing is
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import dgram from 'node:dgram'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
+import { lstat, readdir, readFile, rm } from 'node:fs/promises'
 import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { inflateSync } from 'node:zlib'
-import { RUNTIME, withTags } from '@it/content'
 import { contentType, isSafePath, PICTURE } from '@it/protocol'
+import { inHome } from '../lib'
+import { it } from '../native'
 import { outOfTheWay } from '../priority'
 import { OSASCRIPT, WebKit } from './webkit'
 import { stepOf, windowsPictures } from './windows-pictures'
@@ -998,7 +999,10 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
       framed = true
       return give(holder(page.state, page.revision), 'text/html; charset=utf-8', 200, holderPolicy(origin))
     }
-    if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
+    if (/^__it\/runtime\.\w+\.js$/.test(file)) {
+      const its = await itsScript()
+      return its && give(its, 'text/javascript; charset=utf-8')
+    }
     if (file === '__it/keep') return give('', 'text/plain', 204)
     if (file === CAME_IN) {
       page.cameIn?.()
@@ -1012,7 +1016,8 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     const bytes = await next(file)
     if (!bytes) return give('', 'text/plain', 404)
     const type = contentType(file)
-    return give(type.startsWith('text/html') && asked.document ? await withIt(bytes, page.version, origin) : bytes, type)
+    const whole = type.startsWith('text/html') && asked.document ? await withIt(bytes, page.version, origin) : bytes
+    return whole && give(whole, type)
   }
 }
 
@@ -1274,13 +1279,39 @@ function pointsOf(png: Buffer): { rows: Buffer; each: number } | null {
   return { rows, each }
 }
 
-/** It's script, put first in the page as the content service puts It in a page; and no scroll bars, which Chrome is told as it starts and a Mac with a mouse draws in WebKit. */
-async function withIt(bytes: Uint8Array, version: number, origin: string): Promise<Uint8Array> {
+/**
+ * What `it serve` gives a page beside its own files, of the same program (`with_it` in `packages/it`). That has no file
+ * for a moment where an update on Windows puts the next in its place, so it is asked again for a while. Nothing where
+ * it cannot be had: the picture then fails, and nothing else.
+ */
+async function ofServe(tags: string[], page: Uint8Array): Promise<Uint8Array | null> {
+  for (let n = 0; n < 20; n++) {
+    if (n) await new Promise((resolve) => setTimeout(resolve, 100))
+    try {
+      const put = it(tags, { stdio: ['pipe', 'pipe', 'ignore'] }, 'page')
+      const pieces: Buffer[] = []
+      put.stdout!.on('data', (piece: Buffer) => pieces.push(piece))
+      put.stdin!.on('error', () => {}).end(page)
+      const code = await new Promise((resolve, reject) => void put.once('error', reject).once('close', resolve))
+      if (code === 0) return new Uint8Array(Buffer.concat(pieces))
+    } catch {}
+  }
+  return null
+}
+/** The page with It put in it as on the site, by the address of its script; and no scroll bars, which Chrome is told as it starts and a Mac with a mouse draws in WebKit. */
+function withIt(bytes: Uint8Array, version: number, origin: string): Promise<Uint8Array | null> {
   const config = JSON.stringify({ app: origin, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
   const bars = origin === ORIGIN ? '' : '<style>::-webkit-scrollbar{display:none}</style>'
-  const tags = new TextEncoder().encode(`${bars}<script>${WATCH}</script><script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
-  const stream = withTags(new Blob([new Uint8Array(bytes)]).stream(), tags)
-  return new Uint8Array(await new Response(stream).arrayBuffer())
+  return ofServe([`${bars}<script>${WATCH}</script><script>window.__IT__=${config}</script>`], bytes)
+}
+/** That script, which is the same for every page, and is asked for once. */
+let script: Uint8Array | null = null
+const itsScript = async () => (script ??= await ofServe([], new Uint8Array()))
+/** One of a version's files as `it serve` keeps it: under the version's folder, by the SHA-256 of its path. Nothing where it is not there, or is larger than so many bytes. */
+export async function storedFile(prefix: string, file: string, most: number): Promise<Uint8Array | null> {
+  const at = path.join(inHome('content'), ...prefix.split('/'), createHash('sha256').update(file).digest('hex'))
+  const kept = await lstat(at).catch(() => null)
+  return kept?.isFile() && kept.size <= most ? new Uint8Array(await readFile(at)) : null
 }
 
 /**

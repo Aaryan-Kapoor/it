@@ -1,9 +1,10 @@
 // JSON read back from the command line on Windows, where Windows PowerShell 5.1 spoilt it on its
 // way to the program. The lines here are built as each shell builds them; the Windows job of the
 // main workflow runs the same commands through the real shells and the real standalone program
-// (e2e/windows-json.mjs).
+// (e2e/windows-json.mjs). Here it is the JSON of `it tour answer`: that of the commands that change a
+// page is the native program's to read, which does it in the same way (packages/it/src/windows_args.rs).
 import { describe, expect, test } from 'vitest'
-import { parse, json as readJson, setValue, text } from './src/args'
+import { parse, json as readJson } from './src/args'
 import { WOKEN, WOKEN_POWERSHELL, wokenNote } from './src/wake'
 import { commandLineWords, jsonEnd, wholeJson } from './src/windows-args'
 
@@ -41,24 +42,19 @@ const given = (line: string) =>
 /** What a command is run with: what it was given, or that with the JSON taken whole from the line. */
 const run = (line: string) => wholeJson(line, given(line)) ?? given(line)
 
-/** How many words each command reads before it refuses one more, as `noMore` in main.ts counts them. */
-const MOST: Record<string, number> = { patch: 2, create: 1, tour: 3 }
+/** How many words `it tour answer` reads before it refuses one more, as `noMore` in main.ts counts them. */
+const MOST = 3
 /**
  * What a command does with JSON written as Windows PowerShell 5.1 hands it on: the line is built
  * as that PowerShell builds it, read back as the program reads it, and given to the very reading
- * the command does (`parse`, then `json` or `setValue`). The value it would change the state to,
- * or the sentence it refuses with.
+ * the command does (`parse`, then `json`). The answer it would give, or the sentence it refuses with.
  */
 function outcome(args: string[]): { value: unknown } | { refused: string } {
   try {
-    const [cmd, ...rest] = run(windowsPowerShell(args))
+    const [, ...rest] = run(windowsPowerShell(args))
     const a = parse(rest)
-    const most = MOST[cmd!]
-    if (most !== undefined && a._.length > most) return { refused: `It does not know what to do with "${a._[most]}".` }
-    if (cmd === 'patch') return { value: readJson(a._[1]!, 'The patch', 'it patch board --file <path>') }
-    if (cmd === 'set') return { value: setValue(a._.slice(2).join(' '), 'it set board v --file <path>') }
-    if (cmd === 'create') return { value: readJson(text(a, 'state')!, '--state', 'it create … --state-file <path>') }
-    return { value: readJson(a._[2]!, 'The answer') }
+    if (a._.length > MOST) return { refused: `It does not know what to do with "${a._[MOST]}".` }
+    return { value: readJson(a._[2]!, 'The answer', 'it tour answer k1 --file <path>') }
   } catch (err) {
     return { refused: (err as Error).message }
   }
@@ -66,18 +62,17 @@ function outcome(args: string[]): { value: unknown } | { refused: string } {
 
 describe('JSON spoilt by Windows PowerShell 5.1 is read whole from the command line', () => {
   const cases: [string, string[]][] = [
-    ['an object with no space', ['patch', 'board', '{"number":4}']],
-    ['a space inside a string', ['patch', 'board', '{"note":"two words"}']],
-    ['a space between members', ['patch', 'board', '{"a":1, "b":"x y"}']],
-    ['a quote inside a string, written \\"', ['patch', 'board', '{"say":"she said \\"hi\\" twice"}']],
-    ['a backslash, and one at the end of a string', ['patch', 'board', '{"path":"C:\\\\Users\\\\ana\\\\","n":"a\\\\b"}']],
-    ['letters outside ASCII, and escapes for them', ['patch', 'board', '{"say":"Café 12×12 \\u2014 ★ 支付"}']],
-    ['brackets inside strings', ['patch', 'board', '{"say":"a } and a ] and a {"}']],
-    ['an array', ['set', 'board', 'order', '["c1", "c 2"]']],
-    ['a switch after the JSON', ['patch', 'board', '{"total":42, "of":"all of it"}', '--if-revision', '7']],
-    ['a switch before it, and one whose value is JSON', ['create', 'Plan', '--html', '<p>{x}</p>', '--state', '{"steps":{"build":"not yet"}}', '--open']],
+    ['an object with no space', ['tour', 'answer', 'k1', '{"number":4}']],
+    ['a space inside a string', ['tour', 'answer', 'k1', '{"note":"two words"}']],
+    ['a space between members', ['tour', 'answer', 'k1', '{"a":1, "b":"x y"}']],
+    ['a quote inside a string, written \\"', ['tour', 'answer', 'k1', '{"say":"she said \\"hi\\" twice"}']],
+    ['a backslash, and one at the end of a string', ['tour', 'answer', 'k1', '{"path":"C:\\\\Users\\\\ana\\\\","n":"a\\\\b"}']],
+    ['letters outside ASCII, and escapes for them', ['tour', 'answer', 'k1', '{"say":"Café 12×12 \\u2014 ★ 支付"}']],
+    ['brackets inside strings', ['tour', 'answer', 'k1', '{"say":"a } and a ] and a {"}']],
+    ['an array', ['tour', 'answer', 'k1', '["c1", "c 2"]']],
+    ['a switch after the JSON', ['tour', 'answer', 'k1', '{"total":42, "of":"all of it"}', '--if-revision', '7']],
     ['the tour’s answer', ['tour', 'answer', 'k57abc', '{"say":"Right: 12 × 12 is 144, a square’s area."}']],
-    ['a switch inside a string, which is not one', ['patch', 'board', '{"note":"run --replace now"}']],
+    ['a switch inside a string, which is not one', ['tour', 'answer', 'k1', '{"note":"run --replace now"}']],
   ]
   test.each(cases)('%s', (_, args) => {
     const line = windowsPowerShell(args)
@@ -90,29 +85,26 @@ describe('JSON spoilt by Windows PowerShell 5.1 is read whole from the command l
       expect(wholeJson(line, given(line))).toBeNull()
     }
     // cmd, with the JSON written as the program reads it
-    expect(wholeJson(`${IT} patch board "{\\"a\\":\\"b c\\"}"`, ['patch', 'board', '{"a":"b c"}'])).toBeNull()
+    expect(wholeJson(`${IT} tour answer k1 "{\\"a\\":\\"b c\\"}"`, ['tour', 'answer', 'k1', '{"a":"b c"}'])).toBeNull()
   })
   test('JSON typed bare in cmd, which cmd hands on as it is, is read whole too', () => {
-    expect(run(`"${IT}" patch board {"a":"b c"}`)).toEqual(['patch', 'board', '{"a":"b c"}'])
+    expect(run(`"${IT}" tour answer k1 {"a":"b c"}`)).toEqual(['tour', 'answer', 'k1', '{"a":"b c"}'])
   })
   test('an array that is JSON as it arrives is left as it is, though Windows PowerShell 5.1 turned its strings into numbers, since cmd hands on the same line for those numbers', () => {
-    expect(wholeJson(windowsPowerShell(['set', 'board', 'order', '["1","2"]']), ['set', 'board', 'order', '[1,2]'])).toBeNull()
+    expect(wholeJson(windowsPowerShell(['tour', 'answer', 'k1', '["1","2"]']), ['tour', 'answer', 'k1', '[1,2]'])).toBeNull()
   })
   test('under Node, with the script’s name after the runtime’s, the words after both are read', () => {
-    const line = `"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\ana\\it\\dist\\it.mjs" patch board {"note":"two words"}`
-    expect(wholeJson(line, ['patch', 'board', '{note:two words}'])).toEqual(['patch', 'board', '{"note":"two words"}'])
+    const line = `"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\ana\\it\\dist\\it.mjs" tour answer k1 {"note":"two words"}`
+    expect(wholeJson(line, ['tour', 'answer', 'k1', '{note:two words}'])).toEqual(['tour', 'answer', 'k1', '{"note":"two words"}'])
   })
 })
 
 describe('nothing is taken where it is not JSON spoilt on the way, so no command becomes another', () => {
   test('text that begins with a bracket and is not JSON is left as it was given', () => {
     for (const args of [
-      ['set', 'board', 'label', '[beta] notes'],
-      ['set', 'board', 'label', '[1] apples'],
-      ['set', 'board', 'label', '{x}'],
       ['say', 'board', '{', 'not', 'json'],
-      ['patch', 'board', '{"a":1,}'],
-      ['patch', 'board', '{"a":"never closed'],
+      ['tour', 'answer', 'k1', '{"a":1,}'],
+      ['tour', 'answer', 'k1', '{"a":"never closed'],
     ]) {
       const line = windowsPowerShell(args)
       expect([args, wholeJson(line, given(line))]).toEqual([args, null])
@@ -120,92 +112,74 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
   })
   test('a value that is JSON on the line but runs on into more of the word is not taken', () => {
     // `{"a":1}x` is one word; its JSON part alone would leave the x out
-    expect(wholeJson(`${IT} patch board {"a":1}x`, ['patch', 'board', '{a:1}x'])).toBeNull()
-    // In quotes the shell put there, the JSON must be all of what is in them
-    expect(wholeJson(`${IT} set board label "[1] apples"`, ['set', 'board', 'label', '[1] apples'])).toBeNull()
+    expect(wholeJson(`${IT} tour answer k1 {"a":1}x`, ['tour', 'answer', 'k1', '{a:1}x'])).toBeNull()
   })
   test('where the line does not split back into exactly what the program was given, nothing is taken from it', () => {
-    const line = windowsPowerShell(['patch', 'board', '{"note":"two words"}'])
-    expect(wholeJson(line, ['patch', 'board', '{note:two', 'words}', 'more'])).toBeNull()
-    expect(wholeJson(line, ['patch', 'other', '{note:two', 'words}'])).toBeNull()
-    expect(wholeJson('', ['patch', 'board', '{note:two', 'words}'])).toBeNull()
+    const line = windowsPowerShell(['tour', 'answer', 'k1', '{"note":"two words"}'])
+    expect(wholeJson(line, ['tour', 'answer', 'k1', '{note:two', 'words}', 'more'])).toBeNull()
+    expect(wholeJson(line, ['tour', 'answer', 'k2', '{note:two', 'words}'])).toBeNull()
+    expect(wholeJson('', ['tour', 'answer', 'k1', '{note:two', 'words}'])).toBeNull()
   })
   test('words that are not spoilt JSON keep their place and their value, whatever comes before or after', () => {
-    const args = ['patch', 'board', '{"note":"two words"}', '--if-revision', '7']
+    const args = ['tour', 'answer', 'k1', '{"note":"two words"}', '--if-revision', '7']
     const line = windowsPowerShell(args)
-    expect(given(line)).toEqual(['patch', 'board', '{note:two words}', '--if-revision', '7'])
+    expect(given(line)).toEqual(['tour', 'answer', 'k1', '{note:two words}', '--if-revision', '7'])
     expect(run(line)).toEqual(args)
   })
   test('separate arguments are never joined, quotes that are part of a word are never dropped, and nothing outside the JSON becomes a switch', () => {
     // Two words that together would be JSON, as `it say board "[1," "2]"` hands them on
     expect(wholeJson(`"${IT}" say board [1, 2]`, ['say', 'board', '[1,', '2]'])).toBeNull()
-    // A file whose name has apostrophes in it, as `it patch board --file "'[1]'"` hands it on
-    expect(wholeJson(`"${IT}" patch board --file '[1]'`, ['patch', 'board', '--file', "'[1]'"])).toBeNull()
+    // A file whose name has apostrophes in it, as `it tour answer k1 --file "'[1]'"` hands it on
+    expect(wholeJson(`"${IT}" tour answer k1 --file '[1]'`, ['tour', 'answer', 'k1', '--file', "'[1]'"])).toBeNull()
     // One argument, `{"x":"\\"} --replace`, which PowerShell 7's older way of counting quotes left without quotes round it
-    const legacy = String.raw`"${IT}" patch board {"x":"\\"} --replace`
-    expect(given(legacy)).toEqual(['patch', 'board', String.raw`{x:\}`, '--replace'])
+    const legacy = String.raw`"${IT}" tour answer k1 {"x":"\\"} --replace`
+    expect(given(legacy)).toEqual(['tour', 'answer', 'k1', String.raw`{x:\}`, '--replace'])
     expect(wholeJson(legacy, given(legacy))).toBeNull()
     // And bare in cmd, with a space outside its strings, JSON is not taken, since it may be two arguments
-    expect(given(`"${IT}" patch board {"a":1, "b":2}`)).toHaveLength(4)
-    expect(wholeJson(`"${IT}" patch board {"a":1, "b":2}`, given(`"${IT}" patch board {"a":1, "b":2}`))).toBeNull()
+    expect(given(`"${IT}" tour answer k1 {"a":1, "b":2}`)).toHaveLength(5)
+    expect(wholeJson(`"${IT}" tour answer k1 {"a":1, "b":2}`, given(`"${IT}" tour answer k1 {"a":1, "b":2}`))).toBeNull()
   })
   test('a value is taken only where the line reads in no other way', () => {
     // The value of an option that takes no JSON, as cmd hands on `--file ["1"]`
-    const file = `"${IT}" patch board --file ["1"]`
-    expect(given(file)).toEqual(['patch', 'board', '--file', '[1]'])
+    const file = `"${IT}" tour answer k1 --file ["1"]`
+    expect(given(file)).toEqual(['tour', 'answer', 'k1', '--file', '[1]'])
     expect(wholeJson(file, given(file))).toBeNull()
     // An argument with quotes of its own round it, '"{"x":1}"', which PowerShell would not have put there
-    const quoted = windowsPowerShell(['patch', 'board', '"{"x":1}"'])
+    const quoted = windowsPowerShell(['tour', 'answer', 'k1', '"{"x":1}"'])
     expect(wholeJson(quoted, given(quoted))).toBeNull()
     // Quotes round words that, as one argument, PowerShell would have handed on bare: cmd's "{"x":" --replace "}"
-    const switched = `"${IT}" patch board "{"x":" --replace "}"`
+    const switched = `"${IT}" tour answer k1 "{"x":" --replace "}"`
     expect(given(switched)).toContain('--replace')
     expect(wholeJson(switched, given(switched))).toBeNull()
     // A backslash just before a quote, then more words: PowerShell 7's older way may have built that from one argument
-    const trailing = windowsPowerShell(['patch', 'board', String.raw`{"path":"C:\\"}`, '--if-revision', '3'])
+    const trailing = windowsPowerShell(['tour', 'answer', 'k1', String.raw`{"path":"C:\\"}`, '--if-revision', '3'])
     expect(wholeJson(trailing, given(trailing))).toBeNull()
   })
   test('a quote inside a string written \\", then more words, is still taken, since every PowerShell puts quotes round more than that', () => {
-    const args = ['patch', 'board', String.raw`{"say":"she said \"hi\" twice"}`, '--if-revision', '3']
+    const args = ['tour', 'answer', 'k1', String.raw`{"say":"she said \"hi\" twice"}`, '--if-revision', '3']
     expect(run(windowsPowerShell(args))).toEqual(args)
   })
   test('two arguments that make one JSON value with a space inside a string read the same on the line as that one argument, and are taken as it', () => {
-    // `it patch board '{"x":"a' 'b"}'`, which nobody writes for anything else
-    const line = windowsPowerShell(['patch', 'board', '{"x":"a', 'b"}'])
-    expect(run(line)).toEqual(['patch', 'board', '{"x":"a b"}'])
+    // `it tour answer k1 '{"x":"a' 'b"}'`, which nobody writes for anything else
+    const line = windowsPowerShell(['tour', 'answer', 'k1', '{"x":"a', 'b"}'])
+    expect(run(line)).toEqual(['tour', 'answer', 'k1', '{"x":"a b"}'])
   })
   test('only where a command takes JSON: never from a key, a file’s name or text, which cmd reads with its quotes as quoting', () => {
     for (const line of [
-      `"${IT}" set board ["a"] 42`,
-      `"${IT}" set board n ["a\\"b"]`,
-      `"${IT}" set board n ["a"] tail`,
       `"${IT}" say board ["a"]`,
       `"${IT}" save k57abc ["a"]`,
-      `"${IT}" patch board --file ["a"]`,
-      `"${IT}" patch board {"a":1} {"b":2}`,
+      `"${IT}" tour answer k1 --file ["a"]`,
+      `"${IT}" tour answer k1 {"a":1} {"b":2}`,
     ])
       expect([line, wholeJson(line, given(line))]).toEqual([line, null])
     // And where it does, with options anywhere around it
-    expect(run(`"${IT}" set board steps {"build":"not yet"} --json`)).toEqual(['set', 'board', 'steps', '{"build":"not yet"}', '--json'])
-    // A word with one dash is a key, as \`it\` reads it, and not an option
-    expect(run(windowsPowerShell(['set', 'board', '-a', '{"x":"b c"}']))).toEqual(['set', 'board', '-a', '{"x":"b c"}'])
     // Read as `main` reads its words: one-dash words are not options, and what an option takes is skipped as \`it\` skips it
-    for (const line of [
-      `"${IT}" set board -open key {"x":1}`,
-      `"${IT}" set board -state {"x":1} suffix`,
-      `"${IT}" say board -state {"x":1} suffix`,
-      `"${IT}" --json set board steps {"x":1}`,
-    ])
+    for (const line of [`"${IT}" say board -state {"x":1} suffix`, `"${IT}" --json tour answer k1 {"x":1}`])
       expect([line, wholeJson(line, given(line))]).toEqual([line, null])
-    // Of two --state values only the last is read, so the one before it is never taken, nor the title after it
-    const twice = `"${IT}" create --state "{ "x":"a b"}" --state {} --html hi`
-    expect(wholeJson(twice, given(twice))).toBeNull()
-    const equals = `"${IT}" create --state "{ "x":"a b"}" --state={} --html hi`
-    expect(wholeJson(equals, given(equals))).toBeNull()
-    expect(run(`"${IT}" patch board {"a":"b c"} --if-revision=3`)).toEqual(['patch', 'board', '{"a":"b c"}', '--if-revision=3'])
+    expect(run(`"${IT}" tour answer k1 {"a":"b c"} --if-revision=3`)).toEqual(['tour', 'answer', 'k1', '{"a":"b c"}', '--if-revision=3'])
     expect(run(`"${IT}" tour answer k57abc {"say":"a b"} --no-wait`)).toEqual(['tour', 'answer', 'k57abc', '{"say":"a b"}', '--no-wait'])
   })
-  test('`it patch`, `--state` and `it tour answer` either read the JSON exactly as written or refuse it, whatever form it is written in', () => {
+  test('`it tour answer` either reads the JSON exactly as written or refuses it, whatever form it is written in', () => {
     const forms: [string, string][] = [
       ['compact', '{"a":1,"b":"x - y"}'],
       ['spaced, with a dash in a string', '{"title": "Plan - draft", "n": 1}'],
@@ -220,76 +194,50 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
     ]
     for (const [what, json] of forms)
       for (const args of [
-        ['patch', 'board', json, '--if-revision', '7'],
-        ['patch', 'board', '--if-revision', '7', json],
-        ['create', 'Plan', '--html', 'hi', '--state', json, '--open'],
-        ['create', 'Plan', `--state=${json}`],
+        ['tour', 'answer', 'k1', json, '--if-revision', '7'],
+        ['tour', 'answer', 'k1', '--if-revision', '7', json],
         ['tour', 'answer', 'k57abc', json, '--no-wait'],
       ]) {
         const done = outcome(args)
         expect([what, args, 'refused' in done || done.value]).toEqual([what, args, 'refused' in done || JSON.parse(json)])
       }
   })
-  test('what the skill tells an agent on Windows is so: the habits it gives are read exactly, and `it set` changes what it says it changes', () => {
+  test('what the skill tells an agent on Windows is so: the habits it gives are read exactly', () => {
     // A Windows path, written with two backslashes or with forward slashes
-    expect(outcome(['patch', 'board', String.raw`{"folder":"D:\\work"}`])).toEqual({ value: { folder: String.raw`D:\work` } })
-    expect(outcome(['patch', 'board', '{"folder":"D:/work"}'])).toEqual({ value: { folder: 'D:/work' } })
-    // No space outside the strings, every option before the JSON, and --state given its JSON as a word of its own
-    expect(outcome(['patch', 'board', '{"a":1,"b":"x - y"}'])).toEqual({ value: { a: 1, b: 'x - y' } })
-    expect(outcome(['patch', 'board', '--if-revision', '7', String.raw`{"dir":"C:\\"}`])).toEqual({ value: { dir: 'C:\\' } })
-    expect(outcome(['create', 'Plan', '--state', '{"a":1}'])).toEqual({ value: { a: 1 } })
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"folder":"D:\\work"}`])).toEqual({ value: { folder: String.raw`D:\work` } })
+    expect(outcome(['tour', 'answer', 'k1', '{"folder":"D:/work"}'])).toEqual({ value: { folder: 'D:/work' } })
+    // No space outside the strings, and every option before the JSON
+    expect(outcome(['tour', 'answer', 'k1', '{"a":1,"b":"x - y"}'])).toEqual({ value: { a: 1, b: 'x - y' } })
+    expect(outcome(['tour', 'answer', 'k1', '--if-revision', '7', String.raw`{"dir":"C:\\"}`])).toEqual({ value: { dir: 'C:\\' } })
     // A space outside the strings is read too where no string has a space and then a dash, as the Windows check writes it
-    expect(outcome(['patch', 'board', '--if-revision', '3', '{"a": 1, "b": "x y"}'])).toEqual({ value: { a: 1, b: 'x y' } })
+    expect(outcome(['tour', 'answer', 'k1', '--if-revision', '3', '{"a": 1, "b": "x y"}'])).toEqual({ value: { a: 1, b: 'x y' } })
     // And the forms those habits avoid are refused
-    expect(outcome(['patch', 'board', '{"title": "Plan - draft", "n": 1}'])).toHaveProperty('refused')
-    expect(outcome(['patch', 'board', String.raw`{"dir":"C:\\"}`, '--if-revision', '7'])).toHaveProperty('refused')
-    expect(outcome(['create', 'Plan', '--state={"a":1}'])).toHaveProperty('refused')
-    // `it set`: a JSON string loses its quotes, an array of such strings loses theirs, and an object with \" or "" in it may be taken as text
-    expect(outcome(['set', 'board', 'v', '"true"'])).toEqual({ value: true })
-    expect(outcome(['set', 'board', 'v', String.raw`"D:\\work"`])).toEqual({ value: String.raw`D:\\work` })
-    expect(outcome(['set', 'board', 'order', '["1","2"]'])).toEqual({ value: [1, 2] })
-    expect(outcome(['set', 'board', 'say', String.raw`{"say":"she said \"hi\""}`])).toEqual({ value: '{say:she said "hi"}' })
-    expect(outcome(['set', 'board', 'who', '{"name": "", "n": 1}'])).toEqual({ value: '{name: ", n: 1}' })
-    // Plain text, a number, true and false are set as they are written, and the rest goes through `it patch` whole
-    expect(outcome(['set', 'board', 'status', 'Deploying 3 of 7'])).toEqual({ value: 'Deploying 3 of 7' })
-    expect(outcome(['set', 'board', 'n', '4'])).toEqual({ value: 4 })
-    expect(outcome(['set', 'board', 'done', 'false'])).toEqual({ value: false })
-    expect(outcome(['patch', 'board', '{"order":["1","2"]}'])).toEqual({ value: { order: ['1', '2'] } })
-    expect(outcome(['patch', 'board', String.raw`{"say":"she said \"hi\"","who":{"name":"","n":1}}`])).toEqual({
+    expect(outcome(['tour', 'answer', 'k1', '{"title": "Plan - draft", "n": 1}'])).toHaveProperty('refused')
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"dir":"C:\\"}`, '--if-revision', '7'])).toHaveProperty('refused')
+    expect(outcome(['tour', 'answer', 'k1', '{"order":["1","2"]}'])).toEqual({ value: { order: ['1', '2'] } })
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"say":"she said \"hi\"","who":{"name":"","n":1}}`])).toEqual({
       value: { say: 'she said "hi"', who: { name: '', n: 1 } },
     })
   })
   test('what the skill says can be changed without a word is changed, and nothing else is', () => {
     // JSON whose first key is empty, or begins with a space, } or \", may be JSON as the runtime hands it on too, with nothing to show that it was spoilt
-    expect(outcome(['patch', 'board', String.raw`{"\"a\"":"\"b\""}`])).toEqual({ value: { a: 'b' } })
-    expect(outcome(['patch', 'board', String.raw`{" \"1\"":[]}`])).toEqual({ value: { 1: [] } })
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"\"a\"":"\"b\""}`])).toEqual({ value: { a: 'b' } })
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{" \"1\"":[]}`])).toEqual({ value: { 1: [] } })
     expect(outcome(['tour', 'answer', 'k57abc', String.raw`{"": "\":1"}`])).toEqual({ value: { ': ': 1 } })
-    expect(outcome(['create', 'Plan', '--state', '{"} --html x": 1}'])).toEqual({ value: {} })
-    // And JSON given to --state with --state inside one of its strings, which the runtime hands on as a --state of its own, the last one given
-    expect(outcome(['create', 'Plan', '--state', String.raw`{"note": "then --state {\"a\":1} --agent ", "n": 1}`])).toEqual({ value: { a: 1 } })
-    // The same JSON with a first key of plain letters, or given to `it patch`, is read as written or refused
-    expect(outcome(['patch', 'board', String.raw`{"k":"\"b\""}`])).toEqual({ value: { k: '"b"' } })
-    expect(outcome(['patch', 'board', String.raw`{"note": "then --state {\"a\":1} --agent ", "n": 1}`])).toHaveProperty('refused')
-    // `it set`: an object or array with \" in it is set as other JSON, text with a double quote in it arrives changed, and text that ends in a backslash takes the quote PowerShell closed it with
-    expect(outcome(['set', 'board', 'v', String.raw`["\"a\""]`])).toEqual({ value: ['a'] })
-    expect(outcome(['set', 'board', 'v', String.raw`{"\"a\"":1}`])).toEqual({ value: { a: 1 } })
-    expect(outcome(['set', 'board', 'note', 'she said "hi"'])).toEqual({ value: 'she said hi' })
-    expect(outcome(['set', 'board', 'note', 'x "" y'])).toEqual({ value: 'x " y' })
-    expect(outcome(['set', 'board', 'dir', 'C:\\Program Files\\'])).toEqual({ value: 'C:\\Program Files"' })
-    // Text with no double quote in it and no backslash at its end is set as it is written
-    expect(outcome(['set', 'board', 'dir', 'D:\\My Files\\work'])).toEqual({ value: 'D:\\My Files\\work' })
-    expect(outcome(['set', 'board', 'note', 'It’s done - 3 of 7, at D:/work'])).toEqual({ value: 'It’s done - 3 of 7, at D:/work' })
+    // The same JSON with a first key of plain letters is read as written or refused
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"k":"\"b\""}`])).toEqual({ value: { k: '"b"' } })
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"note": "then --state {\"a\":1} --agent ", "n": 1}`])).toHaveProperty('refused')
   })
   test('a refusal says that a backslash is written twice only where one was written once, whatever quotes the runtime left', () => {
     const TWICE = 'a backslash inside a JSON string is written twice'
     // Written as JSON has them, and refused for the option after it: the refusal does not tell the agent to double backslashes it wrote twice
-    const right = outcome(['patch', 'board', String.raw`{"say":"\"hi","dir":"C:\\"}`, '--if-revision', '7'])
+    const right = outcome(['tour', 'answer', 'k1', String.raw`{"say":"\"hi","dir":"C:\\"}`, '--if-revision', '7'])
     expect(right).toHaveProperty('refused')
     expect('refused' in right && right.refused).not.toContain(TWICE)
     // Written once, beside a string with \" in it, which leaves quotes that mark no string: the refusal says so
-    const wrong = outcome(['patch', 'board', String.raw`{"say":"\"hi\"","folder":"D:\work"}`])
+    const wrong = outcome(['tour', 'answer', 'k1', String.raw`{"say":"\"hi\"","folder":"D:\work"}`])
     expect('refused' in wrong && wrong.refused).toContain(TWICE)
-    expect(outcome(['patch', 'board', String.raw`{"folder":"D:\work"}`])).toEqual({ refused: expect.stringContaining(TWICE) })
+    expect(outcome(['tour', 'answer', 'k1', String.raw`{"folder":"D:\work"}`])).toEqual({ refused: expect.stringContaining(TWICE) })
   })
   test('across JSON of every awkward kind, nothing is read as something else but the JSON the skill names', () => {
     // The same JSON in every run, from a generator with a fixed seed: its strings are made of what a shell, the runtime or a command could take for its own
@@ -346,11 +294,9 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
       const named = first === '' || first.startsWith(' ') || first.startsWith('}') || first.startsWith('"')
       for (const json of [JSON.stringify(written), JSON.stringify(written).replaceAll('":', '": ').replaceAll(',"', ', "'), JSON.stringify(written, null, 2)])
         for (const args of [
-          ['patch', 'board', json],
-          ['patch', 'board', '--if-revision', '7', json],
-          ['patch', 'board', json, '--replace'],
-          ['create', 'Plan', '--html', 'hi', '--state', json, '--open'],
-          ['create', 'Plan', `--state=${json}`],
+          ['tour', 'answer', 'k1', json],
+          ['tour', 'answer', 'k1', '--if-revision', '7', json],
+          ['tour', 'answer', 'k1', json, '--replace'],
           ['tour', 'answer', 'k57abc', json, '--no-wait'],
         ]) {
           const done = outcome(args)
@@ -358,7 +304,7 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
           else if (JSON.stringify(done.value) === JSON.stringify(JSON.parse(json))) read++
           else {
             changed++
-            expect([args, named || (args[0] === 'create' && json.includes('--state'))]).toEqual([args, true])
+            expect([args, named]).toEqual([args, true])
           }
         }
     }
@@ -366,20 +312,20 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
     expect([read > 1000, refused > 1000, changed > 0]).toEqual([true, true, true])
   })
   test('a line with no spoilt word is never read', () => {
-    expect(wholeJson(`${IT} patch board {"a":1}`, ['patch', 'board', '{"a":1}'])).toBeNull()
+    expect(wholeJson(`${IT} tour answer k1 {"a":1}`, ['tour', 'answer', 'k1', '{"a":1}'])).toBeNull()
     expect(wholeJson(`${IT} status`, ['status'])).toBeNull()
   })
 })
 
 test('a word for help inside a JSON string that Windows PowerShell 5.1 split at a space arrives as a word of its own, and is read as part of the value, never as a request for help', () => {
   for (const word of ['-h', '--help']) {
-    const args = ['patch', 'board', `{"note": "press ${word} for help"}`]
+    const args = ['tour', 'answer', 'k1', `{"note": "press ${word} for help"}`]
     const line = windowsPowerShell(args)
     // Not taken whole from the line, since a word in it reads as a switch
     const words = run(line)
-    expect(words).toEqual(['patch', 'board', '{note: press', word, 'for', 'help}'])
+    expect(words).toEqual(['tour', 'answer', 'k1', '{note: press', word, 'for', 'help}'])
     const [command, ...rest] = words
-    expect(parse(rest, command)).toEqual({ _: ['board', '{note: press', word, 'for', 'help}'], flags: {}, many: {} })
+    expect(parse(rest, command)).toEqual({ _: ['answer', 'k1', '{note: press', word, 'for', 'help}'], flags: {}, many: {} })
     // From any other shell, which hands the JSON on whole, it is the JSON
     expect(given(escaped(args))).toEqual(args)
   }

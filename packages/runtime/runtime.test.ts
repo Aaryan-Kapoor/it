@@ -5,7 +5,7 @@
 import { CHANNEL_VERSION, STORE_EVERY_MS } from '@it/protocol'
 import { JSDOM } from 'jsdom'
 import { describe, expect, test } from 'vitest'
-import { RUNTIME } from '../content/src/runtime.generated'
+import { RUNTIME } from '../it/tests/assets'
 
 interface Port {
   sent: any[]

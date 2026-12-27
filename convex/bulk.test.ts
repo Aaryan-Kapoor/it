@@ -114,6 +114,13 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
     return said.value
   }
 
+  /**
+   * What earlier changes left behind is removed. Until it is, a batch of it goes every second and a half,
+   * and the backend program begins a change that is still being made again after each: one of these, which
+   * takes longer than that, then waits for all the batches, and on a busy Mac ran out of its twenty seconds.
+   */
+  const removed = () => until(async () => (await records('leftBehind')) === 0, 120_000)
+
   beforeAll(async () => {
     folder = mkdtempSync(path.join(os.tmpdir(), 'it-bulk-'))
     mkdirSync(path.join(folder, 'commands'))
@@ -194,10 +201,12 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
     expect(await ran(['set', 'most', STORE_KEY, '--file', inFile(second)])).toEqual({ code: 0, said: { revision: 2 } })
     expect(await stateOf('most')).toEqual({ state: { [STORE_KEY]: second }, revision: 2 })
     // And again with `it patch`, which merges as `it set` does
+    expect(await removed()).toBe(true)
     const third = { [STORE_KEY]: values((i) => filling(i, 'c')) }
     expect(await patch('most', third)).toEqual({ code: 0, said: { revision: 3 } })
     expect(await stateOf('most')).toEqual({ state: third, revision: 3 })
     // As many others put in place of them, with `it patch --replace`
+    expect(await removed()).toBe(true)
     const others = { title: 'others', [STORE_KEY]: values((i) => filling(i, 'd'), 'o') }
     expect(bytes(others) <= LIMITS.stateBytes).toBe(true)
     expect(await patch('most', others, '--replace')).toEqual({ code: 0, said: { revision: 4 } })
@@ -229,7 +238,7 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
   test('a page fills what it may keep itself, its agent changes all of that at once, and the page goes on changing it', async () => {
     await made('own')
     // What the test before this one left to be removed is gone before anything is counted, also where that test failed
-    await until(async () => (await records('leftBehind')) === 0, 120_000)
+    await removed()
     const before = await records()
     // A browser paired as the owner's, which is what a page's own writes are made as
     const code = new URL(((await ran(['site', '--no-open', '--json'])).said as { url: string }).url).hash.slice(1)

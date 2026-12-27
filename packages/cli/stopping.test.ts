@@ -14,8 +14,6 @@ const stand = vi.hoisted(() => ({
   told: [] as (() => Promise<unknown>)[],
   /** How often it was told. */
   tellings: 0,
-  doorClosed: false,
-  contentClosed: false,
   backendStopped: false,
   backendEnded: new Promise<{ code: number; signal: null }>(() => {}),
 }))
@@ -40,18 +38,20 @@ vi.mock('./src/serve/backend', async (original) => ({
     return (stand.told.shift() ?? (async () => null))()
   },
 }))
-vi.mock('./src/serve/door', () => ({
-  makeContent: () => ({
-    close: async () => {
-      stand.contentClosed = true
-    },
+vi.mock('./src/serve/door', async (original) => ({
+  ...(await original<typeof import('./src/serve/door')>()),
+  // As the native program writes it where it has a door open for this machine alone
+  doorNow: () => ({
+    pid: process.pid,
+    port: stand.port,
+    open: true,
+    network: false,
+    tailnet: false,
+    internet: false,
+    asked: { network: false, tailnet: false, internet: false },
   }),
-  startDoor: async () => ({
-    stop: async () => {
-      stand.doorClosed = true
-    },
-    refresh: async () => {},
-  }),
+  doorOpened: async () => {},
+  runs: () => true,
 }))
 
 import { serve } from './src/serve/index'
@@ -73,8 +73,6 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
     stand.port = await ports.next()
     stand.told = []
     stand.tellings = 0
-    stand.doorClosed = false
-    stand.contentClosed = false
     stand.backendStopped = false
     stand.backendEnded = new Promise(() => {})
   })
@@ -86,7 +84,7 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
     await ports.release()
   })
 
-  test('closes its door at once, though the backend has not answered what it was last told of how the door stands, and tells it nothing more', async () => {
+  test('stops at once, though the backend has not answered what it was last told of how the door stands, and tells it nothing more', async () => {
     // As the service starts, the backend cannot be told, so the next look tells it again: and that telling is never answered
     let fail: (err: Error) => void = () => {}
     stand.told = [
@@ -107,11 +105,11 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
       ended = true
     })
     for (const until = Date.now() + 20_000; stand.tellings < 3 && Date.now() < until; ) await pause(25)
-    expect([stand.tellings, stand.doorClosed]).toEqual([3, false])
-    // Asked to stop by its file, it stops: the door is closed without the answer being waited for
+    expect([stand.tellings, stand.backendStopped]).toEqual([3, false])
+    // Asked to stop by its file, it stops: the answer is not waited for
     writeFileSync(stopFile(folder), '')
     for (const until = Date.now() + 10_000; !ended && Date.now() < until; ) await pause(25)
-    expect([ended, stand.doorClosed]).toEqual([true, true])
+    expect([ended, stand.backendStopped]).toEqual([true, true])
     expect(said.at(-1)).toBe('service stopped')
     await serving
     // The telling that was under way fails in the end, as one does that was given up: the shorter word is not sent after it
@@ -121,7 +119,7 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
     expect(said.filter((line) => line.includes('could not be told'))).toHaveLength(1)
   }, 60_000)
 
-  test('closes its door and content service and stops the backend when stopping interrupts the first status report', async () => {
+  test('stops the backend when stopping interrupts the first status report', async () => {
     let fail: (err: Error) => void = () => {}
     stand.told = [
       () =>
@@ -139,7 +137,7 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
       expect(stand.tellings).toBe(1)
       writeFileSync(stopFile(folder), '')
       for (const until = Date.now() + 3000; !ended && Date.now() < until; ) await pause(25)
-      expect([ended, stand.doorClosed, stand.contentClosed, stand.backendStopped]).toEqual([true, true, true, true])
+      expect([ended, stand.backendStopped]).toEqual([true, true])
     } finally {
       fail(new Error('the first report timed out'))
       await serving
@@ -169,7 +167,7 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
       expect(stand.tellings).toBe(1)
       died({ code: 1, signal: null })
       await serving
-      expect([stand.doorClosed, stand.contentClosed, stand.backendStopped]).toEqual([true, true, true])
+      expect(stand.backendStopped).toBe(true)
       expect(process.exitCode).toBe(1)
     } finally {
       release()

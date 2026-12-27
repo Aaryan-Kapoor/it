@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, test } from 'vitest'
+import { locked, nativeNotice } from '../scripts/notices-native.mjs'
 import { keptFor, namedUnder, runtimeNotice, STATED, toBranches } from '../scripts/notices-runtime.mjs'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -304,5 +305,32 @@ describe('what stops the notices of the runtime from being written', () => {
 
   test('another Bun than the one whose statement and texts are kept', () => {
     expect(() => runtimeNotice(kept, '0.0.1')).toThrow(/built with Bun 0\.0\.1, and scripts\/notices\/ has no bun-0\.0\.1\.md/)
+  })
+})
+
+describe('the notices of the native program', () => {
+  const folder = path.join(kept, 'native')
+  const lock = readFileSync(path.join(root, 'packages/it/Cargo.lock'), 'utf8')
+
+  test('give the words of the license of every package it is built from, and of what it is built with', () => {
+    const written = nativeNotice().join('\n')
+    const names = locked(lock)
+    expect(names.length).toBeGreaterThan(5)
+    expect(names.some((name) => name.startsWith('it-'))).toBe(false)
+    for (const name of names) expect(written).toContain(`#### ${name.replace(/-(?=[0-9.]+$)/, ' ')}`)
+    for (const name of ["Rust's standard library", 'musl', 'Zig', 'MinGW-w64', 'LLVM libunwind']) expect(written).toContain(`#### ${name} `)
+    expect(readFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8')).toContain(written)
+  })
+
+  test('are not written where a package, Rust or the linker is another than the one whose words are kept, or where a text is missing', () => {
+    const more = `${lock}\n[[package]]\nname = "another"\nversion = "1.0.0"\nsource = "registry"\n`
+    expect(() => nativeNotice(folder, { lock: more })).toThrow('another-1.0.0')
+    expect(() => nativeNotice(folder, { rust: '9.9.9' })).toThrow('Rust 9.9.9')
+    expect(() => nativeNotice(folder, { zig: '9.9.9' })).toThrow('Zig 9.9.9')
+    const one = path.join(copy().folder, 'native')
+    writeFileSync(path.join(one, 'musl.txt'), '')
+    expect(() => nativeNotice(one)).toThrow('no license text is kept for musl')
+    writeFileSync(path.join(one, 'whose.txt'), 'words')
+    expect(() => nativeNotice(one)).toThrow('whose.txt is of nothing')
   })
 })

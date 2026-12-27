@@ -6,6 +6,9 @@
 // started again would start a second launcher beside them that could never take over from the
 // first. So the service watches the two processes above it, and once either has gone it stops
 // as it does when it is asked to, and ends well, which ends its launcher too.
+//
+// What the launcher starts is `it.exe`, the native program, which starts this one and waits for
+// it, and ends with its code: whatever is called that is looked past.
 import { spawn } from 'node:child_process'
 
 /** A process as Windows says it is: its number, its parent's, when it was started, its program and its command line. */
@@ -29,8 +32,8 @@ export interface Launcher {
 export type Found = { launcher: Launcher } | { ended: string } | { none: string } | { failed: string }
 
 /**
- * The script that asks Windows for this program, its parent and its parent's parent, a line
- * each: number, parent's number, when it was started as a Windows file time, the program's
+ * The script that asks Windows for this program, each `it.exe` right above it, the program above
+ * those and that one's parent, a line each: number, parent's number, when it was started as a Windows file time, the program's
  * name, and its command line in base64, read as UTF-8. A process that is not there is a `-`.
  */
 export function askScript(pid: number): string {
@@ -38,8 +41,10 @@ export function askScript(pid: number): string {
 function Get-ItProcess($id) { if ($id) { Get-CimInstance Win32_Process -Filter ('ProcessId = ' + [uint32]$id) } }
 $me = Get-ItProcess ${pid}
 $shell = if ($me) { Get-ItProcess $me.ParentProcessId }
+$chain = @($me)
+while ($shell -and $shell.Name -ieq 'it.exe' -and $chain.Count -lt 5) { $chain += $shell; $shell = Get-ItProcess $shell.ParentProcessId }
 $console = if ($shell) { Get-ItProcess $shell.ParentProcessId }
-foreach ($p in @($me, $shell, $console)) {
+foreach ($p in $chain + @($shell, $console)) {
   if ($p) { [string]$p.ProcessId + ' ' + [string]$p.ParentProcessId + ' ' + $p.CreationDate.ToFileTimeUtc() + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$p.Name)) + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$p.CommandLine)) } else { '-' }
 }`
 }
@@ -69,11 +74,13 @@ function seen(line: string | undefined): Seen | null | undefined {
  */
 export function judge(out: string, pid: number): Found {
   const lines = out.trim().split(/\r?\n/)
-  if (lines.length !== 3) return { failed: 'Windows gave an answer that could not be read' }
-  const [me, shell, console] = lines.map(seen)
-  if (me === undefined || shell === undefined || console === undefined) return { failed: 'Windows gave an answer that could not be read' }
-  if (!me || me.pid !== pid) return { failed: 'Windows did not know this program' }
-  if (!shell || shell.pid !== me.parent || shell.started > me.started) return { none: 'what started it has gone, and was not seen to be a launcher' }
+  const told = lines.map(seen)
+  const chain = told.slice(0, -2)
+  const [shell, console] = told.slice(-2)
+  if (!chain.length || told.includes(undefined)) return { failed: 'Windows gave an answer that could not be read' }
+  if (chain[0]?.pid !== pid) return { failed: 'Windows did not know this program' }
+  if (!shell || [...chain.slice(1), shell].some((above, i) => above?.pid !== chain[i]?.parent || above!.started > chain[i]!.started))
+    return { none: 'what started it has gone, and was not seen to be a launcher' }
   if (shell.name.toLowerCase() !== 'cmd.exe' || !/(^|[\\\s])it-service\.cmd"?\s*$/i.test(shell.line))
     return { none: 'it was not started by the launcher of a scheduled task' }
   if (!console || console.pid !== shell.parent || console.started > shell.started) return { ended: 'the scheduled task it runs under has ended' }

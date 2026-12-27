@@ -5,7 +5,9 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { FIRST_WORDS, NATIVE_COMMANDS } from '@it/protocol'
 import { afterAll, describe, expect, test } from 'vitest'
+import { OPTIONS } from './src/args'
 import { CODEX_RULES_MOST, codexRulesIn, decided } from './src/codex-rules'
 import { CODEX_ASKED, CODEX_RULE, CODEX_RULES, CODEX_SAVE_RULE } from './src/codex-settings'
 
@@ -77,12 +79,42 @@ const DECIDED: [string, 'allow' | 'prompt' | undefined][] = [
   ['it telemetry -- off', 'prompt'],
   ['it telemetry off', 'prompt'],
   ['it updates -- on', 'prompt'],
+  // Codex reads another word than the command here, and lets the line out. `it` refuses each (`command.test.ts`)
+  ['it --% telemetry off', 'allow'],
+  ['it --json telemetry off', 'allow'],
+  ['it -- telemetry off', 'allow'],
   ['git status', undefined],
   ['itx status', undefined],
 ]
 
 test.each(DECIDED)('It reads the file as Codex does: %s', (command, decision) => {
   expect(decided(codexRulesIn(CODEX_RULES)!, command.split(' '))).toBe(decision)
+})
+
+// Every word either of the two programs does something for, with what is decided of it. Codex runs what
+// is allowed outside its sandbox unasked, and a Claude Code that It started runs all of them unasked
+// (`--allowedTools 'Bash(it:*)'` in `wake.ts` and `start.ts`). So a new word is written down here only
+// once somebody has thought of what an agent could do with it that a page has talked round, and one
+// that starts a program it is given, or reads or writes files of the person's unasked, is no word at all
+const OF_EVERY_WORD: Record<'allow' | 'prompt', string> = {
+  allow:
+    '--help --version -h -v ack action actions attention create delete displays doing help hook list notify open patch read rollback say set shell-env site skill state status title tour update version wait whoami',
+  prompt: 'https login logout network runs save serve service setup shell-profile telemetry uninstall updates upgrade',
+}
+test('every word of both programs has been decided on, and what the two ask of each other is none', () => {
+  const main = readFileSync(path.join(import.meta.dirname, 'src/main.ts'), 'utf8')
+  const words = new Set<string>([
+    ...NATIVE_COMMANDS,
+    // `it tour show` is `it tour`, and what has a space in it is no word a command line names
+    ...Object.keys(OPTIONS).map((name) => name.split(' ')[0]!),
+    ...[...main.matchAll(/\bcmd === '([^']+)'/g)].map((m) => m[1]!),
+  ])
+  for (const own of Object.values(FIRST_WORDS)) words.delete(own.split(' ')[0]!)
+  const said = (word: string) => decided(codexRulesIn(CODEX_RULES)!, ['it', word]) as 'allow' | 'prompt'
+  const found = { allow: [] as string[], prompt: [] as string[] }
+  for (const word of [...words].sort()) found[said(word)].push(word)
+  expect({ allow: found.allow.join(' '), prompt: found.prompt.join(' ') }).toEqual(OF_EVERY_WORD)
+  for (const own of Object.values(FIRST_WORDS)) expect([...words]).not.toContain(own.slice('it '.length))
 })
 
 // Each way of writing the rule that lets every `it` command out that Codex 0.174 accepts. It
@@ -251,7 +283,7 @@ describe.skipIf(!codex)('what Codex makes of the file', () => {
 test('help, delivery instructions and docs use the separate save command', () => {
   for (const relative of [
     'src/main.ts',
-    'src/wait.ts',
+    '../it/src/wait.rs',
     'tour/TOUR.md',
     '../protocol/src/index.ts',
     '../../addons/skill/SKILL.md',

@@ -173,7 +173,9 @@ jobs:
           set -euo pipefail
           sum() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
           published=$(curl -fsSL "https://github.com/Aaryan-Kapoor/it/releases/download/$TAG/SHA256SUMS" | awk -v p="$PROGRAM" '$2 == p || $2 == "*" p { print $1 }')
-          installed=$(sum "$IT")
+          # Where the install script had to ask it something, it has laid its two programs out, and the one that was published is the one beside it
+          beside="$(dirname "$IT")/it-full"; [ "$RUNNER_OS" != Windows ] || beside="$beside.exe"
+          installed=$(sum "$([ -e "$beside" ] && echo "$beside" || echo "$IT")")
           echo "published $published"
           echo "installed $installed"
           [ -n "$published" ] && [ "$published" = "$installed" ]

@@ -20,7 +20,7 @@ import { contentPort } from '@it/protocol'
 import { build } from 'esbuild'
 import { type Browser, type BrowserType, chromium, firefox, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { RUNTIME } from '../../packages/content/src/runtime.generated'
+import { RUNTIME } from '../../packages/it/tests/assets'
 
 const here = dirname(fileURLToPath(import.meta.url))
 /** How long a call that has moved takes no press, as `CALL_STILL_MS` in call.tsx says, which cannot be imported where there is no window. */

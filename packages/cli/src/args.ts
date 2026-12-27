@@ -1,6 +1,6 @@
 // Reading a command line, kept apart from the commands so it can be tested by itself.
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
-import { sizeSaid, UPLOAD } from '@it/protocol'
+import { FIRST_WORDS, sizeSaid, UPLOAD } from '@it/protocol'
 import { Problem } from './lib'
 
 export const BOOLEAN = new Set([
@@ -49,9 +49,7 @@ export const VALUED = new Set([
   'url',
   'code',
   'log',
-  'step',
   'param',
-  'save',
   'number',
   'after',
   'state-file',
@@ -65,27 +63,6 @@ export interface Args {
 }
 /** The options each command can honour. JSON and help apply to every public command. */
 export const OPTIONS: Record<string, readonly string[]> = {
-  create: ['id', 'file', 'dir', 'html', 'state', 'state-file', 'agent', 'open', 'on', 'on-id', 'everywhere', 'take'],
-  update: ['id', 'file', 'dir', 'html', 'title', 'agent', 'open', 'on', 'on-id', 'everywhere', 'take'],
-  list: [],
-  read: [],
-  delete: ['status'],
-  rollback: [],
-  set: ['if-revision', 'file'],
-  patch: ['replace', 'if-revision', 'file'],
-  state: [],
-  say: [],
-  doing: [],
-  title: [],
-  attention: ['id', 'html', 'file', 'off'],
-  open: ['on', 'on-id', 'everywhere'],
-  notify: ['id', 'on', 'on-id', 'everywhere', 'sticky', 'button'],
-  displays: [],
-  wait: ['id', 'follow', 'timeout'],
-  actions: ['id', 'all', 'follow', 'after'],
-  action: [],
-  save: ['number'],
-  ack: ['failed'],
   setup: ['all', 'only', 'without', 'none', 'name', 'no-service', 'yes', 'refresh'],
   login: ['url', 'code', 'name', 'no-setup', 'all', 'only', 'none', 'no-service', 'yes'],
   logout: ['force'],
@@ -94,8 +71,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   network: [],
   https: [],
   status: [],
-  whoami: [],
-  serve: ['log', 'supervised'],
+  [FIRST_WORDS.tend]: ['log', 'supervised'],
   service: [],
   skill: [],
   tour: ['wait', 'guide', 'timeout'],
@@ -108,9 +84,6 @@ export const OPTIONS: Record<string, readonly string[]> = {
   runs: [],
   'runs clear': ['yes'],
   updates: [],
-  version: [],
-  '--version': [],
-  '-v': [],
   help: [],
   '--help': [],
   '-h': [],
@@ -143,14 +116,6 @@ export function optionsFor(cmd: string | undefined, a: Args): void {
   const allowed = new Set(['json', 'help', ...(Object.hasOwn(OPTIONS, name) ? OPTIONS[name]! : [])])
   for (const flag of Object.keys(a.flags))
     if (!allowed.has(flag)) throw new Problem(`\`it ${name}\` does not take --${flag}.`, 'invalid', '`it help` lists what each command takes.')
-  if (cmd === 'save' && !a.flags.help) {
-    if (a._.length !== 2 || a._.some((word) => !word || word.startsWith('-')))
-      throw new Problem('Say which action and file to save.', 'invalid', 'Usage: it save <action-id> <file> [--number <n>]')
-    for (const [flag, values] of Object.entries(a.many)) if (values.length > 1) throw new Problem(`--${flag} may be given only once.`, 'invalid')
-    const number = text(a, 'number')
-    if (number !== undefined && (!/^[1-9][0-9]*$/.test(number) || !Number.isSafeInteger(Number(number))))
-      throw new Problem('--number is the number of one of the files the action carried, from 1.', 'invalid')
-  }
   if (cmd === 'tour' && a._.length === 0 && a.flags.timeout !== undefined && a.flags.wait !== true)
     throw new Problem('--timeout needs --wait with `it tour`.', 'invalid', 'Usage: it tour --wait [--timeout <seconds>]')
   if (cmd === 'login' && a.flags['no-setup'] === true) {
@@ -158,14 +123,6 @@ export function optionsFor(cmd: string | undefined, a: Args): void {
     if (unused) throw new Problem(`--${unused} cannot be used with --no-setup.`, 'invalid', 'Leave out --no-setup to connect agent apps after joining.')
   }
 }
-
-/**
- * The words a command was given, without Windows PowerShell's stop-parsing word `--%` where it
- * stands first. An agent may write `it --% tour answer …` in PowerShell, which takes the word for
- * itself; cmd and Git Bash hand it on. It is dropped there alone, once, so that the same
- * line works from any shell, and anywhere else it is refused as any switch It does not know is.
- */
-export const commandLine = (argv: string[]): string[] => (argv[0] === '--%' ? argv.slice(1) : argv)
 
 /** Finds the output preference even when another option prevents the rest from parsing. */
 export function outputArgs(argv: string[]): Args {
@@ -339,21 +296,6 @@ export function json(value: string, what: string, fromFile?: string): unknown {
   }
 }
 /**
- * The value `it set` was given on its command line: JSON where it parses as JSON, and text
- * otherwise. A value that is what a shell leaves of a JSON object or array is neither taken for
- * text nor made back into JSON, but refused, with the way that works: as text it would put
- * `[a,b c]` on the page where the agent wrote `["a","b c"]`, and say nothing.
- */
-export function setValue(value: string, fromFile: string): unknown {
-  if (quotesTakenOut(value))
-    throw new Problem(
-      `The value ${value} begins and ends as JSON does, but is not JSON and has no double quotes, ${SHELL_TOOK}.${strayBackslash(value) ? ` Its backslash is wrong too: ${TWICE}.` : ''} Nothing was changed.`,
-      'invalid',
-      `${inAFile(fromFile)} To set this very text, write it in the file as a JSON string.`,
-    )
-  return loose(value)
-}
-/**
  * The text of a file that a command was given JSON in, in place of an argument. Its bytes are
  * read as UTF-8, or as UTF-16 where they begin with the mark that says so, as Windows
  * PowerShell 5.1 writes a file with Out-File. A mark of UTF-8 at the start is passed over. Any
@@ -435,12 +377,6 @@ export function decoded(bytes: Uint8Array, file: string): string {
   } catch {
     throw new Problem(`${file} is not text in UTF-8 or UTF-16.`, 'invalid', 'Write the file again in UTF-8.')
   }
-}
-/** `it set page a.b.c value` is the patch {a:{b:{c:value}}}. A value that parses as JSON is JSON. */
-export function nested(key: string, value: unknown): Record<string, unknown> {
-  const parts = key.split('.')
-  if (parts.some((p) => p === '' || p === '__proto__' || p === 'constructor' || p === 'prototype')) throw new Problem('That is not a usable key.', 'invalid')
-  return parts.reduceRight<unknown>((inner, part) => ({ [part]: inner }), value) as Record<string, unknown>
 }
 export function loose(value: string): unknown {
   try {

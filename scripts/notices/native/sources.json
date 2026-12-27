@@ -1,0 +1,299 @@
+{
+  "rust": "1.101.0",
+  "zig": "0.17.1",
+  "packages": [
+    {
+      "name": "autocfg",
+      "version": "1.5.2",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/cuviper/autocfg",
+      "text": "autocfg-1.5.2.txt"
+    },
+    {
+      "name": "base16ct",
+      "version": "1.0.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/formats",
+      "text": "base16ct-1.0.0.txt"
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.12.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/utils",
+      "text": "block-buffer-0.12.3.txt"
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rust-lang/cfg-if",
+      "text": "cfg-if-1.0.5.txt"
+    },
+    {
+      "name": "cmov",
+      "version": "0.5.4",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/utils",
+      "text": "cmov-0.5.4.txt"
+    },
+    {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/formats",
+      "text": "const-oid-0.10.3.txt"
+    },
+    {
+      "name": "cpubits",
+      "version": "0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/utils",
+      "text": "cpubits-0.1.1.txt"
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/utils",
+      "text": "cpufeatures-0.3.2.txt"
+    },
+    {
+      "name": "crypto-bigint",
+      "version": "0.7.12",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/crypto-bigint",
+      "text": "crypto-bigint-0.7.12.txt"
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.2.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/traits",
+      "text": "crypto-common-0.2.2.txt"
+    },
+    {
+      "name": "ctutils",
+      "version": "0.4.9",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/utils",
+      "text": "ctutils-0.4.9.txt"
+    },
+    {
+      "name": "der",
+      "version": "0.8.3",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/formats",
+      "text": "der-0.8.3.txt"
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/traits",
+      "text": "digest-0.11.3.txt"
+    },
+    {
+      "name": "ecdsa",
+      "version": "0.17.1",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/signatures",
+      "text": "ecdsa-0.17.1.txt"
+    },
+    {
+      "name": "elliptic-curve",
+      "version": "0.14.3",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/traits",
+      "text": "elliptic-curve-0.14.3.txt"
+    },
+    {
+      "name": "ff",
+      "version": "0.14.0",
+      "license": "MIT/Apache-2.0",
+      "source": "https://github.com/zkcrypto/ff",
+      "text": "ff-0.14.0.txt"
+    },
+    {
+      "name": "group",
+      "version": "0.14.0",
+      "license": "MIT/Apache-2.0",
+      "source": "https://github.com/zkcrypto/group",
+      "text": "group-0.14.0.txt"
+    },
+    {
+      "name": "hmac",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/MACs",
+      "text": "hmac-0.13.0.txt"
+    },
+    {
+      "name": "hybrid-array",
+      "version": "0.4.16",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/hybrid-array",
+      "text": "hybrid-array-0.4.16.txt"
+    },
+    {
+      "name": "libc",
+      "version": "0.2.192",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rust-lang/libc",
+      "text": "libc-0.2.192.txt"
+    },
+    {
+      "name": "num-traits",
+      "version": "0.2.19",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rust-num/num-traits",
+      "text": "num-traits-0.2.19.txt"
+    },
+    {
+      "name": "p256",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/elliptic-curves",
+      "text": "p256-0.14.0.txt"
+    },
+    {
+      "name": "primefield",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/elliptic-curves",
+      "text": "primefield-0.14.0.txt"
+    },
+    {
+      "name": "primeorder",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/elliptic-curves",
+      "text": "primeorder-0.14.0.txt"
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/rust-random/rand_core",
+      "text": "rand_core-0.10.1.txt"
+    },
+    {
+      "name": "rfc6979",
+      "version": "0.6.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/signatures",
+      "text": "rfc6979-0.6.0.txt"
+    },
+    {
+      "name": "sec1",
+      "version": "0.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/formats",
+      "text": "sec1-0.8.1.txt"
+    },
+    {
+      "name": "sha2",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/RustCrypto/hashes",
+      "text": "sha2-0.11.3.txt"
+    },
+    {
+      "name": "signature",
+      "version": "3.0.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/traits",
+      "text": "signature-3.0.0.txt"
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/dalek-cryptography/subtle",
+      "text": "subtle-2.6.1.txt"
+    },
+    {
+      "name": "typenum",
+      "version": "1.20.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/paholg/typenum",
+      "text": "typenum-1.20.1.txt"
+    },
+    {
+      "name": "windows-link",
+      "version": "0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/microsoft/windows-rs",
+      "text": "windows-link-0.2.1.txt"
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/microsoft/windows-rs",
+      "text": "windows-sys-0.61.2.txt"
+    },
+    {
+      "name": "wnaf",
+      "version": "0.14.1",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/elliptic-curves",
+      "text": "wnaf-0.14.1.txt"
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.2",
+      "license": "Apache-2.0 OR MIT",
+      "source": "https://github.com/RustCrypto/utils",
+      "text": "zeroize-1.9.2.txt"
+    }
+  ],
+  "beside": [
+    {
+      "name": "Rust's standard library",
+      "version": "1.101.0",
+      "license": "MIT OR Apache-2.0, with parts under Unicode-3.0 and Apache-2.0 WITH LLVM-exception",
+      "source": "https://github.com/rust-lang/rust",
+      "text": "rust-standard-library.txt"
+    },
+    {
+      "name": "Packages inside Rust's standard library",
+      "version": "1.101.0",
+      "license": "as given for each",
+      "source": "https://github.com/rust-lang/rust/tree/master/library",
+      "text": "rust-standard-library-packages.txt"
+    },
+    {
+      "name": "musl",
+      "version": "as Rust brings it",
+      "license": "MIT",
+      "what": "In the programs for Linux.",
+      "source": "https://musl.libc.org",
+      "text": "musl.txt"
+    },
+    {
+      "name": "Zig",
+      "version": "0.17.1",
+      "license": "MIT",
+      "what": "Its compiler support library, in the programs for macOS and Windows.",
+      "source": "https://ziglang.org",
+      "text": "zig.txt"
+    },
+    {
+      "name": "MinGW-w64",
+      "version": "as Zig 0.17.1 brings it",
+      "license": "several, given here",
+      "what": "In the program for Windows.",
+      "source": "https://www.mingw-w64.org",
+      "text": "mingw-w64.txt"
+    },
+    {
+      "name": "LLVM libunwind",
+      "version": "as Zig 0.17.1 brings it",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "what": "In the program for Windows, and as Rust brings it in those for Linux.",
+      "source": "https://github.com/llvm/llvm-project",
+      "text": "llvm-libunwind.txt"
+    }
+  ]
+}

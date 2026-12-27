@@ -853,15 +853,8 @@ async function part3() {
     woken?.messages?.some((m) => m.role === 'user' && conversation && textOf(m) === textOf(conversation)),
   )
   const second = heard[before]
-  // OpenCode is started again to be asked which conversation holds the click
-  await startOpenCode()
-  check(
-    'OpenCode keeps that click in the same conversation, by its id',
-    await until(() => storedIn(sessionId, second), 20_000, 500),
-    `conversation ${sessionId}, action ${second}`,
-  )
   // A conversation It reopens is written down as handed over by way of the queue, which for an
-  // app with no queue of its own, as OpenCode has none, is the reopening alone
+  // app with no queue of its own, as OpenCode has none, is the reopening alone. It is once its turn has ended
   const handed = await until(
     async () => {
       const got = await it(['action', second ?? 'none'])
@@ -869,13 +862,22 @@ async function part3() {
       lastAction = a ? `${a.delivery} ${a.route}` : `${got.code} ${got.err.slice(-300)}`
       return a?.route && a
     },
-    20_000,
+    120_000,
     500,
   )
   check(
     'It says the click was handed over by reopening the conversation, and not by an add-on',
     handed?.delivery === 'handed_off' && handed?.route === 'queue',
     lastAction,
+  )
+  // OpenCode is started again to be asked which conversation holds the click, and only now that It has
+  // written down that the reopening is over. On Windows an OpenCode that opens the database in the
+  // instant in which another one ends is refused it ("disk I/O error"), whoever started the two
+  await startOpenCode()
+  check(
+    'OpenCode keeps that click in the same conversation, by its id',
+    await until(() => storedIn(sessionId, second), 20_000, 500),
+    `conversation ${sessionId}, action ${second}`,
   )
   const patched = await until(
     async () => {

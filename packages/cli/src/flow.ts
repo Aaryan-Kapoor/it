@@ -4,6 +4,7 @@
 // that what a command prints for a program to read is never mixed with it.
 import { fstatSync, statSync } from 'node:fs'
 import qrcode from 'qrcode-generator'
+import { address } from './installation-home'
 import { Problem } from './lib'
 
 const out = process.stderr
@@ -31,7 +32,7 @@ export function deaf(): boolean {
  */
 export function hearing(): void {
   if (!deaf()) return
-  const it = `'${process.execPath.replace(/'/g, `'\\''`)}'`
+  const it = `'${address().replace(/'/g, `'\\''`)}'`
   throw new Problem(
     'It cannot hear the keys you press in this terminal, so it has stopped at a question it had to ask you. It was given /dev/tty to read them from, and on macOS It hears nothing from that.',
     'invalid',

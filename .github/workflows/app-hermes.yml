@@ -104,7 +104,7 @@ jobs:
           cache: npm
       - run: npm ci
       # The Node bundle, with everything it carries: the add-on that setup installs among it
-      - run: npm run generate
+      - uses: ./.github/actions/generate
       - name: Install the browser that presses the page's button
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         # The browser without a window, which is all this run starts and which a runner has everything for

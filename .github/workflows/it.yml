@@ -59,7 +59,7 @@ jobs:
           cache: npm
       - run: npm ci
       # Builds the site among the rest, having checked its types
-      - run: npm run generate
+      - uses: ./.github/actions/generate
       # Each check is run whatever became of the ones before it, so that one run says
       # everything that is wrong. The job fails with any of them all the same.
       - if: ${{ !cancelled() }}
@@ -97,11 +97,10 @@ jobs:
   # see that It is put where each browser runs it first. Those are skipped where
   # Playwright has no browser, so both are installed before the tests run.
   #
-  # The door and the content service listen and keep their records differently
-  # under Bun, which is what the standalone program runs under, and Bun sends
-  # a request by other means than Node does. So their tests are run a second
-  # time under it, and with them the service's own tests and the test that
-  # nothing It asks of its own backend or its own door goes through a proxy.
+  # The standalone program runs under Bun, which sends a request by other means
+  # than Node does. So the service's own tests, those of notifications and the
+  # test that nothing It asks of its own backend or its own door goes through a
+  # proxy are run a second time under it.
   # On Linux that is a job of its own, the one after this.
   #
   # Linux and macOS are the gate. On Windows the four add-ons' tests are left
@@ -154,7 +153,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: npm ci
-      - run: npm run generate
+      - uses: ./.github/actions/generate
       # The whole of a first run but the background service and the agent apps: the program
       # is fetched and checked, It's settings are made, the backend is started and given its
       # functions, this machine is enrolled, and the backend is stopped again.
@@ -205,19 +204,10 @@ jobs:
       # Separate processes, so that a failure in one suite does not prevent the others from
       # running, and each reports its own result. Each is run once for its system, in the
       # first part. On Linux they are run by the job after this one.
-      - name: The door, its notifications and what It asks of itself, under Bun
+      - name: Notifications and what It asks of itself, under Bun
         if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Linux' }}
         # Bun gives a test five seconds, and one that passes them takes every program the tests started with it
-        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
-      - name: Streamed record downloads, under Bun
-        if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Linux' }}
-        run: bun test ./packages/cli/export.test.ts --timeout 30000
-      # Not on Windows: vitest cannot load its own files under Bun there, so the step ran no test
-      # and failed. The content service is run under Bun on Windows by the other workflow, in the
-      # standalone program that the product's browser suite is run against.
-      - name: The content service, under Bun
-        if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'macOS' }}
-        run: npm run test:bun -w @it/content
+        run: bun test ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
 
   # What Linux runs once beside the unit tests: the same tests under Bun, and the Hermes
   # add-on's own in Python. Together they take about five minutes, and need nothing of the
@@ -239,7 +229,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: npm ci
-      - run: npm run generate
+      - uses: ./.github/actions/generate
       # Where it leaves no backend program it fails, and the job with it: the service's tests
       # that start the program would skip themselves
       - name: A first run fetches the backend program and sets It up
@@ -255,31 +245,83 @@ jobs:
         if: ${{ !cancelled() }}
         run: for n in 1 2 3; do npx playwright install --with-deps chromium firefox && exit 0; sleep 20; done; exit 1
       # Each is run whatever became of the ones before it, and reports its own result
-      - name: The door, its notifications and what It asks of itself, under Bun
+      - name: Notifications and what It asks of itself, under Bun
         if: ${{ !cancelled() }}
-        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
-      - name: Streamed record downloads, under Bun
-        if: ${{ !cancelled() }}
-        run: bun test ./packages/cli/export.test.ts --timeout 30000
+        run: bun test ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
       # On Linux alone: on macOS Bun's own test runner ends with a fault of Bun's in the middle
       # of these, and the standalone program's first run, which is what they stand for, is run
       # there by the job that starts the programs
       - name: The service, under Bun
         if: ${{ !cancelled() }}
         run: bun test ./packages/cli/serve.test.ts
-      - name: The content service, under Bun
-        if: ${{ !cancelled() }}
-        run: npm run test:bun -w @it/content
       - name: The Hermes add-on, in Python
         if: ${{ !cancelled() }}
         run: npm run test:hermes
+
+  # The native program's own tests and what its language's tools say of it (packages/it), on each
+  # system, for the parts that are that system's own. Whether it does what It promises is tested
+  # with everything else, by the repository's own tests, which start it. A pull request that
+  # changes nothing of it has none of this run, and the job says so and ends.
+  native:
+    name: The native program (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      # With the commit before it, which for a pull request is the newest of the branch it goes into
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Whether anything of it has changed
+        id: look
+        run: |
+          changed=yes
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD | grep -qE '^(packages/(it|protocol)/|\.github/)' || changed=no
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.look.outputs.changed == 'yes'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - if: steps.look.outputs.changed == 'yes'
+        run: npm ci
+      - if: steps.look.outputs.changed == 'yes'
+        uses: ./.github/actions/generate
+      - name: Its own tests
+        if: steps.look.outputs.changed == 'yes'
+        working-directory: packages/it
+        run: cargo test --locked
+      - name: Its form, and what clippy says of it
+        if: ${{ !cancelled() && steps.look.outputs.changed == 'yes' }}
+        working-directory: packages/it
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --lib --bins -- -D warnings
+      # A run of an agent app is ended by other means on macOS than on Linux or Windows: what
+      # differs there is shown here, apart and early
+      - name: A run of an agent app is kept and ended whole, on macOS
+        if: ${{ !cancelled() && steps.look.outputs.changed == 'yes' && runner.os == 'macOS' }}
+        run: npx vitest run packages/cli/keep.test.ts
+      # Random values, read and written by it and by JavaScript, have to come out the same
+      - name: JSON as JavaScript has it
+        if: ${{ !cancelled() && steps.look.outputs.changed == 'yes' }}
+        working-directory: packages/it
+        run: |
+          cargo build --locked --release --example json
+          node tests/json.mjs "target/release/examples/json$([ "$RUNNER_OS" = Windows ] && echo .exe || true)"
 
   # The programs people install: one file per system, built once. Every job
   # that runs one downloads this artifact, so they all run the same bytes.
   programs:
     name: Standalone programs
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -292,8 +334,13 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: npm ci
-      - run: npm run generate
-      # Refuses a program that does not carry the backend's functions
+      - uses: ./.github/actions/generate
+      # It's native program, which each of them carries, for all five systems here. rustup is on the
+      # runner and fetches the Rust it names, and the build fetches the linker and checks it. It takes
+      # a minute or two, every time: what is given out is built from the source and taken from no
+      # cache, which any other job could have written
+      - run: node packages/it/build.mjs
+      # Refuses a program that does not carry the backend's functions, or its native one
       - id: build
         run: node packages/cli/release.mjs
       # Each check here of what was built is run whatever became of the others, and the programs
@@ -389,6 +436,8 @@ jobs:
             program: it-windows-x64.exe
           - os: ubuntu-latest
             program: it-linux-x64
+          - os: ubuntu-24.04-arm
+            program: it-linux-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -450,9 +499,8 @@ jobs:
         env:
           PROGRAM: ${{ matrix.program }}
         run: node e2e/windows-json.mjs "$RUNNER_TEMP/it-programs/$PROGRAM"
-      # How a conversation that Auto-wake reopened went, under the Bun the Windows program runs
-      # on, which hands on only the lowest byte of a child's exit code. Here and not with the unit
-      # tests on Windows, whose job does not block a merge.
+      # A run of an agent app that nobody watches, and its keeper, under the Bun the Windows program
+      # runs on. Here and not with the unit tests on Windows, whose job does not block a merge.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: runner.os == 'Windows'
         with:
@@ -467,9 +515,9 @@ jobs:
       - name: The service runs at the usual priority, and the browser for pictures out of the way, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/priority.test.ts
-      - name: A reopened run on Windows says how it went, and a file made once can be replaced, under Bun
+      - name: A run of an agent app is kept and ended whole, and a file made once can be replaced, under Bun
         if: runner.os == 'Windows'
-        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts ./packages/cli/two-names.test.ts
+        run: npm ci && npm run generate && bun test ./packages/cli/keep.test.ts ./packages/cli/two-names.test.ts
       - name: What the standalone program asks Windows itself, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/win32.test.ts ./packages/cli/ctrl-c.test.ts
@@ -579,10 +627,7 @@ jobs:
       # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
       # server hands each request to the door over plain http, saying that it came over https,
       # and the site, the pages' port and the live connection are asked through it; then a
-      # browser is paired at the https address and shown a page there. It is run
-      # for both commands, and it is the standalone program's run that matters most: inside it
-      # the door listens with Bun's server, which hands it each request in another shape than
-      # Node's does, and no test that calls the door's own function sees that listener. Run
+      # browser is paired at the https address and shown a page there. It is run for both commands,
       # whatever became of the suite, where It was started.
       - name: Over https, as Tailscale hands a request to the door
         if: ${{ !cancelled() && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
@@ -680,6 +725,19 @@ jobs:
       # reported, and does not stop every pull request until someone else fixes it
       - name: What the product itself depends on
         run: npm audit --omit=dev --audit-level=high
+      # The packages of the native program, all of which are in it. The tool is RustSec's own, by
+      # the checksum GitHub has of that file, and it fetches what is known today
+      - name: What the native program is made of
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: 0.23.0
+          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name.tgz" "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
+          echo "$SHA256  $RUNNER_TEMP/$name.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$name.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/cargo-audit" audit --file packages/it/Cargo.lock
       - name: Everything, the build's and the tests' tools included
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -693,7 +751,7 @@ jobs:
   ok:
     name: It is ready to merge
     if: always()
-    needs: [check, test, beside, programs, programs-smoke, e2e, audit]
+    needs: [check, test, beside, native, programs, programs-smoke, e2e, audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -702,7 +760,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           # How many jobs this one waits for: there must be that many results, each a pass
-          WAITED_FOR: 7
+          WAITED_FOR: 8
         run: |
           echo "results: $RESULTS"
           passed=0

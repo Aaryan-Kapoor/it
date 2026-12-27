@@ -1,0 +1,24 @@
+name: Build what the tests and the programs are made of
+description: >-
+  Does what `npm run generate` does, whose last step builds It's native program for the runner's own
+  system. That takes a minute or two of Rust, so the program is kept from one run to the next, by one
+  name for everything it is built from, which its own build makes (packages/it/build.mjs) once the
+  rest is there. Nothing of Cargo's own folders is kept, since Cargo goes by the times of files and
+  takes an old program for a new one.
+runs:
+  using: composite
+  steps:
+    - run: npm run generate:typescript
+      shell: bash
+    - id: native
+      run: echo "key=$(node packages/it/build.mjs --key)" >> "$GITHUB_OUTPUT"
+      shell: bash
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          packages/it/dist/it
+          packages/it/dist/it.exe
+          packages/it/dist/it.from
+        key: native-${{ steps.native.outputs.key }}
+    - run: node packages/it/build.mjs --here
+      shell: bash

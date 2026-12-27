@@ -19,6 +19,15 @@ describe('what the service finds above it on Windows (#405)', () => {
     expect(judge([me, shell, console_].join('\r\n'), 300)).toEqual({ launcher })
   })
 
+  test('the launcher is found above a front, which is this program’s parent and is waited for by the launcher', () => {
+    const full = proc(301, 300, 3100, 'it-full.exe', '"C:\\Users\\Ada\\.it\\bin\\it-full.exe" serve --supervised')
+    expect(judge([full, me, shell, console_].join('\r\n'), 301)).toEqual({ launcher })
+    expect(judge([full, me, shell, '-'].join('\n'), 301)).toEqual({ ended: 'the scheduled task it runs under has ended' })
+    expect('none' in judge([full, me, '-', '-'].join('\n'), 301)).toBe(true)
+    // One that was started after this program has been given its parent's number since
+    expect('none' in judge([full, proc(300, 200, 3500, 'it.exe', 'it.exe state x'), shell, console_].join('\n'), 301)).toBe(true)
+  })
+
   test('a parent that has gone, or whose number another process has since been given, proves no launcher, and is no task to stop for', () => {
     expect('none' in judge([me, '-', '-'].join('\n'), 300)).toBe(true)
     expect('none' in judge([me, proc(200, 7, 3500, 'notepad.exe', 'notepad'), '-'].join('\n'), 300)).toBe(true)

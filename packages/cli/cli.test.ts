@@ -1,15 +1,12 @@
 // The parts of the CLI that can be checked without a backend: reading a command line, the
 // service definitions, and what `it setup` writes for a harness to install.
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHmac } from 'node:crypto'
 import fs, {
   chmodSync,
-  closeSync,
   existsSync,
-  ftruncateSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -22,18 +19,15 @@ import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { briefClick, describeClick, LIMITS, PORTS, STORAGE, sizeSaid, WAKE_MODES } from '@it/protocol'
+import { briefClick, describeClick, PORTS, STORAGE, WAKE_MODES } from '@it/protocol'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { ADDONS, SKILL } from './src/addons.generated'
-import { agentApp, agentAppsAbove, appsFrom, linuxProc, type Proc, psAbove, psTable, psWords } from './src/ancestry'
-import { decoded, loose, nested, parse, quotesTakenOut } from './src/args'
+import { decoded, loose, parse, quotesTakenOut } from './src/args'
 import { choices, codexCommand, codexQueue, local, mac, refusedFor, reports } from './src/connector'
 import {
   backend,
   changeWhole,
   clashed,
-  codexMayAsk,
-  currentSession,
   forgetMachine,
   harnessEnv,
   inHome,
@@ -44,11 +38,8 @@ import {
   overBusy,
   overClashes,
   Problem,
-  sessionAsked,
-  sessionNote,
   siteAddress,
   textOf,
-  throughDoor,
   translate,
   wasAt,
   windowsPathCommand,
@@ -58,7 +49,6 @@ import {
 } from './src/lib'
 import { doorAddress } from './src/login'
 import { foldRepeats } from './src/output'
-import { gather, read } from './src/publish'
 import { storageAsked } from './src/serve/config'
 import {
   askToStop,
@@ -144,12 +134,6 @@ describe('command line', () => {
   })
   test('a flag with no value is refused', () => {
     expect(() => parse(['--id'])).toThrow(/needs a value/)
-  })
-  test('a dotted key becomes a nested patch', () => {
-    expect(nested('steps.build.status', 'done')).toEqual({ steps: { build: { status: 'done' } } })
-  })
-  test('keys that would reach into the object prototype are refused', () => {
-    for (const key of ['__proto__.x', 'a.constructor', 'prototype', 'a..b']) expect(() => nested(key, 1)).toThrow()
   })
   test('a value that parses as JSON is JSON, and anything else is text', () => {
     expect(loose('3')).toBe(3)
@@ -365,45 +349,6 @@ describe('where the backend is', () => {
       rmSync(joined, { recursive: true, force: true })
     }
   })
-
-  test('an address the backend gives for its door is asked for where this machine reaches the door: as given on the machine It runs on, and on any other at the address it was told, or else the one it joined at', () => {
-    // The backend names its door as its own machine reaches it
-    const upload = 'http://127.0.0.1:21000/upload/u/a/b/1/'
-    const page = 'http://localhost:21000/p/plan?x=1'
-    const joined = mkdtempSync(path.join(os.tmpdir(), 'it-where-'))
-    try {
-      process.env.IT_HOME = joined
-      for (const name of ['IT_PORT', 'IT_URL', 'IT_SITE_URL']) delete process.env[name]
-      // Where nothing is known of a door, the address is left as it was given
-      expect(throughDoor(upload)).toBe(upload)
-      writeFileSync(path.join(joined, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'laptop', key: {}, at: 'http://192.168.1.20:21000' }))
-      expect([throughDoor(upload), throughDoor(page)]).toEqual(['http://192.168.1.20:21000/upload/u/a/b/1/', 'http://192.168.1.20:21000/p/plan?x=1'])
-      expect(throughDoor('not an address')).toBe('not an address')
-      // An address the machine is told is believed over the one it joined at, which is how it follows an It that has moved
-      process.env.IT_URL = 'http://192.168.1.20:23000/'
-      expect([throughDoor(upload), throughDoor(page), siteAddress()]).toEqual([
-        'http://192.168.1.20:23000/upload/u/a/b/1/',
-        'http://192.168.1.20:23000/p/plan?x=1',
-        'http://192.168.1.20:23000',
-      ])
-      // Where it is told another address for HTTP beside it, that one is the door
-      process.env.IT_SITE_URL = 'http://192.168.1.20:23001'
-      expect([throughDoor(upload), siteAddress()]).toEqual(['http://192.168.1.20:23001/upload/u/a/b/1/', 'http://192.168.1.20:23001'])
-      delete process.env.IT_SITE_URL
-      // And the same on a machine that was only told an address, and joined nowhere
-      rmSync(path.join(joined, 'machine.json'))
-      expect([throughDoor(page), siteAddress()]).toEqual(['http://192.168.1.20:23000/p/plan?x=1', 'http://192.168.1.20:23000'])
-      delete process.env.IT_URL
-      // And on the machine It runs on, the backend's word for its door is the door, whatever address its commands were told to ask
-      process.env.IT_HOME = folder
-      expect([throughDoor(upload), throughDoor(page)]).toEqual([upload, page])
-      process.env.IT_URL = 'http://127.0.0.1:23000'
-      expect([throughDoor(upload), throughDoor(page), siteAddress()]).toEqual([upload, page, 'http://localhost:21000'])
-      delete process.env.IT_URL
-    } finally {
-      rmSync(joined, { recursive: true, force: true })
-    }
-  })
 })
 
 describe('an It that could not be reached', () => {
@@ -605,239 +550,6 @@ describe('joining an It that runs on another machine', () => {
       '',
     ])
       expect([bad, doorAddress(bad)]).toEqual([bad, null])
-  })
-})
-
-/**
- * Whether whoever runs the tests may make a link at all. Windows lets only some users, and a
- * test that has to make one to show what is done about it has nothing to show where none can
- * be made: it is left out there, and no product code is at fault for that.
- */
-const canLink = (() => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'it-link-'))
-  try {
-    symlinkSync(dir, path.join(dir, 'link'))
-    return true
-  } catch {
-    return false
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})()
-
-describe('gathering a folder to publish', () => {
-  let dir: string
-  beforeAll(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'it-gather-'))
-    writeFileSync(path.join(dir, 'index.html'), '<h1>hi</h1>')
-    mkdirSync(path.join(dir, 'assets'))
-    writeFileSync(path.join(dir, 'assets/app.js'), 'x')
-  })
-  afterAll(() => rmSync(dir, { recursive: true, force: true }))
-
-  test('files are listed by their path inside the folder, with sizes and checksums', () => {
-    const files = gather({ dir })
-    expect(files.map((f) => f.entry.path)).toEqual(['assets/app.js', 'index.html'])
-    expect(files[1]!.entry).toMatchObject({ size: 11, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
-  })
-  test('a small file is held from when it is read, and a large one is read for its checksum and left on the disk to be read again as it is sent', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
-    try {
-      const film = randomBytes(9 * 1024 * 1024)
-      writeFileSync(path.join(root, 'index.html'), '<button onclick="It.action(\'play\')">Play</button>')
-      writeFileSync(path.join(root, 'film.webm'), film)
-      const [held, left] = [...gather({ dir: root })].sort((a, b) => a.entry.size - b.entry.size)
-      expect([held!.entry.path, held!.data?.length, held!.from, held!.sends]).toEqual(['index.html', held!.entry.size, undefined, true])
-      expect(left!.entry).toEqual({ path: 'film.webm', size: film.length, sha256: createHash('sha256').update(film).digest('hex') })
-      // The file itself, wherever the system says the folder is: it is read from inside, and a temporary folder may be under a link, as on macOS
-      expect([left!.data, realpathSync(left!.from!.path), left!.sends]).toEqual([undefined, realpathSync(path.join(root, 'film.webm')), false])
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-  test.skipIf(!canLink)('a link is never followed: a folder cannot be made to publish a file from elsewhere on the machine', () => {
-    const secret = path.join(os.tmpdir(), `it-secret-${process.pid}`)
-    writeFileSync(secret, 'a private key')
-    symlinkSync(secret, path.join(dir, 'assets/key.json'))
-    try {
-      expect(() => gather({ dir })).toThrow(/is a link/)
-    } finally {
-      rmSync(path.join(dir, 'assets/key.json'))
-      rmSync(secret)
-    }
-  })
-  test.skipIf(!canLink)('a folder swapped for a link after it was listed cannot bring in a file from elsewhere', () => {
-    // What the check would meet if `assets` became a link to another folder between being
-    // listed and its file being opened: the file opens, and is found to be somewhere else
-    const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'it-elsewhere-'))
-    const root = mkdtempSync(path.join(os.tmpdir(), 'it-swap-'))
-    try {
-      writeFileSync(path.join(elsewhere, 'machine.json'), '{"key":"private"}')
-      symlinkSync(elsewhere, path.join(root, 'assets'))
-      mkdirSync(path.join(root, 'real'))
-      writeFileSync(path.join(root, 'real', 'machine.json'), 'fine')
-      const inside = realpathSync(root)
-      expect(() => read(path.join(root, 'assets', 'machine.json'), 'assets/machine.json', 17, { bytes: 0 }, inside)).toThrow(/outside the folder/)
-      expect(read(path.join(root, 'real', 'machine.json'), 'real/machine.json', 4, { bytes: 0 }, inside).data?.toString()).toBe('fine')
-    } finally {
-      rmSync(elsewhere, { recursive: true, force: true })
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test.skipIf(!canLink)('a folder swapped for a link at the very moment it is entered is found out, however the swap is timed', () => {
-    const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'it-elsewhere-'))
-    const root = mkdtempSync(path.join(os.tmpdir(), 'it-swap-'))
-    const before = process.cwd()
-    const chdir = process.chdir.bind(process)
-    try {
-      writeFileSync(path.join(elsewhere, 'machine.json'), '{"key":"private"}')
-      writeFileSync(path.join(root, 'index.html'), '<p>ok</p>')
-      mkdirSync(path.join(root, 'assets'))
-      writeFileSync(path.join(root, 'assets', 'machine.json'), 'harmless')
-      // Just as the folder is about to be entered, after it was listed and found to be an
-      // ordinary folder, someone swaps it for a link to another folder that has a file of the same name
-      process.chdir = ((to: string) => {
-        if (to === 'assets') {
-          rmSync(path.join(root, 'assets'), { recursive: true })
-          symlinkSync(elsewhere, path.join(root, 'assets'))
-        }
-        chdir(to)
-      }) as typeof process.chdir
-      expect(() => gather({ dir: root })).toThrow(/outside the folder/)
-      // And the program is back where it stood, whatever happened
-      expect(process.cwd()).toBe(before)
-    } finally {
-      process.chdir = chdir
-      chdir(before)
-      rmSync(elsewhere, { recursive: true, force: true })
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test.skipIf(!canLink)('the folder named may itself be a link to a folder, and is published as that folder', () => {
-    const real = mkdtempSync(path.join(os.tmpdir(), 'it-real-'))
-    const holder = mkdtempSync(path.join(os.tmpdir(), 'it-holder-'))
-    try {
-      writeFileSync(path.join(real, 'index.html'), '<p>built</p>')
-      symlinkSync(real, path.join(holder, 'dist'))
-      expect(gather({ dir: path.join(holder, 'dist') }).map((f) => f.entry.path)).toEqual(['index.html'])
-    } finally {
-      rmSync(real, { recursive: true, force: true })
-      rmSync(holder, { recursive: true, force: true })
-    }
-  })
-
-  test('a file that has grown since it was listed is counted by what was read of it, and is read no further than is left of what a page may hold', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'it-grown-'))
-    try {
-      // Listed when it held one byte, and two megabytes by the time it is opened
-      const grown = path.join(root, 'grown.bin')
-      writeFileSync(grown, Buffer.alloc(2 * 1024 * 1024))
-      const small = { bytes: 0 }
-      expect(read(grown, 'grown.bin', 1, small).data?.length).toBe(2 * 1024 * 1024)
-      expect(small.bytes).toBe(2 * 1024 * 1024)
-      // With ten bytes left of what a page may hold, it is refused, having been read no further than that
-      const real = { readSync: fs.readSync, readFileSync: fs.readFileSync }
-      let taken = 0
-      fs.readSync = ((...args: Parameters<typeof fs.readSync>) => {
-        const n = real.readSync(...args)
-        taken += n
-        return n
-      }) as typeof fs.readSync
-      fs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
-        const all = real.readFileSync(...args)
-        if (typeof args[0] === 'number') taken += all.length
-        return all
-      }) as typeof fs.readFileSync
-      syncBuiltinESMExports()
-      try {
-        const nearlyFull = { bytes: LIMITS.versionBytes - 10 }
-        expect(() => read(grown, 'grown.bin', 1, nearlyFull)).toThrow(`at most ${sizeSaid(LIMITS.versionBytes)}`)
-        expect(taken).toBeLessThanOrEqual(11)
-      } finally {
-        Object.assign(fs, real)
-        syncBuiltinESMExports()
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test('a file that grows after it was opened and looked at is read no further than a file may be large', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'it-growing-'))
-    const growing = path.join(root, 'growing.bin')
-    writeFileSync(growing, 'small')
-    const real = { fstatSync: fs.fstatSync, readSync: fs.readSync, readFileSync: fs.readFileSync }
-    let taken = 0
-    // Just after the open file was looked at and found small, whatever is writing it makes it larger than a file may be
-    fs.fstatSync = ((...args: Parameters<typeof fs.fstatSync>) => {
-      const stat = real.fstatSync(...args)
-      const fd = openSync(growing, 'r+')
-      ftruncateSync(fd, LIMITS.fileBytes + 16 * 1024 * 1024)
-      closeSync(fd)
-      return stat
-    }) as typeof fs.fstatSync
-    fs.readSync = ((...args: Parameters<typeof fs.readSync>) => {
-      const n = real.readSync(...args)
-      taken += n
-      return n
-    }) as typeof fs.readSync
-    fs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
-      const all = real.readFileSync(...args)
-      if (typeof args[0] === 'number') taken += all.length
-      return all
-    }) as typeof fs.readFileSync
-    syncBuiltinESMExports()
-    try {
-      expect(() => read(growing, 'growing.bin', 5, { bytes: 0 })).toThrow(`larger than ${sizeSaid(LIMITS.fileBytes)}`)
-      expect(taken).toBeLessThanOrEqual(LIMITS.fileBytes + 1)
-    } finally {
-      Object.assign(fs, real)
-      syncBuiltinESMExports()
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test.skipIf(process.platform === 'win32')(
-    'a file swapped for a pipe after it was listed is refused, and does not hold the command until something writes to the pipe',
-    () => {
-      const root = mkdtempSync(path.join(os.tmpdir(), 'it-pipe-'))
-      const file = path.join(root, 'app.js')
-      writeFileSync(file, 'x')
-      const real = { openSync: fs.openSync }
-      // Just as the file is about to be opened, after it was listed as an ordinary file, it is made a pipe that nothing writes to
-      fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
-        if (args[0] === file) {
-          // Opened as it was before, this would never come back: said here, where a test can still say anything
-          if (typeof args[1] !== 'number' || !(args[1] & fs.constants.O_NONBLOCK)) throw new Error('opened in a way that waits for a pipe to be written to')
-          rmSync(file)
-          execFileSync('mkfifo', [file])
-        }
-        return real.openSync(...args)
-      }) as typeof fs.openSync
-      syncBuiltinESMExports()
-      try {
-        expect(() => read(file, 'app.js', 1, { bytes: 0 })).toThrow('app.js is not an ordinary file.')
-      } finally {
-        Object.assign(fs, real)
-        syncBuiltinESMExports()
-        rmSync(root, { recursive: true, force: true })
-      }
-    },
-  )
-
-  test('a file that is too large is refused before it is read', () => {
-    const big = path.join(dir, 'big.bin')
-    // A sparse file: its size is what counts, and nothing this large is ever loaded
-    const fd = openSync(big, 'w')
-    ftruncateSync(fd, LIMITS.fileBytes + 1024 * 1024)
-    closeSync(fd)
-    try {
-      expect(() => gather({ dir })).toThrow(`larger than ${sizeSaid(LIMITS.fileBytes)}`)
-    } finally {
-      rmSync(big)
-    }
   })
 })
 
@@ -1217,356 +929,6 @@ describe('a file It keeps for this person alone', () => {
       for (const code of ['EINVAL', 'ENOTSUP', 'EISDIR', 'EPERM']) expect([code, flushedAs(code)]).toEqual([code, undefined])
     },
   )
-})
-
-describe('which conversation a command is run in', () => {
-  // The processes above the command hold no agent app, or cannot be seen
-  const unseen = () => []
-  test('Claude Code’s own word for it is believed over what the add-on last noted', () => {
-    // The person has just resumed conversation B; the add-on's note still says A for a moment
-    expect(currentSession({ CLAUDE_CODE_SESSION_ID: 'B', IT_HARNESS: 'claude-code', IT_SESSION: 'A' }, unseen)).toEqual({ harness: 'claude-code', id: 'B' })
-    expect(currentSession({ CLAUDE_CODE_SESSION_ID: 'B' }, unseen)).toEqual({ harness: 'claude-code', id: 'B' })
-    // Where Claude Code says nothing, the add-on's note is what there is
-    expect(currentSession({ IT_HARNESS: 'claude-code', IT_SESSION: 'A' }, unseen)).toEqual({ harness: 'claude-code', id: 'A' })
-  })
-  test('one app’s marks alone are believed without looking at what started the command', () => {
-    const never = () => {
-      throw new Error('the processes above were looked at when only one app had marked the command')
-    }
-    expect(currentSession({ CODEX_THREAD_ID: 'T' }, never)).toEqual({ harness: 'codex', id: 'T' })
-    expect(currentSession({ PI_SESSION_ID: 'P' }, never)).toEqual({ harness: 'pi', id: 'P' })
-    expect(currentSession({ HERMES_SESSION_ID: 'H' }, never)).toEqual({ harness: 'hermes', id: 'H' })
-    expect(currentSession({ IT_HARNESS: 'opencode', IT_SESSION: 'O' }, never)).toEqual({ harness: 'opencode', id: 'O' })
-    // A pair that someone set for an app is believed over that app's own variable
-    expect(currentSession({ IT_HARNESS: 'codex', IT_SESSION: 'said', CODEX_THREAD_ID: 'T' }, never)).toEqual({ harness: 'codex', id: 'said' })
-    expect(currentSession({}, never)).toBeUndefined()
-    // Half a pair is no pair
-    expect(currentSession({ IT_HARNESS: 'pi' }, never)).toBeUndefined()
-  })
-
-  // What each app leaves in the environment of the commands its agent runs. Claude Code is
-  // there twice: with It's add-on, which notes the conversation as a pair, and without it.
-  const marks: Record<string, { app: string; env: (id: string) => Record<string, string> }> = {
-    'Claude Code': { app: 'claude-code', env: (id) => ({ CLAUDE_CODE_SESSION_ID: id, IT_HARNESS: 'claude-code', IT_SESSION: id }) },
-    'Claude Code without the add-on': { app: 'claude-code', env: (id) => ({ CLAUDE_CODE_SESSION_ID: id }) },
-    Codex: { app: 'codex', env: (id) => ({ CODEX_THREAD_ID: id }) },
-    Pi: { app: 'pi', env: (id) => ({ PI_SESSION_ID: id }) },
-    Hermes: { app: 'hermes', env: (id) => ({ HERMES_SESSION_ID: id }) },
-    OpenCode: { app: 'opencode', env: (id) => ({ IT_HARNESS: 'opencode', IT_SESSION: id }) },
-    OpenClaw: { app: 'openclaw', env: (id) => ({ IT_HARNESS: 'openclaw', IT_SESSION: id }) },
-  }
-  // With no pair and nothing seen, the order in which an app's own variable is taken
-  const order = ['codex', 'openclaw', 'hermes', 'opencode', 'pi', 'claude-code']
-  for (const [outer, o] of Object.entries(marks))
-    for (const [inner, i] of Object.entries(marks))
-      if (o.app !== i.app) {
-        // The inner app's marks are put over whatever it inherited from the outer one
-        const env: Record<string, string | undefined> = { ...o.env('the-outer-one'), ...i.env('the-inner-one') }
-        test(`a command run by ${inner}, which was itself started from inside ${outer}, belongs to the inner conversation`, () => {
-          expect(sessionAsked(env, () => [i.app, o.app])).toEqual({ session: { harness: i.app, id: 'the-inner-one' }, unsettled: [] })
-        })
-        test(`when what started it cannot be seen, a command run by ${inner} inside ${outer} goes by the pair, or failing a pair by a fixed order, and every other app that marked it is named`, () => {
-          const present = order.filter(
-            (app) =>
-              env.IT_HARNESS === app ||
-              env[{ codex: 'CODEX_THREAD_ID', pi: 'PI_SESSION_ID', hermes: 'HERMES_SESSION_ID', 'claude-code': 'CLAUDE_CODE_SESSION_ID' }[app] ?? ''],
-          )
-          const chosen = env.IT_HARNESS ?? present[0]!
-          const others = present.filter((app) => app !== chosen)
-          const asked = sessionAsked(env, unseen)!
-          expect(asked.session).toEqual({ harness: chosen, id: chosen === i.app ? 'the-inner-one' : 'the-outer-one' })
-          expect([...asked.unsettled].sort()).toEqual([...others].sort())
-          // Said whenever another app had marked the command, and only then
-          const note = sessionNote(asked, 'This page was given to', 'say so.')
-          if (others.length) expect(note).toContain(`conversation ${asked.session.id}.`)
-          else expect(note).toBeUndefined()
-        })
-      }
-
-  test('what is said to Codex alone is withheld only from another app known to have run the command from inside a Codex conversation', () => {
-    const codex = { CODEX_THREAD_ID: 'the-codex-one' }
-    const both = { ...codex, CLAUDE_CODE_SESSION_ID: 'the-claude-one', IT_HARNESS: 'claude-code', IT_SESSION: 'the-claude-one' }
-    expect(codexMayAsk(sessionAsked(codex, unseen))).toBe(true)
-    // Claude Code started from inside Codex, and seen to be the nearer
-    expect(codexMayAsk(sessionAsked(both, () => ['claude-code', 'codex']))).toBe(false)
-    // Codex started from inside Claude Code, which inherited Claude Code's marks
-    expect(codexMayAsk(sessionAsked(both, () => ['codex', 'claude-code']))).toBe(true)
-    // Neither seen, as in a sandbox that hides what is above: Codex may still have run it
-    expect(codexMayAsk(sessionAsked(both, unseen))).toBe(true)
-    expect(codexMayAsk(sessionAsked({ CLAUDE_CODE_SESSION_ID: 'the-claude-one' }, unseen))).toBe(false)
-    expect(codexMayAsk(sessionAsked({}, unseen))).toBe(false)
-  })
-
-  test('an inner Claude Code conversation keeps its page when it was started from inside Codex and neither can be seen above', () => {
-    const env = { CODEX_THREAD_ID: 'outer-codex', CLAUDE_CODE_SESSION_ID: 'inner-claude', IT_HARNESS: 'claude-code', IT_SESSION: 'inner-claude' }
-    expect(sessionAsked(env, unseen)).toEqual({ session: { harness: 'claude-code', id: 'inner-claude' }, unsettled: ['codex'] })
-    // An inherited pair for OpenCode cannot be told from one OpenCode wrote for this command, and the answer says so
-    expect(sessionAsked({ IT_HARNESS: 'opencode', IT_SESSION: 'outer-opencode', CODEX_THREAD_ID: 'inner-codex' }, unseen)).toEqual({
-      session: { harness: 'opencode', id: 'outer-opencode' },
-      unsettled: ['codex'],
-    })
-    // Naming the conversation by hand settles it wherever nothing can be seen
-    expect(currentSession({ ...env, IT_HARNESS: 'codex', IT_SESSION: 'outer-codex' }, unseen)).toEqual({ harness: 'codex', id: 'outer-codex' })
-  })
-
-  test('with no pair and nothing seen above, another app’s own variable is taken before Claude Code’s, and the answer says it is a choice', () => {
-    for (const [name, harness] of [
-      ['CODEX_THREAD_ID', 'codex'],
-      ['PI_SESSION_ID', 'pi'],
-      ['HERMES_SESSION_ID', 'hermes'],
-    ] as const)
-      expect(sessionAsked({ CLAUDE_CODE_SESSION_ID: 'parent', [name]: 'child' }, unseen)).toEqual({
-        session: { harness, id: 'child' },
-        unsettled: ['claude-code'],
-      })
-    // An agent app above the command that left no mark on it settles nothing either
-    expect(sessionAsked({ CLAUDE_CODE_SESSION_ID: 'parent', CODEX_THREAD_ID: 'child' }, () => ['opencode'])).toEqual({
-      session: { harness: 'codex', id: 'child' },
-      unsettled: ['claude-code'],
-    })
-  })
-
-  test('a pair set by hand for an app that is nowhere above is believed over the app that is, and the answer says the other had marked the command', () => {
-    for (const app of ['pi', 'openclaw', 'a-name-of-their-own'])
-      expect(sessionAsked({ CLAUDE_CODE_SESSION_ID: 'B', IT_HARNESS: app, IT_SESSION: 'P' }, () => ['claude-code'])).toEqual({
-        session: { harness: app, id: 'P' },
-        unsettled: ['claude-code'],
-      })
-    // Claude Code's pair is inherited by whatever is started from inside its conversation, so the app seen above is believed over it
-    expect(
-      sessionAsked({ CLAUDE_CODE_SESSION_ID: 'outer', IT_HARNESS: 'claude-code', IT_SESSION: 'outer', CODEX_THREAD_ID: 'inner' }, () => ['codex']),
-    ).toEqual({
-      session: { harness: 'codex', id: 'inner' },
-      unsettled: [],
-    })
-  })
-
-  test('the note names the conversation chosen and every other app that had marked the command, and there is none when the conversation is known', () => {
-    expect(
-      sessionNote({ session: { harness: 'claude-code', id: 'inner-claude' }, unsettled: ['codex'] }, 'This page was given to', 'publish it again with --take.'),
-    ).toBe(
-      'This page was given to the Claude Code conversation inner-claude. This command also carried the marks of Codex, and which of them ran it could not be told. If that is not the conversation you are in, publish it again with --take.',
-    )
-    expect(sessionNote({ session: { harness: 'pi', id: 'p' }, unsettled: ['codex', 'hermes', 'their-own'] }, 'It was given to', 'say so.')).toContain(
-      'the marks of Codex, Hermes and their-own,',
-    )
-    // A name of the person's own is said as they wrote it, whatever it is
-    expect(sessionNote({ session: { harness: 'constructor', id: 'c' }, unsettled: ['toString'] }, 'It was given to', 'say so.')).toBe(
-      'It was given to the constructor conversation c. This command also carried the marks of toString, and which of them ran it could not be told. If that is not the conversation you are in, say so.',
-    )
-    expect(sessionNote({ session: { harness: 'codex', id: 'T' }, unsettled: [] }, 'It was given to', 'say so.')).toBeUndefined()
-    expect(sessionNote(undefined, 'It was given to', 'say so.')).toBeUndefined()
-  })
-})
-
-describe('the agent apps a command was started from', () => {
-  test('an app is known by its own program, or by the script a runtime was given, and a mention of its name is not the app', () => {
-    const apps = [
-      [['claude', '--output-format', 'stream-json'], 'claude-code'],
-      [['/Users/Chris Work/.local/bin/claude'], 'claude-code'],
-      [['node', '/opt/node/lib/node_modules/@anthropic-ai/claude-code/cli.js'], 'claude-code'],
-      [['node', '--require', '/work/preload.js', '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'], 'claude-code'],
-      [['/opt/node/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex', 'app-server'], 'codex'],
-      [['node', '/opt/node/bin/codex', '-c', 'features.x=true'], 'codex'],
-      [['node', '/work/app/node_modules/.bin/codex', 'app-server'], 'codex'],
-      [['node', '--no-warnings', '/usr/local/bin/pi'], 'pi'],
-      [['bun', 'run', '/home/a/.bun/bin/pi'], 'pi'],
-      [['/home/a/.hermes/venv/bin/python3', '/home/a/.local/bin/hermes'], 'hermes'],
-      [['python3.12', '-X', 'utf8', '/home/a/.local/bin/hermes', 'chat'], 'hermes'],
-      [['C:\\Users\\a\\AppData\\Local\\opencode\\opencode.exe'], 'opencode'],
-      [['/opt/node/bin/node', '/opt/node/lib/node_modules/openclaw/dist/index.js', 'gateway'], 'openclaw'],
-    ] as const
-    for (const [argv, app] of apps) expect([argv.join(' '), agentApp({ argv: [...argv] })]).toEqual([argv.join(' '), app])
-    for (const argv of [
-      ['/bin/bash', '-c', 'codex exec "say hello"'],
-      // A script of someone's own that is called after an app, wherever it is kept
-      ['node', '/work/scripts/codex.js'],
-      ['node', '/work/scripts/codex.mjs'],
-      ['node', '/work/codex'],
-      ['node', '/work/codex/scripts/build.js'],
-      ['/usr/bin/python3', '/home/a/projects/openclaw-task-command-center/command_center.py', 'serve'],
-      // Code written on the command line that mentions a launcher
-      ['node', '-e', 'spawn("/opt/node/bin/codex")', '/opt/node/bin/codex'],
-      ['python3', '-m', 'http.server', '/home/a/.local/bin/hermes'],
-      // What a switch is followed by is not the script
-      ['node', '--require', '/opt/node/bin/codex', '/work/server.js'],
-      ['npm', 'exec', 'it', 'create'],
-      ['/opt/node/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host'],
-      // A program that is in a folder called after an app
-      ['/Users/claude tools/editor'],
-      ['/Users/Chris/claude tools/wrapper'],
-      ['node'],
-      [],
-    ])
-      expect([argv.join(' '), agentApp({ argv })]).toEqual([argv.join(' '), undefined])
-    // A program named after something every object has is still not an app
-    expect(agentApp({ argv: ['constructor'] })).toBeUndefined()
-  })
-
-  test('the nearest app comes first, however many shells and launchers stand in between', () => {
-    // A command run by Codex, which Claude Code's agent started: the shell, Codex, the script that launches it, another shell, Claude Code
-    const table = new Map<number, Proc>([
-      [900, { parent: 800, argv: ['/bin/sh', '-c', 'it create "Plan" --file plan.html'] }],
-      [800, { parent: 700, argv: ['/opt/node/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex', 'exec'] }],
-      [700, { parent: 600, argv: ['node', '/opt/node/bin/codex', 'exec'] }],
-      [600, { parent: 500, argv: ['/bin/bash', '-c', 'codex exec "make a page"'] }],
-      [500, { parent: 400, argv: ['claude'] }],
-      [400, { parent: 1, argv: ['-zsh'] }],
-    ])
-    const look = (pid: number) => table.get(pid)
-    expect(appsFrom(900, look)).toEqual(['codex', 'claude-code'])
-    // The same two the other way round
-    table.set(800, { parent: 700, argv: ['claude', '-p', 'make a page'] })
-    table.set(700, { parent: 600, argv: ['/bin/bash', '-lc', 'claude -p "make a page"'] })
-    table.set(600, { parent: 500, argv: ['codex'] })
-    table.set(500, { parent: 400, argv: ['node', '/opt/node/bin/codex'] })
-    expect(appsFrom(900, look)).toEqual(['claude-code', 'codex'])
-    // And so the conversation is the inner app's, with the very same marks in the environment
-    const env = { CLAUDE_CODE_SESSION_ID: 'claude-1', IT_HARNESS: 'claude-code', IT_SESSION: 'claude-1', CODEX_THREAD_ID: 'codex-1' }
-    expect(currentSession(env, () => appsFrom(900, look))).toEqual({ harness: 'claude-code', id: 'claude-1' })
-  })
-
-  test('a helper of the project’s own that is called after an app, standing between the command and the app that ran it, does not take the page from that app', () => {
-    const table = new Map<number, Proc>([
-      [900, { parent: 800, argv: ['node', '/work/probe.mjs'] }],
-      [800, { parent: 700, argv: ['node', '/work/codex.mjs'] }],
-      [700, { parent: 600, argv: ['claude'] }],
-      [600, { parent: 500, argv: ['/bin/bash', '-c', 'claude'] }],
-      [500, { parent: 1, argv: ['/opt/node/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex'] }],
-    ])
-    const env = { CODEX_THREAD_ID: 'outer-codex', CLAUDE_CODE_SESSION_ID: 'inner-claude', IT_HARNESS: 'claude-code', IT_SESSION: 'inner-claude' }
-    expect(sessionAsked(env, () => appsFrom(900, (pid) => table.get(pid)))).toEqual({ session: { harness: 'claude-code', id: 'inner-claude' }, unsettled: [] })
-  })
-
-  test('the walk ends at the top, at a process that cannot be read, in a ring of processes, and after so many steps', () => {
-    const ring = new Map<number, Proc>([
-      [10, { parent: 11, argv: ['sh'] }],
-      [11, { parent: 10, argv: ['node', '/usr/local/bin/pi'] }],
-    ])
-    expect(appsFrom(10, (pid) => ring.get(pid))).toEqual(['pi'])
-    expect(appsFrom(10, () => undefined)).toEqual([])
-    expect(appsFrom(1, () => ({ parent: 0, argv: ['claude'] }))).toEqual([])
-    // A chain longer than the walk goes: the app at its far end is not reached
-    const long = (pid: number): Proc => (pid === 5 ? { parent: 4, argv: ['codex'] } : { parent: pid - 1, argv: ['sh'] })
-    expect(appsFrom(1000, long)).toEqual([])
-    expect(appsFrom(30, long)).toEqual(['codex'])
-  })
-
-  test('what `ps` prints is read into the same table, where a program in a folder with a space in its name is read whole', () => {
-    const table = psTable(
-      [
-        '    1     0 /sbin/launchd',
-        '  501     1 -zsh',
-        '  600   501 /usr/local/bin/codex',
-        '  612   600 /Users/Chris Work/.local/bin/claude',
-        '  700   612 /bin/zsh',
-        '  701   700 node',
-        '  800   701 /Users/claude tools/editor',
-        '  810   800 /Users/a b/My Tools/node',
-        '',
-      ].join('\n'),
-    )
-    expect(table.get(612)).toEqual({ parent: 600, argv: ['/Users/Chris Work/.local/bin/claude'] })
-    // The words after a runtime say what it runs; the program is taken off the front whole
-    psWords(table, ['  701 node --no-warnings /opt/homebrew/bin/pi chat', '  810 /Users/a b/My Tools/node /Users/a b/bin/pi', '  999 gone'].join('\n'))
-    expect(table.get(701)).toEqual({ parent: 700, argv: ['node', '--no-warnings', '/opt/homebrew/bin/pi', 'chat'] })
-    expect(table.get(810)!.argv).toEqual(['/Users/a b/My Tools/node', '/Users/a', 'b/bin/pi'])
-    // A folder called after an app is not the app, and the app in a folder with a space in its name is found
-    expect(appsFrom(800, (pid) => table.get(pid))).toEqual(['pi', 'claude-code', 'codex'])
-    expect(agentApp(table.get(810)!)).toBeUndefined()
-    // Only words that are themselves a launcher before the space are taken for an app
-    psWords(table, '  701 node /opt/tools/bin/pi tools/run.js')
-    expect(agentApp(table.get(701)!)).toBe('pi')
-  })
-
-  test('a runtime whose script cannot be read from the joined words of `ps` leaves the conversation unsettled, even when an outer app is known', () => {
-    const table = psTable([' 101 1 /opt/homebrew/bin/node', ' 102 101 /bin/zsh', ' 103 102 /opt/homebrew/bin/node', ' 104 103 /bin/sh'].join('\n'))
-    psWords(table, ['101 /opt/homebrew/bin/node /opt/homebrew/bin/claude', '103 /opt/homebrew/bin/node /Volumes/Work Drive/npm/bin/pi --print'].join('\n'))
-    const environment = { IT_HARNESS: 'claude-code', IT_SESSION: 'outer-claude', CLAUDE_CODE_SESSION_ID: 'outer-claude', PI_SESSION_ID: 'inner-pi' }
-    expect(sessionAsked(environment, () => appsFrom(104, (pid) => table.get(pid)))).toEqual({
-      session: { harness: 'claude-code', id: 'outer-claude' },
-      unsettled: ['pi'],
-    })
-    expect(appsFrom(104, (pid) => table.get(pid))).toEqual([])
-    // With the script's actual boundary preserved, the inner app is known.
-    table.set(103, { parent: 102, argv: ['/opt/homebrew/bin/node', '/Volumes/Work Drive/npm/bin/pi', '--print'] })
-    expect(sessionAsked(environment, () => appsFrom(104, (pid) => table.get(pid)))).toEqual({
-      session: { harness: 'pi', id: 'inner-pi' },
-      unsettled: [],
-    })
-  })
-
-  test('a launcher-shaped prefix of a joined script path leaves the conversation unsettled', () => {
-    const table = psTable(['101 1 /opt/node', '102 101 /bin/zsh', '103 102 /opt/node', '104 103 /bin/sh'].join('\n'))
-    psWords(table, '101 /opt/node /opt/bin/pi\n103 /opt/node /Volumes/bin/pi tools/node_modules/@anthropic-ai/claude-code/cli.js')
-    const env = { IT_HARNESS: 'claude-code', IT_SESSION: 'inner-claude', PI_SESSION_ID: 'outer-pi', CLAUDE_CODE_SESSION_ID: 'inner-claude' }
-    expect(sessionAsked(env, () => appsFrom(104, (pid) => table.get(pid)))).toEqual({
-      session: { harness: 'claude-code', id: 'inner-claude' },
-      unsettled: ['pi'],
-    })
-    expect(appsFrom(104, (pid) => table.get(pid))).toEqual([])
-    table.set(103, { parent: 102, argv: ['/opt/node', '/Volumes/bin/pi tools/node_modules/@anthropic-ai/claude-code/cli.js'] })
-    expect(sessionAsked(env, () => appsFrom(104, (pid) => table.get(pid)))).toEqual({ session: { harness: 'claude-code', id: 'inner-claude' }, unsettled: [] })
-  })
-
-  test('paths in launcher arguments keep the page in the inner conversation', () => {
-    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-launcher-arguments-'))
-    const launcher = path.join(folder, 'bin', 'pi').replace(/\\/g, '/')
-    const env = { IT_HARNESS: 'claude-code', IT_SESSION: 'outer-claude', CLAUDE_CODE_SESSION_ID: 'outer-claude', PI_SESSION_ID: 'inner-pi' }
-    const table = () => psTable('101 1 /opt/bin/claude\n102 101 /bin/zsh\n103 102 /opt/node\n104 103 /bin/sh')
-    try {
-      mkdirSync(path.dirname(launcher), { recursive: true })
-      writeFileSync(launcher, 'the installed launcher')
-      for (const args of ['--cwd /tmp/project', '--print inspect /tmp/project', 'inspect /tmp/project', '/tmp/project', 'project/file.ts']) {
-        const processes = table()
-        psWords(processes, `103 /opt/node ${launcher} ${args}`)
-        expect(
-          sessionAsked(env, () => appsFrom(104, (pid) => processes.get(pid))),
-          args,
-        ).toEqual({
-          session: { harness: 'pi', id: 'inner-pi' },
-          unsettled: [],
-        })
-      }
-      // An existing launcher alone cannot settle two file paths that ps prints identically.
-      const split = `${launcher} tools/node_modules/@anthropic-ai/claude-code/cli.js`
-      mkdirSync(path.dirname(split), { recursive: true })
-      writeFileSync(split, 'a different script in a folder whose name contains spaces')
-      const ambiguous = table()
-      psWords(ambiguous, `103 /opt/node ${split}`)
-      expect(appsFrom(104, (pid) => ambiguous.get(pid))).toEqual([])
-    } finally {
-      rmSync(folder, { recursive: true, force: true })
-    }
-  })
-
-  test.skipIf(process.platform === 'win32' || !existsSync('/bin/ps'))(
-    'the real `ps` of this system gives a table that holds this process and what started it',
-    () => {
-      const table = psAbove(process.pid)
-      expect(table.get(process.pid)?.parent).toBe(process.ppid)
-      expect(table.get(process.ppid)?.argv[0]).toEqual(expect.any(String))
-      // This process is a runtime, so its words were asked for, and none of them was put in the place of its program
-      expect(table.get(process.pid)!.argv.length).toBeGreaterThan(0)
-    },
-  )
-
-  test.skipIf(process.platform !== 'linux')('on Linux a process is read from /proc: what started it, and the first words of its command', async () => {
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)', 'a word that is never run'])
-    try {
-      await new Promise((r) => child.once('spawn', r))
-      expect(linuxProc(child.pid!)).toEqual({
-        parent: process.pid,
-        argv: [process.execPath, '-e', 'setTimeout(() => {}, 10000)', 'a word that is never run'],
-      })
-    } finally {
-      child.kill()
-    }
-    expect(linuxProc(process.pid)?.parent).toBe(process.ppid)
-    expect(linuxProc(2 ** 30)).toBeUndefined()
-    // And looking for real never fails, whatever machine the tests run on
-    expect(Array.isArray(agentAppsAbove())).toBe(true)
-  })
 })
 
 describe('the line a person on Windows is given to put It’s folder on their PATH', () => {

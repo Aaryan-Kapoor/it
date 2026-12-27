@@ -46,6 +46,7 @@ import { FUNCTIONS_HASH, functions as functionsText } from './src/functions.gene
 import { backendAt, VERSION } from './src/lib'
 import { asAdmin } from './src/serve/backend'
 import { RELEASE } from './src/serve/config'
+import { startedBy, wholeIs } from './test-native'
 import { bases } from './test-ports'
 import { zsh } from './test-zsh'
 
@@ -224,9 +225,10 @@ const run = (it: string, args: string[], home = folder) => {
     mkdirSync(commands)
     symlinkSync(process.execPath, path.join(commands, 'node'))
   }
-  const child = spawn(process.execPath, [it, ...args], {
+  const child = spawn(...startedBy(args, it), {
     cwd: home,
     env: {
+      ...wholeIs(it),
       PATH: commands,
       HOME: home,
       IT_HOME: home,
@@ -457,7 +459,7 @@ describe.skipIf(!program || windows)('going back to an older It by putting back 
       // The older It is not started on the newer data
       const refused = serve(older, 'refused.log')
       expect(await refused.ended).toBe(1)
-      expect(refused.lines()).toMatch(/could not start: backend_older\n$/)
+      expect(refused.lines()).toMatch(/could not start: backend_older\n\S+ door closed\n$/)
 
       // Nor would its functions fit that data, where it went past what is noted: in a copy of the
       // whole folder, the note is made to say the data is the older It's, and the backend refuses
@@ -646,7 +648,7 @@ describe.skipIf(!program || windows)('going back to an older It by putting back 
         await stopped(tried)
       } else {
         expect(await tried.ended).toBe(1)
-        expect(tried.lines()).toMatch(/could not start: backend_older\n$/)
+        expect(tried.lines()).toMatch(/could not start: backend_older\n\S+ door closed\n$/)
       }
     }
     // A folder whose backend keeps its stored files through a link, or whose database's journal

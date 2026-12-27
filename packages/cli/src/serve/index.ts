@@ -1,16 +1,17 @@
-// It's service: everything that runs on the machine It runs on, as one program. It starts the
-// backend, then the door, then the connector, and stops them in the opposite order. On a machine
-// whose backend is elsewhere it is the connector alone.
+// The whole program's part of It's service (`tend` in `FIRST_WORDS`), which the native one (`it serve`)
+// starts beside the door it keeps. It starts the backend, then the connector, and stops them in the
+// opposite order, and does what only this program can: it sends notifications, draws pictures, and
+// asks Tailscale. On a machine whose backend is elsewhere it is the connector alone.
 import { existsSync, rmSync } from 'node:fs'
-import net from 'node:net'
 import path from 'node:path'
 import { contentPort } from '@it/protocol'
+import { type Channel, type Handle, openChannel } from '../channel'
 import { connectorGone, connectorHeld, runConnector } from '../connector'
 import { eraseDeliveryRecovery } from '../delivery-recovery'
 import { beginRun, endRun, serviceCrashed, serviceNow, step, systemCodeOf } from '../failing'
 import { direct, elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, stallsSaid, tookSaid, why, writePrivate } from '../lib'
+import { conversationsFile } from '../notes'
 import { atUsualPriority } from '../priority'
-import { conversationsFile } from '../publish'
 import { launcherLooked, RESTART_CODE, startsByItself, stopFile, supervised } from '../service'
 import { standalone, sweepOldPrograms } from '../upgrade'
 import {
@@ -30,16 +31,17 @@ import {
   triesBand,
 } from '../usage'
 import { asAdmin, type Backend, endOf, removeCopies, startBackend } from './backend'
-import { backendFolder, noteNetwork, readConfig, type ServiceConfig } from './config'
-import { makeContent, startDoor } from './door'
+import { noteNetwork, noteTailnetName, readConfig, type ServiceConfig } from './config'
+import { backed, doorNow, doorOpened, runs, startedBy } from './door'
 import { KEEP_MS, keepItsFolder } from './kept'
 import { networkCards, onTheInternet, reachable } from './network'
-import { startOffline } from './offline'
+import { startOffline, storedFile } from './offline'
+import { createPush } from './push'
 import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
 import { watchTask } from './task'
 
-/** How often the file by which the service is asked to stop is looked for, which costs next to nothing. */
+/** How often the file by which the service is asked to stop is looked for, and whether the program with the door still runs, which costs next to nothing. */
 const STOP_LOOK_MS = 100
 
 /**
@@ -63,11 +65,19 @@ export async function serve(say: (line: string) => void = (line) => void process
   process.on('SIGINT', hear)
   process.on('SIGTERM', hear)
   // Before anything is started, as whatever this program starts is given the priority it has at that moment
+  if (supervised()) void atUsualPriority(process.ppid)
   if (supervised() && (await atUsualPriority())) say('runs at the usual priority of a program: Windows had started it as background work (priority_raised)')
   // Where the system has no signal to ask with, the service is asked to stop by a file in It's
   // folder, and stops as it does for a signal. One left from before this service began asks nothing.
   rmSync(stopFile(), { force: true })
+  let failed = false
   const asking = setInterval(() => {
+    // The door is the program's that started this one, which ends as this one does. Where that one is gone all the same, this one stops as it does when it is asked to
+    if ((process.ppid !== startedBy || !runs(startedBy)) && !asked.signal.aborted) {
+      say('door: the program that has it is gone; stopping')
+      failed = true
+      hear('SIGTERM')
+    }
     if (!existsSync(stopFile())) return
     // Another program may have it open for a moment, as one that looks into every new file does. The service stops all the same
     try {
@@ -102,7 +112,6 @@ export async function serve(say: (line: string) => void = (line) => void process
   // On Windows the program an update moved aside is removed once it has ended, which it has where this is the program that update put in its place
   const program = process.platform === 'win32' ? standalone() : null
   if (program) sweepOldPrograms(path.dirname(program))
-  let failed = false
   // Counting begins with the service where no command has begun it, so that a service that
   // cannot start is counted as one that could not
   begin()
@@ -204,53 +213,9 @@ interface Cause {
   under: string | null
 }
 
-/** The ports the door listens on: the site's, and the pages'. */
-const doorPorts = (base: number): number[] => [base, contentPort(base)]
-
-/**
- * Whether a port of this machine can be listened on, which is found out by listening on it for
- * a moment. Whatever connects in that moment is ended at once and answered nothing. The look is
- * over when the last connection it was given has ended, so one that was left open would hold
- * the service's start up for as long as whoever made it cared to wait for an answer.
- */
-export function portFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const tried = net.createServer((given) => {
-      given.on('error', () => {})
-      given.destroy()
-    })
-    tried.once('error', (err) => resolve((err as NodeJS.ErrnoException).code !== 'EADDRINUSE'))
-    tried.listen({ port, host: '127.0.0.1' }, () => tried.close(() => resolve(true)))
-  })
-}
-
-/**
- * Refuses to go on where another program has one of the door's ports on this machine. It is
- * looked at before the backend program is started, so that a port that is taken is said at
- * once, and not after the backend has been started and its functions loaded for nothing.
- */
-async function portsFree(config: ServiceConfig): Promise<void> {
-  // Where a service already holds this folder, the ports are its own, and that it is running is what there is to say
-  const holder = readJson<{ pid?: unknown }>(path.join(backendFolder(), 'lock'))?.pid
-  if (typeof holder === 'number' && holder !== process.pid) {
-    try {
-      process.kill(holder, 0)
-      return
-    } catch {}
-  }
-  for (const port of doorPorts(config.port)) {
-    if (!(await portFree(port)))
-      throw new Problem(
-        `Port ${port} is already in use on this machine, so It cannot listen on it.`,
-        'port_taken',
-        'Stop whatever is using it, or choose another first port for It by setting IT_PORT.',
-      )
-  }
-}
-
 /** When this program began to serve, by the clock that only goes forward. */
 let serviceBegan = performance.now()
-/** The backend, then the door, then the connector, and when the connector has stopped, the door and then the backend. Whether it ended as a failure. */
+/** The backend, then the connector, and when the connector has stopped, the backend. Whether it ended as a failure. */
 async function here(
   config: ServiceConfig,
   say: (line: string) => void,
@@ -264,7 +229,9 @@ async function here(
   // How long the service took to come this far, from its own start: what it reads and checks before the backend
   tookSaid(say, 'service_before_backend', serviceBegan)
   let since = performance.now()
-  await portsFree(config)
+  // Looked at before the backend program is started, so that a port that is taken is said at once,
+  // and not after the backend has been started and its functions loaded for nothing
+  await doorOpened(asked.signal)
   tookSaid(say, 'ports_free', since)
   since = performance.now()
   const backend = await startBackend(config, say, asked.signal)
@@ -281,6 +248,7 @@ async function here(
   let stopping = false
   try {
     void backend.ended.then((end) => {
+      backed(false)
       if (asked.signal.aborted || stopping) return
       say(`backend: ended by itself (${endOf(end)}); stopping`)
       failing({ what: 'backend_exited', exit: exitOf(end), under: generation() })
@@ -288,27 +256,27 @@ async function here(
       asked.abort()
     })
     step('door')
-    since = performance.now()
+    backed(true)
     const door = asked.signal.aborted
       ? null
-      : await keptDoor(config, backend, say, asked.signal, () => {
+      : await watchedDoor(config, backend, say, asked.signal, () => {
           failing({ what: 'door', exit: 'none', under: generation() })
           failed = true
           asked.abort()
         })
-    tookSaid(say, 'door_open', since)
     try {
       if (door) {
         step('connector')
         ready()
         say(`service started (pid ${process.pid}); the site is on port ${config.port}`)
       }
-      if (await connector(say, asked.signal, told)) failed = true
+      if (await connector(say, asked.signal, told, false, false, forTheDoor(backend, say))) failed = true
     } finally {
       await door?.stop()
     }
   } finally {
     stopping = true
+    backed(false)
     await backend.stop()
   }
   return failed
@@ -316,32 +284,8 @@ async function here(
 
 /** How often the service looks at whether the network is to be on, and at which addresses this machine has. */
 const LOOK_MS = 1000
-/**
- * How long a door being opened anew for the network is tried for where one of its ports is
- * still held, and how long the door for this machine alone that it falls back to. Both together
- * come to well within the twenty seconds `it network` waits for the service to say how its door
- * stands, with room for the look that finds the setting and for the telling after it.
- */
-const REOPEN_MS = { wanted: 3_000, fallback: 10_000 } as const
-
-/**
- * Opens a door anew, trying again a moment later for as long as `ms` where it could not be
- * because one of its ports is still taken. The door that was closed a moment before may still
- * have its ports, or a program may still be holding a copy of them, and it lets go of them by
- * itself. Any other failure, one that is still there once the time is up, and one met after the
- * service was asked to stop, are given as they are.
- */
-export async function reopening<T>(open: () => Promise<T>, ms: number, stopped: () => boolean, wait = 250): Promise<T> {
-  const until = Date.now() + ms
-  for (;;) {
-    try {
-      return await open()
-    } catch (err) {
-      if ((err as { code?: unknown } | null)?.code !== 'port_taken' || stopped() || Date.now() + wait > until) throw err
-    }
-    await new Promise((resolve) => setTimeout(resolve, wait))
-  }
-}
+/** How long the door is given to do as the settings say, once they have been changed for the site. */
+const FOLLOWS_MS = 5_000
 /** How often the service takes from the backend what it noted for the counts of how It is used. */
 const COLLECT_MS = 20_000
 /** How long the backend is given to say whether something was asked of the network on the site. It is asked again a second later. */
@@ -400,20 +344,6 @@ type Way = 'off' | 'on' | 'tailscale'
 export const unless = <T>(work: Promise<T>, over: Promise<unknown>): Promise<T | undefined> =>
   Promise.race([work.catch(() => undefined), over.then(() => undefined)])
 
-/**
- * Whether the settings are acted on at this look: when they say something other than what was
- * last tried, and when something was asked for on the site, whatever was last tried. A service
- * that was to listen on the network when it started, and could not, has "on" as what was last
- * tried and a door that answers this machine alone, and does not try the same again every
- * second. Someone who then chooses "on" on the site, with whatever stood in the way gone, is
- * asking for it to be tried: left to the settings, which say what they said before, the door
- * stayed shut and the answer was that it could not listen.
- */
-export const opensAnew = (
-  settings: { network: boolean; tailnet: boolean; internet?: boolean },
-  tried: { network: boolean; tailnet: boolean; internet?: boolean },
-  asked: boolean,
-): boolean => asked || settings.network !== tried.network || settings.tailnet !== tried.tailnet || (settings.internet === true) !== (tried.internet === true)
 /** How long a backend that goes on refusing everything said is told only how the door stands, before it is told everything again. */
 const SHORT_MS = 600_000
 /** How many times in a row a backend has to refuse everything said before that is taken for how it is, and not for a moment in which it was busy. */
@@ -598,86 +528,48 @@ export function taker(
 }
 
 /**
- * The door, kept as the settings say it should be for as long as the service runs. `it network
- * on` and `it network off` write the settings, and the service looks there every second: when
- * what they say has changed, the door is closed and opened anew, on every address this machine
- * has or on this machine alone, with nothing else of the service stopped. The backend is told
- * how the door stands, and at which addresses another device reaches it, when the door opens
- * and whenever either changes: a machine's addresses change as it moves between networks. It
- * is told in the same word whether It starts by itself here and whether usage counts are being
- * sent, and told again within a second or two of either changing.
- *
- * Where the door cannot listen on the network, it is opened for this machine alone, and that is
- * said: the site goes on working where the person is. `lost` is called if it cannot be opened
- * at all, which ends the service as a failure.
- *
- * The content package is made once, here, and given to every door that is opened. It is what
- * remembers each page that is being shown, so a page that is open stays shown, at the address
- * it has, when the door is closed and opened anew. It is closed when the service ends: after
- * the last door, through which it was asked, and before the backend program is stopped.
+ * What the door asks of this program over the connector's channel (`channel.ts`), since only this
+ * one can do it: sending a notification, and removing what else is kept here of a person whose
+ * pages have all been deleted. Each is answered once it is done, and asked again where it failed.
  */
-async function keptDoor(
+function forTheDoor(backend: Backend, say: (line: string) => void): Handle {
+  const push = createPush({ backendSite: backend.site, refused: (code) => say(`a notification was refused (${code})`) })
+  const erased = erasing(say)
+  return async (req, text) => {
+    const body = JSON.parse(text || '{}') as { method: string; path: string; authorization: string; body: string; person: string }
+    if (req.method === 'POST' && req.url === '/erased') return [200, erased(body.person) ?? { ok: true }]
+    if (req.method !== 'POST' || req.url !== '/push') return [404, { error: 'no such thing' }]
+    const headers = { authorization: body.authorization, 'content-type': 'application/json' }
+    const asked = new Request(new URL(body.path, backend.site), { method: body.method, headers, ...(body.method === 'POST' ? { body: body.body } : {}) })
+    const answer = await push.answer(asked, { address: '127.0.0.1' })
+    return [200, { status: answer.status, body: await answer.json() }]
+  }
+}
+
+/**
+ * The door, watched for as long as the service runs. `it network on` and `it network off` write the
+ * settings, which the door follows by itself within a second. The backend is told how the door
+ * stands, and at which addresses another device reaches it, when the service starts and whenever
+ * either changes: a machine's addresses change as it moves between networks. It is told in the same
+ * word whether It starts by itself here and whether usage counts are being sent, and told again
+ * within a second or two of either changing.
+ *
+ * Where the door cannot listen on the network, it answers this machine alone, and that is said: the
+ * site goes on working where the person is. `lost` is called where the program that has the door is
+ * gone, which ends the service as a failure.
+ */
+async function watchedDoor(
   config: ServiceConfig,
   backend: Backend,
   say: (line: string) => void,
   signal: AbortSignal,
   lost: () => void,
 ): Promise<{ stop(): Promise<void> } | null> {
-  const erased = erasing(say)
-  const content = makeContent(config, backend, say, erased)
-  /** The name the door answers at over https through Tailscale, as the settings last said it, or none. */
-  let https = config.https
-  /**
-   * Opens the door as asked, or for this machine alone where it cannot listen on the network.
-   * Opened anew (`again`), where the door before it was just closed, a port that is still held
-   * is waited for a moment before that is taken as the answer.
-   */
-  const open = async (network: boolean, tailnet: boolean, internet: boolean, again = false) => {
-    // What is said of a door that was just opened goes by the addresses the machine has at that moment
-    networkCards(0)
-    const only = network && tailnet
-    const wide = network && !only && internet
-    const secure = https === undefined ? { https: undefined } : { https }
-    const opened = (asked: ServiceConfig, ms: number) =>
-      again
-        ? reopening(
-            () => startDoor(asked, backend, say, { content, erased }),
-            ms,
-            () => stopped,
-          )
-        : startDoor(asked, backend, say, { content, erased })
-    try {
-      return {
-        door: await opened({ ...config, network, tailnet: only, internet: wide, ...secure }, network ? REOPEN_MS.wanted : REOPEN_MS.fallback),
-        network,
-        tailnet: only,
-        internet: wide,
-        ...secure,
-      }
-    } catch (err) {
-      if (!network) throw err
-      say(`door: could not listen on the network (${why(err)}); it answers this machine only`)
-      return {
-        door: await opened({ ...config, network: false, tailnet: false, internet: false, ...secure }, REOPEN_MS.fallback),
-        network: false,
-        tailnet: false,
-        internet: false,
-        ...secure,
-      }
-    }
+  let door = doorNow()
+  if (!door) {
+    lost()
+    return null
   }
-  let now: Awaited<ReturnType<typeof open>>
-  try {
-    now = await open(config.network, config.tailnet === true, config.internet === true)
-  } catch (err) {
-    // No door was opened to ask anything of it
-    await content.close().catch(() => {})
-    throw err
-  }
-  /** What the settings last said, which is what was last tried. */
-  let wanted = config.network
-  let wantedTailnet = config.network && config.tailnet === true
-  let wantedInternet = config.network && !wantedTailnet && config.internet === true
   const report = teller(
     (said) => asAdmin(backend, 'network:report', said),
     backend.behind !== undefined,
@@ -685,7 +577,7 @@ async function keptDoor(
     () => stopped,
     say,
   )
-  const tell = () => report(standsAs(now, wanted, config.port))
+  const tell = () => report(standsAs(door!, door!.asked.network, config.port))
   /** Whether it has been said that the backend could not be told. Said once, until it has been told again. */
   let untold = false
   const telling = () =>
@@ -743,7 +635,7 @@ async function keptDoor(
       const at = mine?.at
       // A door that is being stopped changes nothing more: what was taken stays with the backend, as taken, for the service that starts next
       if (stopped || (to !== 'off' && to !== 'on' && to !== 'tailscale') || typeof at !== 'number') return undefined
-      if (to === 'tailscale' && tailnetAddresses().length === 0) {
+      if (to === 'tailscale' && tailnetAddresses(networkCards(0)).length === 0) {
         await fromBackend('network:answer', { asked: at, to, ok: false, why: 'no_tailnet' })
         return undefined
       }
@@ -756,79 +648,46 @@ async function keptDoor(
       return undefined
     }
   }
+  /** Whether the door has acted on what the settings say now. */
+  const followed = () => {
+    const [said, door] = [readConfig(), doorNow()]
+    const [tailnet, internet] = [said?.network === true && said.tailnet === true, said?.network === true && said.tailnet !== true && said.internet === true]
+    return !said || !door || (door.asked.network === said.network && door.asked.tailnet === tailnet && door.asked.internet === internet)
+  }
   const look = async () => {
     if (looking || stopped) return
     looking = true
     try {
       const taken = await asked()
+      for (const until = Date.now() + FOLLOWS_MS; taken && !stopped && !followed() && Date.now() < until; )
+        await new Promise((resolve) => setTimeout(resolve, 100))
       if (stopped) return
-      // Settings that cannot be read just now say nothing, and the door stays as it is
-      let said: boolean | undefined
-      let saidTailnet = false
-      let saidInternet = false
-      let saidHttps = https
-      try {
-        const kept = readConfig()
-        said = kept?.network
-        saidTailnet = kept?.network === true && kept.tailnet === true
-        saidInternet = kept?.network === true && !saidTailnet && kept.internet === true
-        if (kept) saidHttps = kept.https
-      } catch {}
-      // The name It answers at over https is part of how the door was opened, and it is opened anew for that alone
-      if (saidHttps !== https) {
-        https = saidHttps
-        say(https ? 'door: answers its tailnet over https too, through Tailscale' : 'door: answers over https no more')
-        await now.door.stop()
-        now = await open(now.network, now.tailnet, now.internet, true)
-      }
-      if (
-        said !== undefined &&
-        opensAnew(
-          { network: said, tailnet: saidTailnet, internet: saidInternet },
-          { network: wanted, tailnet: wantedTailnet, internet: wantedInternet },
-          taken !== undefined,
-        )
-      ) {
-        wanted = said
-        wantedTailnet = saidTailnet
-        wantedInternet = saidInternet
-        // Whom the door answers is part of how it was opened, so it is opened anew for that too
-        if (said !== now.network || saidTailnet !== now.tailnet || saidInternet !== now.internet) {
-          await now.door.stop()
-          now = await open(said, saidTailnet, saidInternet, true)
-        }
-      }
-      // On for the network the machine is on, the door listens where the machine's private addresses are now
-      await now.door.refresh()
+      const was = door
+      door = doorNow()
+      // What is said of a door that was just opened in another way goes by the addresses the machine has at that moment
+      if (JSON.stringify(door) !== JSON.stringify(was)) networkCards(0)
+      // Not there just now, as while the door is opened anew at a port that something else has taken: it says so when it is
+      if (!door?.open) return
+      // The door answers to the name this machine has on its tailnet, which only Tailscale knows
+      if (door.network && tailnetAddresses(networkCards()).length > 0) noteTailnetName(tailnetName())
       if (taken !== undefined) {
         // Asked to listen on the network, and it could not: the setting is put back, as `it network on`
         // puts it back, so that the same is not tried each time the service starts, and that is the answer
-        const stands = taken.to === 'off' ? !now.network : now.network && now.tailnet === (taken.to === 'tailscale')
-        if (!stands && taken.to !== 'off') {
-          noteNetwork(false)
-          wanted = false
-          wantedTailnet = false
-          wantedInternet = false
-        }
+        const stands = taken.to === 'off' ? !door.network : door.network && door.tailnet === (taken.to === 'tailscale')
+        if (!stands && taken.to !== 'off') noteNetwork(false)
         // Where the backend cannot be told, the asking stays with it as taken, and the next look goes on with it and says this again
         await fromBackend('network:answer', { asked: taken.at, to: taken.to, ok: stands, ...(stands ? {} : { why: 'cannot_listen' }) })
       }
-      // Waited for only until the door is stopped, as everything else a look asks of the
-      // backend is: a telling may take a minute to be given up, and the shorter one after it
-      // another, and the door would stay open for all of that
+      // Waited for only until the service stops, as everything else a look asks of the backend is: a
+      // telling may take a minute to be given up, and the shorter one after it another
       await unless(telling(), halted)
-    } catch (err) {
-      // A door that the service was asked to stop while it was being opened anew is no failure of the service's
-      if (!stopped) {
-        say(`door: could not be opened again (${why(err)}); stopping`)
-        lost()
-      }
-      stopped = true
+    } catch {
+      // Settings that cannot be read or written just now are looked at again a second later
     } finally {
       looking = false
     }
   }
-  // The service may be asked to stop before startup has returned this door's stop method.
+  // The service may be asked to stop before this has returned.
   // How the door stands is told before the service says it has started, so that the site and
   // `it network` say how it really stands from then on: how long that took is written down where it is long
   const telling0 = performance.now()
@@ -836,8 +695,6 @@ async function keptDoor(
   tookSaid(say, 'door_first_told', telling0)
   if (stopped) {
     signal.removeEventListener('abort', askedToStop)
-    await now.door.stop().catch(() => {})
-    await content.close().catch(() => {})
     return null
   }
   const timer = setInterval(() => void look(), LOOK_MS)
@@ -874,7 +731,7 @@ async function keptDoor(
           displays: countBand(holds.displays),
           machines: countBand(holds.machines),
           conversations: countBand(holds.conversations),
-          network: !now.network ? 'off' : now.tailnet ? 'tailscale' : 'lan',
+          network: !door?.network ? 'off' : door.tailnet ? 'tailscale' : 'lan',
           background: startsByItself(),
           push: holds.push === true,
           age: ageBand(sinceBegun() ?? 0),
@@ -890,7 +747,7 @@ async function keptDoor(
   void collect()
   // The pictures of pages a still copy cannot draw, drawn on this machine with no network (offline.ts)
   const offline = startOffline({
-    read: (prefix, file, most) => content.read(prefix, file, most),
+    read: storedFile,
     ask: (name, args) => asAdmin(backend, name, args, ASKED_MS),
     say,
   })
@@ -901,11 +758,7 @@ async function keptDoor(
       askedToStop()
       clearInterval(timer)
       clearInterval(collector)
-      // A door that is being opened anew at this moment is waited for, and then closed
       while (looking) await new Promise((resolve) => setTimeout(resolve, 20))
-      await now.door.stop().catch(() => {})
-      // With the last door closed, nothing more is asked of the content package
-      await content.close().catch(() => {})
     },
   }
 }
@@ -957,6 +810,9 @@ const HELD_SAID_MS = 30 * 60_000
  * not start again until the machine next starts or the person next signs in (`../service`).
  * Ended as a failure, it would be started again every few seconds, to find the same each time,
  * for as long as the machine was on.
+ *
+ * `also` answers what the door asks of this program, over the connector's channel, whether or not a
+ * connector runs: the site and the notifications of an It go on where this machine is none of its own.
  */
 export async function connector(
   say: (line: string) => void,
@@ -964,6 +820,7 @@ export async function connector(
   heard: () => NodeJS.Signals,
   relaunchWhenFree = false,
   alone = false,
+  also?: Handle,
 ): Promise<boolean> {
   // A stop asked for before the pause began, while a failure was being reported say, ends it at once
   const pause = (ms: number) =>
@@ -977,6 +834,21 @@ export async function connector(
       const timer = setTimeout(done, ms)
       asked.addEventListener('abort', done)
     })
+  /** Where the door asks this program something, while no connector runs that answers it beside its own. */
+  let meanwhile: Channel | undefined
+  const rest = async (ms: number) => {
+    if (also)
+      meanwhile ??= await openChannel(
+        also,
+        () => {},
+        () => {},
+      ).catch(() => undefined)
+    await pause(ms)
+  }
+  const noLonger = () => {
+    meanwhile?.close()
+    meanwhile = undefined
+  }
   /** The identity the connector last ran as, and stopped by itself as. */
   let ended: string | undefined
   /** How many times in a row it was looked whether another connector holds this folder, and when that one does was last said. */
@@ -991,12 +863,12 @@ export async function connector(
       finishErasingNotes()
     } catch (err) {
       say(`connector: erased conversation notes could not be removed (${why(err)}); trying again`)
-      await pause(30_000)
+      await rest(30_000)
       continue
     }
     const id = readJson<Machine>(machineFile())?.id
     if (!id || id === ended) {
-      await pause(1000)
+      await rest(1000)
       continue
     }
     if (heldTimes > 0) {
@@ -1024,7 +896,8 @@ export async function connector(
     }, 250)
     try {
       try {
-        notOurs = await runConnector(say)
+        noLonger()
+        notOurs = await runConnector(say, undefined, also)
       } finally {
         // A connector can write its old notes as it stops, whether it returns or throws.
         // Keep cleanup pending until every note is gone, before another connector starts.
@@ -1059,7 +932,7 @@ export async function connector(
         )
         if (!(err instanceof Problem)) await serviceCrashed(err, under)
       }
-      await pause(30_000)
+      await (err instanceof Problem && err.code === 'already_running' ? pause(30_000) : rest(30_000))
       continue
     } finally {
       running = false
@@ -1072,5 +945,6 @@ export async function connector(
     if (alone && notOurs) return false
     ended = id
   }
+  noLonger()
   return false
 }

@@ -1,17 +1,15 @@
-import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import net from 'node:net'
 import { chromium, firefox } from 'playwright'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import * as lib from './src/lib'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { type Arrival, type DoorParts, makeDoor, startDoor } from '../it/tests/door'
 import { doorKey, type ServiceConfig } from './src/serve/config'
-import { type Arrival, type Door, type DoorParts, makeDoor, startDoor } from './src/serve/door'
 import { bases } from './test-ports'
 
 const ports = bases(18400, 10)
 const config: ServiceConfig = { port: 0, network: false, instanceSecret: 'fixture', sessionSecret: 'fixture', adminKey: 'fixture' }
-const content = { close: async () => {} } as DoorParts['content']
-let door: Door
+const content = {} as DoorParts['content']
+let door: ReturnType<typeof makeDoor>
 let backend: net.Server
 const sockets = new Set<net.Socket>()
 let origin: string
@@ -19,18 +17,20 @@ let upstream: string
 let clock: number
 let revoked: boolean
 let slow: boolean
+let held: Promise<void> | undefined
 let stalled: boolean
 let cancelled: boolean
 let broken: boolean
 let deletionsBroken: boolean
 const deletionCursors: (string | null)[] = []
 let actionCalls: number
+let state: string
 let tokens: number
 let batches: number
 const calls: string[] = []
 const pause = () => new Promise((resolve) => setTimeout(resolve, 10))
-const until = async (condition: () => boolean) => {
-  for (let n = 0; !condition(); n++) {
+const until = async (condition: () => boolean | Promise<boolean>) => {
+  for (let n = 0; !(await condition()); n++) {
     if (n > 500) throw new Error('The expected event did not happen.')
     await pause()
   }
@@ -51,8 +51,6 @@ const link = async () => {
   return (await response.json()).download as string
 }
 
-const underBun = 'Bun' in globalThis
-const hasBun = underBun || spawnSync('bun', ['--version'], { stdio: 'ignore' }).status === 0
 /**
  * What the site does to download the records, run by the page itself when it is opened with
  * `?download` in its address: it asks for a link, and follows it as a download. A test begins a
@@ -68,8 +66,9 @@ const DOWNLOAD = `if (new URLSearchParams(location.search).has('download'))
     link.click()
   })
 `
-async function browserDoor(runtime: 'Node' | 'Bun') {
-  const parts = {
+const browserDoor = () =>
+  startDoor(config, { site: upstream, api: upstream } as never, () => {}, {
+    content,
     site: {
       'index.html': {
         type: 'text/html',
@@ -77,62 +76,20 @@ async function browserDoor(runtime: 'Node' | 'Bun') {
       },
       'download.js': { type: 'text/javascript', bytes: Buffer.from(DOWNLOAD).toString('base64') },
     },
-  }
-  if (runtime === 'Node') return startDoor(config, { site: upstream, api: upstream } as never, () => {}, { ...parts, content })
-  const child = spawn(
-    'bun',
-    [
-      '--eval',
-      `import { startDoor } from ${JSON.stringify(new URL('./src/serve/door.ts', import.meta.url).href)};
-      const door = await startDoor(${JSON.stringify(config)}, ${JSON.stringify({ site: upstream, api: upstream })}, () => {}, {
-        ...${JSON.stringify(parts)}, content: { close: async () => {} }
-      });
-      const stop = () => void door.stop().then(() => process.exit(0), () => process.exit(1));
-      process.stdin.on('end', stop).on('close', stop).resume();
-      process.on('SIGTERM', stop);
-      process.stdout.write('ready\\n');`,
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  )
-  let output = ''
-  let error = ''
-  child.stdout.on('data', (bytes: Buffer) => {
-    output += bytes.toString()
   })
-  child.stderr.on('data', (bytes: Buffer) => {
-    error = (error + bytes.toString()).slice(-2000)
-  })
-  child.on('error', (failure) => {
-    error = failure.message
-  })
-  const exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
-  const stop = async () => {
-    child.stdin.end()
-    const timer = setTimeout(() => child.kill('SIGKILL'), 5_000)
-    await exited.finally(() => clearTimeout(timer))
-  }
-  try {
-    await until(() => output.includes('ready\n') || Boolean(error) || child.exitCode !== null)
-    if (!output.includes('ready\n')) throw new Error(`The Bun door did not start: ${error}`)
-  } catch (error) {
-    await stop()
-    throw error
-  }
-  return { stop }
-}
 
 beforeEach(async () => {
   config.port = await ports.next()
   origin = `http://127.0.0.1:${config.port}`
   clock = Date.now()
+  state = '{"step":2}'
   revoked = slow = stalled = cancelled = false
   actionCalls = tokens = 0
+  held = undefined
   batches = 3
   broken = deletionsBroken = false
   deletionCursors.length = 0
   calls.length = 0
-  // A raw TCP backend also observes disconnects under Bun, whose node:http compatibility
-  // layer does not report the close of a request after its body has been consumed.
   backend = net.createServer((socket) => {
     sockets.add(socket)
     socket.on('error', () => {})
@@ -165,7 +122,7 @@ beforeEach(async () => {
         return answer({ token: id, session: id, user: 'person', role: id === 'screen' ? 'screen' : 'owner' })
       }
       expect(request.headers.cookie).toBeUndefined()
-      expect(request.headers.authorization).toBe('Bearer owner')
+      expect(request.headers.authorization).toMatch(/^Bearer (owner|other-\d)$/)
       expect(body.format).toBe('json')
       const name = body.path as string
       calls.push(name)
@@ -189,7 +146,7 @@ beforeEach(async () => {
           value = { machines: [{ name: 'Laptop', revoked: true }], next: null }
           break
         case 'account:exportPage':
-          value = { slug: 'plan', state: '{"step":2}', versions: [] }
+          value = { slug: 'plan', state, versions: [] }
           break
         case 'account:exportActions': {
           actionCalls++
@@ -206,6 +163,7 @@ beforeEach(async () => {
             actions: Array.from({ length: 100 }, (_, i) => ({ name: 'pick', payload: JSON.stringify({ n: n * 100 + i, text: 'x'.repeat(1024) }) })),
             next: n + 1 < batches ? String(n + 1) : null,
           }
+          if (held) return void held.then(() => answer({ status: 'success', value }))
           break
         }
         case 'account:exportDeletions':
@@ -278,20 +236,27 @@ describe('streamed record downloads', () => {
     expect((await prepare()).status).toBe(200)
   })
 
-  test('the first bytes arrive before any history is read, no more than one batch is kept, and every record reaches valid JSON', async () => {
+  test('eight downloads of the records can wait or run at once, each of a session of its own', async () => {
+    const each = (n: number) => prepare({ cookie: `other-${n}` }, `other-${n}`)
+    for (let n = 1; n <= 8; n++) expect([n, (await each(n)).status]).toEqual([n, 200])
+    expect((await each(9)).status).toBe(429)
+    clock += 60_001
+    expect((await each(9)).status).toBe(200)
+  })
+
+  test('the first bytes arrive before any history is read, and every record reaches valid JSON', async () => {
+    let read = () => {}
+    held = new Promise((resolve) => (read = resolve))
     const response = await door.answer(arrival(await link()))
     expect(response.headers.get('content-disposition')).toBe('attachment; filename="it-export-2027-01-15.json"')
     expect(response.headers.get('cache-control')).toBe('no-store')
     const reader = response.body!.getReader()
     let text = new TextDecoder().decode((await reader.read()).value)
     expect(text).toContain('exportedAt')
-    expect(actionCalls).toBe(0)
-    for (let i = 0; i < 20; i++) text += new TextDecoder().decode((await reader.read()).value)
-    expect(actionCalls).toBe(1)
-    await pause()
-    expect(actionCalls).toBe(1)
     // A download longer than a token's lifetime renews the original session without changing owners.
     clock += 300_000
+    await door.time()
+    read()
     for (;;) {
       const next = await reader.read()
       if (next.done) break
@@ -319,6 +284,31 @@ describe('streamed record downloads', () => {
     ])
   })
 
+  test('a page’s state that goes nearly 2,000 deep is in the download as it is', async () => {
+    state = `${'{"a":['.repeat(990)}1${']}'.repeat(990)}`
+    const response = await door.answer(arrival(await link()))
+    const said = await response.text()
+    expect([said.includes(`"state":${state}`), said.trimEnd().endsWith('"complete": true\n}')]).toEqual([true, true])
+  })
+
+  test('a download that is not taken reads no more history than is on its way, however much there is', async () => {
+    // Forty times what a connection holds
+    batches = 400
+    const response = await door.answer(arrival(await link()))
+    const reader = response.body!.getReader()
+    await reader.read()
+    let read = -1
+    await until(async () => {
+      const before = read
+      read = actionCalls
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return before === read
+    })
+    expect(read).toBeGreaterThan(0)
+    expect(read).toBeLessThan(batches / 2)
+    await reader.cancel()
+  })
+
   test('revocation or a failed batch breaks the response without a completion marker', async () => {
     const response = await door.answer(arrival(await link()))
     const reader = response.body!.getReader()
@@ -331,7 +321,6 @@ describe('streamed record downloads', () => {
       (error: unknown) => error,
     )
     expect(error).toBeInstanceOf(Error)
-    expect(error).toMatchObject({ status: 409 })
     expect(new TextDecoder().decode(first.value)).not.toContain('"complete"')
   })
 
@@ -347,66 +336,16 @@ describe('streamed record downloads', () => {
     await drain
     await until(() => cancelled)
     slow = false
+    // What was cancelled holds nothing back, and what takes its place is the one there is for this session
     expect((await prepare()).status).toBe(200)
+    expect((await prepare()).status).toBe(429)
   })
 
-  test.each(['fails', 'finishes'])('a cancelled query that later %s cannot release a replacement export', async (outcome) => {
-    let entered!: () => void
-    const querying = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    let finish!: (response: Response) => void
-    let fail!: (error: Error) => void
-    const query = new Promise<Response>((resolve, reject) => {
-      finish = resolve
-      fail = reject
-    })
-    const direct = lib.direct
-    const request = vi.spyOn(lib, 'direct').mockImplementation((url, options) => {
-      if (JSON.parse(String(options?.body ?? '{}')).path === 'account:exportMachines') {
-        entered()
-        return query
-      }
-      return direct(url, options)
-    })
-    try {
-      const response = await door.answer(arrival(await link()))
-      const reader = response.body!.getReader()
-      await reader.read()
-      const pending = reader.read()
-      await querying
-      await reader.cancel()
-      expect((await pending).done).toBe(true)
-      const replacement = await link()
-
-      // Let the old pull settle only after the replacement owns this session.
-      if (outcome === 'fails') fail(new Error('The cancelled query failed.'))
-      else finish(Response.json({ status: 'success', value: { machines: [], next: null } }))
-      expect((await prepare()).status).toBe(429)
-
-      // Cancelling the replacement still releases its own slot.
-      const next = await door.answer(arrival(replacement))
-      expect(next.status).toBe(200)
-      await next.body!.cancel()
-      expect((await prepare()).status).toBe(200)
-    } finally {
-      finish(Response.json({ status: 'success', value: { machines: [], next: null } }))
-      request.mockRestore()
-    }
-  })
-
-  // Playwright runs under Node, including when the door runs under Bun. Its browser
-  // driver stalls under Bun on Windows; a child door still exercises Bun's HTTP path.
-  for (const [runtime, browserType] of [
-    ['Node', chromium],
-    ['Node', firefox],
-    ['Bun', chromium],
-    ['Bun', firefox],
-  ] as const) {
-    test.skipIf(underBun || (runtime === 'Bun' && !hasBun) || !existsSync(browserType.executablePath()))(
-      `${browserType.name()} downloads through ${runtime} before the last batch, cancels a stalled read, and never completes a broken stream`,
+  for (const browserType of [chromium, firefox]) {
+    test.skipIf(!existsSync(browserType.executablePath()))(
+      `${browserType.name()} downloads before the last batch, cancels a stalled read, and never completes a broken stream`,
       async () => {
-        const running = await browserDoor(runtime)
+        const running = await browserDoor()
         let browser: Awaited<ReturnType<typeof browserType.launch>> | undefined
         try {
           browser = await browserType.launch({ headless: true })
