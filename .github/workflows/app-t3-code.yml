@@ -93,8 +93,10 @@ jobs:
         os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
         version: [latest, nightly]
         exclude:
-          - { os: macos-latest, version: nightly }
-          - { os: windows-latest, version: nightly }
+          - os: macos-latest
+            version: nightly
+          - os: windows-latest
+            version: nightly
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -118,4 +120,4 @@ jobs:
           IT_T3_ROOT: ${{ runner.temp }}
           IT_PORT: 6300
         # Started on Windows as OpenCode's run is there, so that It's database hears Ctrl-C and stops
-        run: ${{ matrix.os == 'windows-latest' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/t3-code.mjs --version ${{ matrix.version }}
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/t3-code.mjs --version ${{ matrix.version }}

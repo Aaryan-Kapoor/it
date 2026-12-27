@@ -399,6 +399,13 @@ function cleanUp() {
     if (serve && serve.exitCode === null && serve.signalCode === null) {
       stillUp = !(await stopProgram(serve, 90_000, { it: true }))
       check('It stops when it is asked to', !stillUp, stillUp ? `It (process ${serve.pid}) is still running on ${itHome}` : '')
+      // On Windows It's database stops on Ctrl-C alone, and is ended by force where it does not hear it
+      if (windows) {
+        const forced = readFileSync(path.join(logs, 'serve.log'), 'utf8').match(
+          /^.* backend: (?:did not stop when asked|could not be asked to stop|may not have been asked to stop)\b.*$/gm,
+        )
+        check('and its database stopped by Ctrl-C each time, and was not ended by force', !forced, forced?.join('\n'))
+      }
     }
     // T3 Code's launcher passes the signal on to T3 Code's own program, which is waited for too
     const program = noted()?.pid

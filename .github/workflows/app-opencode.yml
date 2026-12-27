@@ -158,5 +158,7 @@ jobs:
         run: for n in 1 2 3; do npx playwright install chromium --only-shell && exit 0; sleep 20; done; exit 1
       - name: OpenCode loads It's add-on, and a click comes back as a turn
         env:
+          PACKAGE: '@opencode/cli@latest'
           IT_OC_ROOT: ${{ runner.temp }}
-        run: node e2e/apps/opencode.mjs --package '@opencode/cli@latest'
+        # The same line as above, which every run of an app's script here is held to
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/opencode.mjs --package "$PACKAGE"
