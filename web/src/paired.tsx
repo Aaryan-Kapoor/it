@@ -44,19 +44,35 @@ export function goesAlong(along: Paired['along'] | undefined, me: string | undef
   return `${said} ${along.browsers.length === 1 ? 'This browser is that one.' : 'This browser is one of them.'}`
 }
 
-/** What the person is told before every paired browser but the one being read on is ended. */
-function endingOthers(paired: Paired[]): string {
-  const others = paired.filter((s) => !s.mine)
-  const machines = new Set(others.flatMap((s) => s.along.machines)).size
-  const me = paired.find((s) => s.mine)?.id
-  const said = [
-    `The ${some(others.length, 'paired browser', 'paired browsers')} besides this one ${others.length === 1 ? 'is' : 'are'} signed out at once, and each has to be paired again before it can be used.`,
+/** What the person is told before a paired browser is ended. Null, where it is not among them any more. */
+function ending(id: string, paired: Paired[] | undefined): (string | false)[] | null {
+  const s = paired?.find((p) => p.id === id)
+  if (!s) return null
+  return [
+    s.mine
+      ? 'This browser is signed out, and has to be paired again before it can be used.'
+      : 'That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
+    // What Forget, which asks nearly the same of a display, takes away as well
+    s.displays.length > 1
+      ? 'Its displays stay in the list, under their names, until you forget them.'
+      : s.displays.length === 1 && 'Its display stays in the list, under its name, until you forget it.',
+    goesAlong(s.along, paired?.find((p) => p.mine)?.id),
   ]
-  if (machines) said.push(`${some(machines, 'machine', 'machines')} that came from them ${machines === 1 ? 'is' : 'are'} ended with them.`)
-  // This browser was paired with a code from a machine that one of the others added, and so came
-  // from that one. Ending every other browser never ends the one it is asked from
-  if (me !== undefined && others.some((s) => s.along.browsers.includes(me))) said.push('This browser came from one of them, and stays paired.')
-  return said.join(' ')
+}
+
+/** What the person is told before every paired browser but the one being read on is ended. Null, where there is no other any more. */
+function endingOthers(paired: Paired[] | undefined): (string | false)[] | null {
+  const others = paired?.filter((s) => !s.mine) ?? []
+  if (!others.length) return null
+  const machines = new Set(others.flatMap((s) => s.along.machines)).size
+  const me = paired?.find((s) => s.mine)?.id
+  return [
+    `The ${some(others.length, 'paired browser', 'paired browsers')} besides this one ${others.length === 1 ? 'is' : 'are'} signed out at once, and each has to be paired again before it can be used.`,
+    machines > 0 && `${some(machines, 'machine', 'machines')} that came from them ${machines === 1 ? 'is' : 'are'} ended with them.`,
+    // This browser was paired with a code from a machine that one of the others added, and so came
+    // from that one. Ending every other browser never ends the one it is asked from
+    me !== undefined && others.some((s) => s.along.browsers.includes(me)) && 'This browser came from one of them, and stays paired.',
+  ]
 }
 
 /** A paired browser by the displays it is, or null for one that is none. */
@@ -80,10 +96,9 @@ export function PairedBrowsers() {
   const paired = useQuery(api.sessions.list, {}) as Paired[] | undefined
   const convex = useConvex()
   const now = useNow()
-  const [ask, asking] = useAsk()
+  const [ask, asking] = useAsk(paired)
   if (paired === undefined) return null
   const others = paired.filter((s) => !s.mine).length
-  const me = paired.find((s) => s.mine)?.id
   return (
     <section>
       <header className="section-head">
@@ -97,7 +112,7 @@ export function PairedBrowsers() {
             onClick={() =>
               void ask({
                 title: 'End all others?',
-                said: endingOthers(paired),
+                said: endingOthers,
                 act: 'End all others',
                 danger: true,
                 now: { what: 'every other pairing', was: 'ended', take: (asker) => askNow(convex, api.sessions.endOthers, {}, asker) },
@@ -130,21 +145,11 @@ export function PairedBrowsers() {
                 className="link danger"
                 aria-label={s.mine ? 'End this browser' : `End ${browserName(s) ?? `the browser paired ${ago(s.pairedAt, now)}, which is no display`}`}
                 onClick={() => {
-                  const said = [
-                    s.mine
-                      ? 'This browser is signed out, and has to be paired again before it can be used.'
-                      : 'That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
-                    // What Forget, which asks nearly the same of a display, takes away as well
-                    s.displays.length > 1
-                      ? 'Its displays stay in the list, under their names, until you forget them.'
-                      : s.displays.length === 1 && 'Its display stays in the list, under its name, until you forget it.',
-                    goesAlong(s.along, me),
-                  ]
                   const called = browserName(s)
                   const title = s.mine ? 'End this browser’s pairing?' : called ? `End “${called}”?` : 'End this paired browser?'
                   void ask({
                     title,
-                    said: said.filter(Boolean).join(' '),
+                    said: (now) => ending(s.id, now),
                     act: 'End',
                     danger: true,
                     now: {
@@ -176,27 +181,24 @@ interface Revocable {
 }
 
 /** What the person is told before a machine is revoked: what ends at once, what goes with it, and how it is used again, each command in backticks. */
-function revoking(m: Revocable): string {
+function revoking(m: Revocable): (string | false)[] {
   const { browsers = 0, mine = false, machines = 0 } = m.descendants ?? {}
-  const said = ['Its agents can ask nothing more of It from this moment, though an upload already begun may still finish.']
-  const along = cameFromIt(browsers, machines)
-  if (along) said.push(along)
-  if (m.runsIt) {
-    if (browsers) said.push(`This is the machine It runs on, so that is every browser you have paired${mine ? ', this one too' : ''}.`)
-    said.push(
-      'To use It again, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser.',
-    )
-  } else {
-    if (mine) said.push(browsers === 1 ? 'This browser is that one.' : 'This browser is one of them.')
-    said.push('To use it again, run `it logout` on it and add it again with “Add a machine”.')
-  }
-  return said.join(' ')
+  return [
+    'Its agents can ask nothing more of It from this moment, though an upload already begun may still finish.',
+    cameFromIt(browsers, machines),
+    m.runsIt
+      ? browsers > 0 && `This is the machine It runs on, so that is every browser you have paired${mine ? ', this one too' : ''}.`
+      : mine && (browsers === 1 ? 'This browser is that one.' : 'This browser is one of them.'),
+    m.runsIt
+      ? 'To use It again, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser.'
+      : 'To use it again, run `it logout` on it and add it again with “Add a machine”.',
+  ]
 }
 
 /** The Revoke button of a machine on the Machines page. It says, before the person confirms, how many paired browsers and machines go with the machine. */
 export function RevokeMachine({ m }: { m: Revocable }) {
   const convex = useConvex()
-  const [ask, asking] = useAsk()
+  const [ask, asking] = useAsk(m)
   return (
     <>
       <button
@@ -206,7 +208,7 @@ export function RevokeMachine({ m }: { m: Revocable }) {
         onClick={() =>
           void ask({
             title: `Revoke “${theirs(m.name)}”?`,
-            said: withCode(revoking(m)),
+            said: (now) => revoking(now).map((sentence) => sentence && withCode(sentence)),
             act: 'Revoke',
             danger: true,
             now: {

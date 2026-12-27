@@ -38,6 +38,7 @@ const OURS = new Set([
   'dialog.tsx Copyable title',
   'dialog.tsx Copyable words',
   'dialog.tsx Dialog title',
+  'dialog.tsx useAsk sentence',
   'grid.tsx PagesGrid f.name',
   'grid.tsx PagesGrid s.name',
   'notifications.tsx Own s.text',

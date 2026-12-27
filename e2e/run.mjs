@@ -127,11 +127,18 @@ function check(name, ok, detail = '') {
 const section = (title) => console.log(`\n${title}`)
 /**
  * Answers the site's own question before a step that cannot be taken back, as the person does,
- * with the button named for the step, and gives back what it said: its title and its words.
+ * with the button named for the step, and gives back what it said: its title and its words. Where
+ * it is to `name` something that was only just let in, that is waited for before it is answered.
  */
-async function answerAsked(page, act) {
+async function answerAsked(page, act, { name } = {}) {
   const box = page.locator('.modal-panel.asking')
   await box.waitFor({ timeout: 15_000 })
+  // What it said is given back either way, so that the check that follows says what was missing
+  if (name)
+    await box
+      .filter({ hasText: name })
+      .waitFor({ timeout: 20_000 })
+      .catch(() => {})
   const said = `${await box.locator('.modal-title').innerText()} ${await box.locator('.modal-lede').innerText()}`
   await box.locator('.modal-actions').getByRole('button', { name: act, exact: true }).click()
   return said
@@ -4948,7 +4955,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     JSON.stringify(itsRow),
   )
   await unseen.getByRole('button', { name: 'End' }).click()
-  const saidBeforeEnding = await answerAsked(page, 'End')
+  const saidBeforeEnding = await answerAsked(page, 'End', { name: '1 paired browser and 1 machine came from it' })
   check(
     'the owner ends it there, and from that moment its cookie earns no token and the token it holds is refused',
     (await until(async () => (await tokenWith(byScript.cookie)).status === 401)) &&
@@ -5273,7 +5280,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // Each of its two tabs learns that the pairing has ended, and the run asks as the site does until it has
   nowNotPaired(lateOne, 'the display of a browser with two tabs open was forgotten', { asks: 10 })
   await itsRowThere.getByRole('button', { name: 'Forget' }).click()
-  const saidBeforeForgetting = await answerAsked(page, 'Forget')
+  const saidBeforeForgetting = await answerAsked(page, 'Forget', { name: '1 paired browser came from it' })
   const forgotten = {
     theScreenItPaired: await until(async () => ((await tokenWith(pairedByIt.cookie)).status === 401 ? 401 : undefined), 20_000),
     theBrowser: await until(async () => ((await sessionOf(tabTwo)).status === 401 ? 401 : undefined), 20_000),

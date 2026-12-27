@@ -49,6 +49,41 @@ test('a question asked from the bar over a page is drawn in the body, over the w
   expect(document.activeElement).toBe(wake)
 })
 
+test('the buttons of a question stay where they are as its words come to take another line, and it begins in its own place the next time', async () => {
+  let say!: (words: string[]) => void
+  let ask!: () => void
+  function Said() {
+    const [words, set] = useState(['One.'])
+    const [asks, asking] = useAsk(words)
+    say = set
+    ask = () => void asks({ title: 'End?', said: (now) => now, act: 'End' })
+    return asking
+  }
+  // Laid out as a wide screen does it: the box hangs 100 px from the top, and each sentence takes a line of 20 px
+  const laid = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.modal-panel')) return 100 + (Number.parseFloat(this.style.marginTop) || 0)
+    return this.matches('.modal-actions') ? 50 + 20 * document.querySelectorAll('.modal-lede span').length : 0
+  })
+  const at = () => {
+    const [box, foot] = ['.modal-panel', '.modal-actions'].map((of) => document.querySelector<HTMLElement>(of)!.offsetTop)
+    return { box, buttons: box! + foot! }
+  }
+  await inABar(createElement(Said))
+  await act(async () => ask())
+  expect(at()).toEqual({ box: 100, buttons: 170 })
+  await act(async () => say(['One.', 'Two.', 'Three.']))
+  expect(at()).toEqual({ box: 60, buttons: 170 })
+  await act(async () => say(['One.', 'Two.']))
+  expect(at()).toEqual({ box: 80, buttons: 170 })
+  // Never past the top of the window, where its title could not be read
+  await act(async () => say(Array(9).fill('More.')))
+  expect(at().box).toBe(8)
+  // Another question asked in its place hangs where every one does
+  await act(async () => ask())
+  expect(at().box).toBe(100)
+  laid.mockRestore()
+})
+
 /** A dialog with something in it. */
 const drawnDialog = (title: string, onClose: () => void, what: ReactNode) => createElement(Dialog, { title, onClose } as Parameters<typeof Dialog>[0], what)
 const Tour = ({ onClose }: { onClose: () => void }) => drawnDialog('The tour', onClose, createElement('p', null, 'Welcome'))
