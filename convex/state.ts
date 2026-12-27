@@ -239,17 +239,18 @@ interface Rows {
 
 /**
  * The records of what a page keeps under the names a change is about. A few names are looked up
- * one by one, so that a page that changes one value reads that value alone. Many are not: all
+ * each by itself, so that a page that changes one value reads that value alone. Many are not: all
  * the page keeps is read at once, which is one read of the database however many names there are.
+ *
+ * The few are asked for together. The backend program does one thing at a time with its database,
+ * and answers what is asked for together in groups. Asked for one after another, each would wait
+ * behind whatever else the program does there, and hundreds of them for longer than it lets a
+ * function take.
  */
 async function rowsUnder(ctx: MutationCtx, at: Standing, names: string[], whole = names.length > LIMITS.storeKeysAtOnce): Promise<Rows> {
   const under = new Map<string, Row>()
-  if (whole) for (const row of await keptWhole(ctx, at.artifactId, at.from)) under.set(row.key, row)
-  else
-    for (const key of names) {
-      const row = await keptUnder(ctx, at.artifactId, key, at.from)
-      if (row) under.set(key, row)
-    }
+  const rows = whole ? await keptWhole(ctx, at.artifactId, at.from) : await Promise.all(names.map((key) => keptUnder(ctx, at.artifactId, key, at.from)))
+  for (const row of rows) if (row) under.set(row.key, row)
   return { under, whole }
 }
 

@@ -2257,12 +2257,30 @@ const FUNCTION_MOST_S = 5
 const ENGINE_IDLE_S = 30
 
 /**
- * What the program is started with around it: what the service itself has, but for four things.
+ * How many entries of its indexes the backend program removes in one go, of those that point at
+ * versions replaced more than four minutes ago. Each go ends with a write to the disk, which takes
+ * most of its time, and whoever reads or writes anything meanwhile waits until the go is over. Left
+ * to itself the program makes four goes of 128, and so takes several times as long to be through.
+ */
+const ENTRIES_AT_ONCE = 1024
+
+/**
+ * How many lookups that one function asks for together the backend program answers in one group.
+ * A group is answered twenty lookups at a time, without going back to the function between them.
+ * Between two groups the function waits behind whatever else the program does with its database,
+ * which while it clears its indexes is a tenth of a second and more. Left to itself a group is 16,
+ * so that a page that writes the most it may in one go, 500 values, waits so some thirty times.
+ */
+const LOOKUPS_IN_A_GROUP = 512
+
+/**
+ * What the program is started with around it: what the service itself has, but for six things.
  * Nothing in it names a proxy. The program asks nothing off this machine: it asks itself for
  * its own keys, to check a token with, and it asks the door with what it has signed, and told
  * of a proxy it would send both there. It says how long earlier versions are kept, and the
- * notes of the jobs that have run. It says how long a function may run. And it says how long an
- * engine with nothing to run is kept.
+ * notes of the jobs that have run. It says how long a function may run. It says how long an
+ * engine with nothing to run is kept. It says how much of its indexes is cleared at once. And it
+ * says how many lookups are answered in one group.
  */
 const surroundings = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all|no)_proxy$/i.test(name))),
@@ -2270,6 +2288,9 @@ const surroundings = (): NodeJS.ProcessEnv => ({
   SCHEDULED_JOB_RETENTION: String(EARLIER_KEPT_S),
   DATABASE_UDF_USER_TIMEOUT_SECONDS: String(FUNCTION_MOST_S),
   ISOLATE_IDLE_TIMEOUT_SECONDS: String(ENGINE_IDLE_S),
+  INDEX_RETENTION_DELETE_CHUNK: String(ENTRIES_AT_ONCE),
+  INDEX_RETENTION_DELETE_PARALLEL: '1',
+  MAX_SYSCALL_BATCH_SIZE: String(LOOKUPS_IN_A_GROUP),
 })
 
 function launch(file: string, config: ServiceConfig): Child {

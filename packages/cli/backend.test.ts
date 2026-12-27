@@ -4519,7 +4519,7 @@ describe('the backend program, as it is started', () => {
   )
 
   test.skipIf(!program || windows)(
-    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, to give a function five seconds, and to let go of an engine that has had nothing to run for half a minute',
+    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, to give a function five seconds, to let go of an engine that has had nothing to run for half a minute, to clear its indexes a thousand entries at once, and to answer the lookups asked for together in one group',
     async () => {
       const config = makeConfig()
       const around = path.join(scratch, 'around')
@@ -4532,6 +4532,9 @@ describe('the backend program, as it is started', () => {
         expect(given).toContain('SCHEDULED_JOB_RETENTION=3600')
         expect(given).toContain('DATABASE_UDF_USER_TIMEOUT_SECONDS=5')
         expect(given).toContain('ISOLATE_IDLE_TIMEOUT_SECONDS=30')
+        expect(given).toContain('INDEX_RETENTION_DELETE_CHUNK=1024')
+        expect(given).toContain('INDEX_RETENTION_DELETE_PARALLEL=1')
+        expect(given).toContain('MAX_SYSCALL_BATCH_SIZE=512')
         // The rest of what the service has around it is the program's too
         expect(given).toContain(`IT_HOME=${folder}`)
         await backend.stop()
