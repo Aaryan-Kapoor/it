@@ -401,6 +401,7 @@ export async function drawStill(address: string, state: SiteToPage, stop: AbortS
     opacity: '0',
     pointerEvents: 'none',
     zIndex: '-1',
+    colorScheme: 'normal',
   })
   const channel = new MessageChannel()
   // Made as a browser makes it over plain http too, where `randomUUID` is not there
