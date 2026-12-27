@@ -1,0 +1,6 @@
+target/
+dist/
+.zig/
+# Written by carry.mjs from the full program's source
+src/carried.rs
+assets/

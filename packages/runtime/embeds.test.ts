@@ -7,7 +7,7 @@
 import { EMBED } from '@it/protocol'
 import { JSDOM } from 'jsdom'
 import { describe, expect, test, vi } from 'vitest'
-import { RUNTIME } from '../content/src/runtime.generated'
+import { RUNTIME } from '../it/tests/assets'
 
 const APP = 'http://app.test'
 const YOUTUBE = 'https://www.youtube.com/embed/aqz-KE-bpKQ'

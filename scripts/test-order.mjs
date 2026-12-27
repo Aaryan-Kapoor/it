@@ -15,33 +15,35 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
  */
 export const SECONDS = {
   'packages/cli/connector.test.ts': [607, 637, 93],
-  'packages/cli/command.test.ts': [417, 475, 67],
   'packages/cli/offline.test.ts': [292, 411, 269],
-  'web/src/callshield.test.ts': [311, 371, 336],
   'packages/cli/backend.test.ts': [382, 361, 112],
+  'web/src/callshield.test.ts': [311, 371, 336],
+  'packages/cli/command.test.ts': [293, 350, 56],
   'packages/cli/serve.test.ts': [179, 153, 212],
-  'packages/cli/setup.test.ts': [11, 39, 185],
+  'packages/cli/setup.test.ts': [41, 26, 138],
   'web/src/press.browser.test.ts': [49, 118, 55],
-  'convex/bulk.test.ts': [77, 83, 1],
+  'packages/it/tests/content.test.ts': [65, 104, 109],
+  'convex/bulk.test.ts': [53, 92, 1],
   'packages/cli/network.test.ts': [72, 61, 1],
-  'packages/content/content.test.ts': [32, 71, 64],
   'web/src/app.test.ts': [47, 59, 50],
   'web/src/mount.test.ts': [51, 57, 58],
-  'packages/cli/restore.test.ts': [28, 49, 1],
+  'packages/it/tests/page.test.ts': [29, 54, 55],
+  'packages/cli/door.test.ts': [23, 48, 48],
+  'packages/cli/wait.test.ts': [48, 48, 28],
   'packages/cli/t3.test.ts': [45, 47, 39],
   'web/src/sitebar.test.ts': [44, 45, 43],
-  'packages/content/seat.test.ts': [32, 45, 30],
-  'packages/content/page.test.ts': [35, 39, 43],
-  'packages/cli/wake.test.ts': [35, 42, 19],
+  'packages/it/tests/seat.test.ts': [32, 45, 30],
+  'packages/cli/functions-load.test.ts': [15, 19, 43],
   'web/src/call.test.ts': [34, 35, 39],
-  'packages/cli/door.test.ts': [26, 30, 37],
   'web/src/mounts.test.ts': [16, 35, 18],
-  'packages/content/links.test.ts': [14, 33, 19],
+  'packages/it/tests/links.test.ts': [14, 33, 19],
+  'packages/cli/restore.test.ts': [33, 26, 1],
   'packages/cli/tour/parts/board.test.ts': [22, 25, 23],
-  'packages/content/fullscreen.test.ts': [14, 24, 16],
-  'packages/content/still.test.ts': [13, 17, 23],
-  'packages/cli/wake-windows.test.ts': [1, 1, 22],
+  'packages/it/tests/fullscreen.test.ts': [14, 24, 16],
+  'packages/it/tests/still.test.ts': [13, 17, 23],
+  'packages/cli/wake.test.ts': [15, 19, 1],
   'convex/backend.test.ts': [17, 17, 17],
+  'packages/cli/keep.test.ts': [7, 9, 14],
   'packages/runtime/runtime.test.ts': [4, 5, 4],
   'convex/workspaces.test.ts': [2, 3, 1],
 }
@@ -106,8 +108,15 @@ export function parts(runs, count, platform = process.platform) {
     part.after += 1.5 * some[0].seconds
   }
   for (const run of ordered.filter((run) => !(run.order > 0))) {
-    // The longer ones have their parts by now. Where every part has one of those it is to be apart from, it goes where it would go anyway
-    const free = all.filter((one) => !one.runs.some(({ file }) => APART[run.file]?.includes(file)))
+    // Not where one is that it is to be apart from, and not into the last part that is left for one that is to be apart from it. Where that leaves none, it goes where it would go anyway
+    const has = (one, files) => one.runs.some(({ file }) => files.includes(file))
+    const free = all.filter(
+      (one) =>
+        !has(one, APART[run.file] ?? []) &&
+        Object.entries(APART).every(
+          ([file, others]) => !others.includes(run.file) || (!has(one, [file]) && all.some((other) => other !== one && !has(other, others))),
+        ),
+    )
     const part = soonest((one) => Math.min(...one.busy) + one.after, free.length ? free : all)
     part.runs.push(run)
     part.busy[part.busy.indexOf(Math.min(...part.busy))] += run.seconds

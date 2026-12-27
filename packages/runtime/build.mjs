@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { assets, pack } from '../it/pack.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // The script is sent to every browser that shows a page, so it says whose it is and under what
@@ -39,9 +40,13 @@ const code = out.outputFiles[0].text
 const version = createHash('sha256').update(code).digest('hex').slice(0, 12)
 mkdirSync(path.join(here, 'dist'), { recursive: true })
 writeFileSync(path.join(here, 'dist/it.js'), code)
-writeFileSync(
-  path.join(here, '../content/src/runtime.generated.ts'),
-  `// Written by packages/runtime/build.mjs. Do not edit.\nexport const RUNTIME_VERSION = ${JSON.stringify(version)}\nexport const RUNTIME = ${JSON.stringify(code)}\nexport const STILL_VERSION = ${JSON.stringify(stillVersion)}\nexport const STILL = ${JSON.stringify(still)}\n`,
+// The program that serves them carries them, each at a path named after what is in it
+pack(
+  [
+    [`runtime.${version}`, code],
+    [`still.${stillVersion}`, still],
+  ].map(([name, text]) => ({ path: `/__it/${name}.js`, type: 'text/javascript; charset=utf-8', bytes: Buffer.from(text) })),
+  path.join(assets, 'scripts'),
 )
 writeFileSync(path.join(here, 'dist/still.js'), still)
 console.log(`still copy ${stillVersion}, ${still.length} bytes`)

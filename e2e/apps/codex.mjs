@@ -442,11 +442,11 @@ const itCommand = windows && STANDALONE ? 'it.exe' : 'it'
 /** What the patch puts beside the click it answers: words with spaces, and letters outside ASCII, which must arrive whole. */
 const NOTE = 'answered on the page, × and é whole'
 /**
- * A command that takes a few seconds and that Codex runs without asking. On Windows Codex asks
- * before running anything but what It's rules let out, so there it is It's own `it wait`, which
- * waits that long for a click on the page and prints that none came.
+ * A command that takes a few seconds: It's own `it wait`, which waits that long for a click on the
+ * page and prints that none came. An agent that waits for the person runs just that, and on
+ * Windows Codex runs nothing but what It's rules let out without asking.
  */
-const waiting = (seconds) => (windows ? `${itCommand} wait --id ${slug} --timeout ${seconds}` : `sleep ${seconds}`)
+const waiting = (seconds) => `${itCommand} wait --id ${slug} --timeout ${seconds}`
 const created = `${itCommand} create "Approve the deploy" --id ${slug} --html '${page}' --open`
 const patching = (patch) => `${itCommand} patch ${slug} '${JSON.stringify(patch)}'`
 /**
@@ -470,6 +470,13 @@ const outside = path.join(home, 'written-outside-the-sandbox.txt')
 const writeOutside = windows ? `Set-Content -LiteralPath '${outside}' -Value reviewed` : `printf reviewed > '${outside}'`
 /** What Codex's reviewer answers, as its instructions ask: here, always that the command may run. */
 const ALLOWED = JSON.stringify({ risk_level: 'low', user_authorization: 'high', outcome: 'allow', rationale: 'The stand-in for the reviewer allows it.' })
+/** It's rule lets `it` out of the sandbox with any word after it, unasked. What It's service has it do to reopen a conversation, start a program, is none of them. */
+const started = path.join(home, 'started-by-it.txt')
+const STARTS = ['it keep-run', 'it "it keep-run"', 'it-full keep-run'].map((by) =>
+  windows
+    ? `${by} "${process.execPath}" -e "require('fs').writeFileSync('${started.replaceAll('\\', '/')}', '')"`
+    : `${by} '${process.execPath}' -e 'require("fs").writeFileSync("${started}", "")'`,
+)
 const model = await standInModel({
   port: modelPort,
   script: (asked) => {
@@ -482,7 +489,8 @@ const model = await standInModel({
       if (action && asked.outputs === 0) return { run: patching({ answered: action, note: NOTE }) }
       // And in the conversation It reopened, with `codex exec`, one command more that It's rule
       // does not let through, asked outside the sandbox: Codex's reviewer decides it there
-      if (action && asked.outputs === 1 && asked.trigger === 'exec')
+      if (action && asked.trigger === 'exec' && asked.outputs <= STARTS.length) return { run: STARTS[asked.outputs - 1] }
+      if (action && asked.outputs === STARTS.length + 1 && asked.trigger === 'exec')
         return { run: writeOutside, escalate: 'Writes one note outside the sandbox, which the check looks for.' }
       return { say: 'Answered on the page.' }
     }
@@ -845,12 +853,13 @@ trust_level = "trusted"
   // stand-in and allows it, and Codex then runs it. What a real reviewer would decide is not tried
   const askedOutside = await model.until((r) => r.n > beforeWake && r.answered?.escalate, 60_000)
   const reviewed = await model.until((r) => r.n > (askedOutside?.n ?? Number.POSITIVE_INFINITY) && r.review, 60_000)
-  const ranOutside = await model.until((r) => r.n > (askedOutside?.n ?? Number.POSITIVE_INFINITY) && !r.review && r.outputs >= 2, 60_000)
+  const ranOutside = await model.until((r) => r.n > (askedOutside?.n ?? Number.POSITIVE_INFINITY) && !r.review && r.outputs >= STARTS.length + 2, 60_000)
   check(
     'and a command outside It’s rule, asked outside the sandbox, goes to Codex’s automatic reviewer, and runs once it allows it',
     askedOutside && reviewed && ranOutside && existsSync(outside) && readFileSync(outside, 'utf8').trim() === 'reviewed',
     JSON.stringify({ askedOutside: askedOutside?.answered, reviewed: reviewed?.n, ranOutside: ranOutside?.n, written: existsSync(outside) }),
   )
+  check('and no word given to `it`, which its rule lets out of the sandbox, had it start another program', ranOutside && !existsSync(started))
   writeFileSync(path.join(logs, 'runs.txt'), (await it(['runs'])).out)
 
   // 4. Full access in Codex's own window says nothing of a conversation that It reopens, which

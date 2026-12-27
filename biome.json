@@ -5,6 +5,7 @@
       "**",
       "!**/node_modules",
       "!**/dist",
+      "!packages/it/target",
       "!**/_generated",
       "!**/*.generated.ts",
       "!e2e/fixtures",

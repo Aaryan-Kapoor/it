@@ -31,6 +31,8 @@ export interface ServiceConfig {
    * and hands each request to the door on this machine. `it https on` sets it up and writes it.
    */
   https?: string
+  /** The name this machine has on its tailnet, as Tailscale last said it: one of those the door answers to, which asks nobody itself. */
+  tailnetName?: string
   /** What the backend program makes its own keys from. */
   instanceSecret: string
   /** What the service shows the backend to load functions into it and to run its internal ones. */
@@ -74,7 +76,7 @@ function kept(): ServiceConfig | null {
     typeof c.network !== 'boolean' ||
     (c.tailnet !== undefined && typeof c.tailnet !== 'boolean') ||
     (c.internet !== undefined && typeof c.internet !== 'boolean') ||
-    (c.https !== undefined && (typeof c.https !== 'string' || !HTTPS_NAME.test(c.https))) ||
+    [c.https, c.tailnetName].some((name) => name !== undefined && (typeof name !== 'string' || !HTTPS_NAME.test(name))) ||
     typeof c.instanceSecret !== 'string' ||
     !/^[0-9a-f]{64}$/.test(c.instanceSecret) ||
     typeof c.adminKey !== 'string' ||
@@ -95,6 +97,7 @@ function kept(): ServiceConfig | null {
     ...(c.tailnet === true ? { tailnet: true } : {}),
     ...(c.internet === true ? { internet: true } : {}),
     ...(typeof c.https === 'string' ? { https: c.https } : {}),
+    ...(typeof c.tailnetName === 'string' ? { tailnetName: c.tailnetName } : {}),
     instanceSecret: c.instanceSecret,
     adminKey: c.adminKey,
     sessionSecret: c.sessionSecret,
@@ -280,15 +283,19 @@ export function noteNetwork(network: boolean, tailnet = false, internet = false)
  * takes, so that what the settings say is a name and nothing else.
  */
 export const HTTPS_NAME = /^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+$/
-/** Writes the name It answers at over https on the tailnet, or that it answers at none. True where there were settings to write it in. */
-export function noteHttps(name: string | undefined): boolean {
+/** Writes one of the names this machine has on its tailnet, or that it has none. True where there were settings to write it in. */
+const noteName = (as: 'https' | 'tailnetName', name: string | undefined): boolean => {
   const config = kept()
-  if (config && config.https !== name) {
-    const { https: _, ...rest } = config
-    writeWhole(settingsFile(), { ...rest, ...(name ? { https: name } : {}) })
+  if (config && config[as] !== name && (name === undefined || HTTPS_NAME.test(name))) {
+    const { [as]: _, ...rest } = config
+    writeWhole(settingsFile(), { ...rest, ...(name ? { [as]: name } : {}) })
   }
   return config !== null
 }
+/** The name It answers at over https on the tailnet, or that it answers at none. */
+export const noteHttps = (name: string | undefined) => noteName('https', name)
+/** The name this machine has there, for the door to answer to. */
+export const noteTailnetName = (name: string | undefined) => noteName('tailnetName', name)
 
 /** Notes what was last loaded into the backend, and which release ran, beside settings that are otherwise left as the file has them. */
 export function noteLoaded(loaded: Pick<ServiceConfig, 'functions' | 'backend'>): void {

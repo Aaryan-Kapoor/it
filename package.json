@@ -8,7 +8,8 @@
     "web"
   ],
   "scripts": {
-    "generate": "node packages/runtime/build.mjs && npm run -s build -w web && node packages/cli/build.mjs",
+    "generate": "npm run -s generate:typescript && node packages/it/build.mjs --here",
+    "generate:typescript": "node packages/cli/build.mjs",
     "typecheck": "node scripts/typecheck.mjs",
     "test": "vitest run",
     "test:hermes": "cd addons/hermes && python3 -m unittest discover -p \"test_*.py\"",

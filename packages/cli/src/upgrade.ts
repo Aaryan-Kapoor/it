@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { INSTALL, newer } from '@it/protocol'
+import { address, itself } from './installation-home'
 import { ask, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
 import { aloneAt, startOf } from './serve/backend'
 
@@ -188,7 +189,7 @@ export function programName(platform: string = process.platform, arch: string = 
 export function standalone(): string | null {
   const script = process.argv[1]
   if (script !== undefined && /\.(m?js|ts)$/.test(script)) return null
-  return process.execPath
+  return address()
 }
 
 /**
@@ -249,7 +250,7 @@ const ASKING = [
  * told to be nothing but the runtime inside it. Where that does not get an answer, the program
  * is started from here.
  */
-export async function saysItIs(program: string, by: string | null = process.platform === 'win32' ? standalone() : null): Promise<string | null> {
+export async function saysItIs(program: string, by: string | null = process.platform === 'win32' && standalone() ? itself() : null): Promise<string | null> {
   const env = { ...process.env, IT_HOME: home() }
   const said = by && (await printedBy(by, ['-e', ASKING, program], { ...env, BUN_BE_BUN: '1', BUN_OPTIONS: '' }, SAYS_MS + 5000))
   return said || printedBy(program, ['--version'], env, SAYS_MS)
@@ -462,6 +463,8 @@ export async function fetchNewer(
         rmSync(recovery, { force: true })
       } else renameSync(fresh, program)
       putLegal()
+      // Asked once more, it puts its native program at its place (`native.ts`), so that whatever starts `it` next starts that
+      await saysItIs(program)
       say(`Installed in ${dir}.`)
       return { from: VERSION, to: is, program }
     })

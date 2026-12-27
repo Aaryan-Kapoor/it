@@ -46,18 +46,28 @@ vi.mock('./src/serve/backend', async (original) => ({
   startBackend: async () => ({ api: 'http://127.0.0.1:1', site: 'http://127.0.0.1:1', adminKey: 'x', stop: async () => {}, ended: new Promise(() => {}) }),
   asAdmin: async () => null,
 }))
-vi.mock('./src/serve/door', () => ({
-  makeContent: (_config: unknown, _backend: unknown, _say: unknown, erased: (person: string) => void) => {
-    stand.erased = erased
-    return { close: async () => {} }
-  },
-  startDoor: async () => ({ stop: async () => {}, refresh: async () => {} }),
+vi.mock('./src/serve/door', async (original) => ({
+  ...(await original<typeof import('./src/serve/door')>()),
+  // As the native program writes it where it has a door open for this machine alone
+  doorNow: () => ({
+    pid: process.pid,
+    port: stand.port,
+    open: true,
+    network: false,
+    tailnet: false,
+    internet: false,
+    asked: { network: false, tailnet: false, internet: false },
+  }),
+  doorOpened: async () => {},
+  runs: () => true,
 }))
 vi.mock('./src/connector', async (original) => ({
   ...(await original<typeof import('./src/connector')>()),
   // A connector that runs until it is told that its machine is not one of It's any more, and
   // on its way out writes down what it had in memory, as the real one does
-  runConnector: async () => {
+  runConnector: async (_say: unknown, _heard: unknown, also: Handle) => {
+    // As the door asks it, over the connector's channel
+    stand.erased = async (person) => void (await also({ method: 'POST', url: '/erased' } as IncomingMessage, JSON.stringify({ person }), () => false))
     stand.connectorRuns++
     stand.loadedNotes.push(existsSync(path.join(process.env.IT_HOME!, 'heard.json')))
     await new Promise<void>((resolve) => {
@@ -70,6 +80,8 @@ vi.mock('./src/connector', async (original) => ({
   },
 }))
 
+import type { IncomingMessage } from 'node:http'
+import type { Handle } from './src/channel'
 import { serve } from './src/serve/index'
 import { stopFile } from './src/service'
 

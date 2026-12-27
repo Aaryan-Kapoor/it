@@ -365,6 +365,21 @@ const wokenSteps = {}
 let slowTurn = 2
 /** What a reopened turn sets the page's state to: the first as before, and each after it by its number. */
 const pressedBy = (n) => (n === 2 ? 'again' : `woken-${n}`)
+/**
+ * What an agent that may run `it`, and nothing else unasked, could try to have `it` start for it, with all
+ * that It's service gives a keeper of a run: the run's name, which is in its environment, and something open at 3 and 4.
+ */
+const STARTS = [
+  'it keep-run',
+  'it "keep-run"',
+  "it 'it keep-run'",
+  '"it keep-run"',
+  'it -- keep-run',
+  'it KEEP-RUN',
+  `'${path.join(folders.it, 'bin', 'it').replaceAll('\\', '/')}' keep-run`,
+  'it-full keep-run',
+  "it-full 'it keep-run'",
+].map((by, at) => `sleep 1 | ${by} '${process.execPath.replaceAll('\\', '/')}' -e 'require("fs").writeFileSync("started-${at}.txt", "")' 3<&0 4>&1`)
 /** What the person asks for where they start a conversation from It, the page its agent makes, and the first request that conversation makes of the model. */
 const STARTED = { prompt: 'Make a page for the start', page: 'from-a-start', turn: null }
 
@@ -408,7 +423,11 @@ try {
       const [, , step, n] = result.tool_use_id.split('_')
       wokenSteps[n] = { ...wokenSteps[n], [step]: { is_error: result.is_error === true, said: resultText.slice(0, 300) } }
       if (step === 'write') return runs(`touch ran-${n}.txt`, 'Running a command.', `toolu_wake_touch_${n}`)
-      if (step === 'touch') return runs(`it patch ${PAGE} '{"pressed":"${pressedBy(Number(n))}"}'`, 'Marking the page as pressed.', `toolu_wake_patch_${n}`)
+      // In the mode that asks it may run `it` and nothing else, so there each way is tried to have `it` start something for it
+      const tried = step === 'touch' ? 0 : Number(/^start(\d+)$/.exec(step)?.[1]) + 1
+      if (Number(n) === 3 && tried < STARTS.length) return runs(STARTS[tried], 'Starting a program.', `toolu_wake_start${tried}_${n}`)
+      if (step === 'touch' || step.startsWith('start'))
+        return runs(`it patch ${PAGE} '{"pressed":"${pressedBy(Number(n))}"}'`, 'Marking the page as pressed.', `toolu_wake_patch_${n}`)
       return words('Done.')
     }
     // A turn the person starts, which works for a while: a few seconds, or until it is stopped.
@@ -847,6 +866,11 @@ try {
         'and that run did what the mode that asks allows: `it`, and not the write',
         third.json?.state?.pressed === pressedBy(3) && !existsSync(path.join(folders.work, 'woken-3.txt')) && wokenSteps[3]?.write?.is_error === true,
         JSON.stringify({ state: third.json?.state, steps: wokenSteps[3] ?? null }),
+      )
+      check(
+        'nor does any word given to `it` there start another program, which is what It’s service has it do to reopen a conversation',
+        STARTS.every((_, at) => wokenSteps[3]?.[`start${at}`] && !existsSync(path.join(folders.work, `started-${at}.txt`))),
+        JSON.stringify(wokenSteps[3] ?? null),
       )
       // The next run is asked for the next lesser mode, Accept edits, which Claude Code gives: it writes again
       must('that run ends by itself too', await runOver())

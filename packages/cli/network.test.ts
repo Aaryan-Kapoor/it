@@ -19,7 +19,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { backendAt } from './src/lib'
 import { asAdmin } from './src/serve/backend'
 import { RELEASE } from './src/serve/config'
-import { isPrivate, listenAt, onTheInternet, publicAddress, publicAddress6, reachable, rentedFrom } from './src/serve/network'
+import { isPrivate, onTheInternet, publicAddress, publicAddress6, reachable, rentedFrom } from './src/serve/network'
+import { startedBy, wholeIs } from './test-native'
 import { bases } from './test-ports'
 
 // ---------- which addresses ----------
@@ -224,7 +225,7 @@ describe('the addresses another device can open the site at', () => {
       'fdff:ffff::1',
       'FD7A:115C:A1E0::1',
       'fe80::1',
-      'fe80::2691:f4ec:5bf2:6b81%enp3s0',
+      'fe80::a1b2:c3d4:e5f6:1%enp3s0',
       'febf:ffff::1',
       '[fd00::20]',
     ]
@@ -247,7 +248,7 @@ describe('the addresses another device can open the site at', () => {
       '255.255.255.255',
       '::ffff:8.8.8.8',
       '2001:db8::1',
-      '2601:cb:8100:701::e43f',
+      '2001:db8:8100:701::43',
       '2a00:1450:4001:80b::200e',
       '::',
       'fc::1',
@@ -262,43 +263,6 @@ describe('the addresses another device can open the site at', () => {
       'not an address',
     ]
     for (const address of far) expect([address, isPrivate(address)]).toEqual([address, false])
-  })
-
-  test('the door listens at each private address the machine has, and at none of the internet’s, with an address of one link written with its link, by name and on Windows by number', () => {
-    const interfaces = {
-      lo: [
-        { address: '127.0.0.1', family: 'IPv4' as const, internal: true },
-        { address: '::1', family: 'IPv6' as const, internal: true },
-      ],
-      enp3s0: [
-        four('10.0.0.74'),
-        six('2601:cb:8100:701:652d:9e8e:4406:dd97'),
-        six('2601:cb:8100:701::e43f'),
-        { ...six('fe80::2691:f4ec:5bf2:6b81'), scopeid: 2 },
-        six('fd12:3456:789a:1::20'),
-      ],
-      eth1: [four('203.0.113.9'), four('192.168.1.20')],
-      tailscale0: [four('100.109.44.60'), six('fd7a:115c:a1e0::cc01:2c98'), { ...six('fe80::424a:f0c4:8342:7d1e'), scopeid: 16 }],
-      // A bridge's own address under IPv4 is listened at, as every address was; the dozens of links to its containers are not
-      docker0: [four('172.17.0.1'), { ...six('fe80::42:acff:fe11:1'), scopeid: 5 }],
-      veth9a8b7c6: [{ ...six('fe80::1c2d:3eff:fe4f:5a6b'), scopeid: 7 }],
-    }
-    expect(listenAt(interfaces, false)).toEqual(
-      [
-        '10.0.0.74',
-        'fe80::2691:f4ec:5bf2:6b81%enp3s0',
-        'fd12:3456:789a:1::20',
-        '192.168.1.20',
-        '100.109.44.60',
-        'fd7a:115c:a1e0::cc01:2c98',
-        'fe80::424a:f0c4:8342:7d1e%tailscale0',
-        '172.17.0.1',
-      ].sort(),
-    )
-    expect(listenAt(interfaces, true)).toContain('fe80::2691:f4ec:5bf2:6b81%2')
-    expect(listenAt(interfaces, true)).not.toContain('fe80::2691:f4ec:5bf2:6b81%enp3s0')
-    // A machine with only the internet's addresses has nowhere to listen but loopback, which the door listens on whatever the network
-    expect(listenAt({ eth0: [four('203.0.113.9'), six('2001:db8::9')] }, false)).toEqual([])
   })
 
   test('what the system lists for this machine gives addresses that are whole, each with the port, and none of them this machine’s own name for itself', () => {
@@ -393,9 +357,10 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
   const children: ChildProcess[] = []
   /** Runs the program for this test's folder, with only what is given here in its environment. */
   const run = (args: string[], env: Record<string, string> = {}) => {
-    const child = spawn(process.execPath, [it, ...args], {
+    const child = spawn(...startedBy(args, it), {
       cwd: folder,
       env: {
+        ...wholeIs(it),
         PATH: path.join(scratch, 'commands'),
         HOME: folder,
         IT_HOME: folder,
@@ -476,7 +441,9 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
    * be in It's way.
    */
   const heldBeside = async () => {
-    const first = listenAt()[0]
+    const first = Object.values(os.networkInterfaces())
+      .flat()
+      .find((a) => a && !a.internal && a.family === 'IPv4' && isPrivate(a.address))?.address
     return process.platform === 'darwin' || !first ? null : listening(port, first)
   }
 
@@ -547,7 +514,7 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
   )
 
   turningItOn(
-    'a service that is running, started by hand, takes each change by itself: its door is opened anew, the command waits for that, and nothing else of the service is stopped',
+    'a service that is running, started by hand, takes each change by itself: its door follows, the command waits for that, and nothing else of the service is stopped',
     async () => {
       const service = await serving()
       expect(await told()).toMatchObject({ on: false, addresses: [] })
@@ -592,20 +559,17 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
       expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200)
       expect((await said(['status'])).answer.network).toEqual({ on: false, addresses: [] })
 
-      // Only the door was closed and opened: the backend program and the connector are the ones that were started
+      // Only what the door listens at was changed: the backend program and the connector are the ones that were started
       expect(
         lines()
           .filter((line) => /^(door|backend: started|connector \S+ started|stopped)/.test(line))
           .map((line) => line.replace(/ \(pid.*$/, '').replace(/^connector.*$/, 'connector started')),
       ).toEqual([
-        'backend: started',
         `door open on port ${port} (the network is off: this machine only)`,
+        'backend: started',
         'connector started',
-        'door closed',
         `door open on port ${port} (the network is on: this machine’s private addresses only)`,
-        'door closed',
         `door open on port ${port} (the network is on: every address this machine has, the internet’s included)`,
-        'door closed',
         `door open on port ${port} (the network is off: this machine only)`,
       ])
       expect(JSON.parse(readFileSync(path.join(folder, 'backend', 'lock'), 'utf8')).program).toBe(backendWas)
@@ -661,7 +625,7 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
     if (lan) expect(await answers(lan, port)).toBe(true)
   }, 120_000)
 
-  test('a page that is being shown stays shown, at the address it has, when the door is closed and opened anew', async ({ skip }) => {
+  test('a page that is being shown stays shown, at the address it has, when the network is turned on and off', async ({ skip }) => {
     await serving()
     const door = `http://127.0.0.1:${port}`
     // A browser is paired as the person's own, through the door as a browser is, and is a display
@@ -699,10 +663,10 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
     }
     expect(await shown()).toEqual([200, true])
 
-    // The door is closed and opened anew. Where the network may not be opened to, that is had by
+    // The door is opened wider and drawn in again. Where the network may not be opened to, that is had by
     // asking for the network while another program holds the site's port beside It's own
-    // address: It closes its door, cannot listen on every address, and opens it for this machine again
-    const doors = () => lines().filter((line) => line.startsWith('door open')).length
+    // address: It cannot listen on every address, and draws in again to this machine
+    const doors = () => lines().filter((line) => /^door(:| open)/.test(line)).length
     if (mayOpen) {
       expect((await said(['network', 'on'])).answer.network).toBe(true)
       expect(await shown()).toEqual([200, true])
@@ -718,7 +682,6 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
       }
       expect(doors()).toBe(2)
     }
-    expect(lines()).toContain('door closed')
     // The showing answers at its address as before, and the ticket it was opened with opens nothing a second time
     expect(await shown()).toEqual([200, true])
     expect((await fetch(`${pages}/open/${ticket}`, { redirect: 'manual' })).status).toBeGreaterThanOrEqual(400)

@@ -1,0 +1,16 @@
+# How each system's program is linked. README.md says where the linkers come from.
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"
+rustflags = ["-Ctarget-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-Ctarget-feature=+crt-static"]
+
+# Rust brings all a static program for musl needs
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-Clink-self-contained=yes"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-Clink-self-contained=yes"]

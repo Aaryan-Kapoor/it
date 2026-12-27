@@ -1,0 +1,60 @@
+[package]
+name = "it"
+# It's own version, as src/carried.rs has it, which a test holds the two to
+version = "0.1.51"
+edition = "2024"
+publish = false
+license-file = "../../LICENSE.md"
+description = "The small native `it` in front of the full one"
+
+[lib]
+name = "it"
+path = "src/lib.rs"
+
+[[bin]]
+name = "it"
+path = "src/main.rs"
+# Its own `main` is C's, which a harness of tests cannot take the place of; it holds nothing to test
+test = false
+
+[features]
+# What only the tests of the door need: a clock they move, the disk calls they stand in for, and a way to leave out one check at a time
+lab = []
+
+[dependencies]
+sha2 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
+# The proof of which machine this is, for a new token: a signature is not made by hand
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_Environment",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+  "Win32_System_IO",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+
+# It is started thousands of times a day and does little each time: a small file is read and mapped
+# sooner. A fault ends a command (`run` in lib.rs), and in the door it ends one caller's connection
+# and nothing else, which takes the unwinding: 0.2 MB, and no time that could be measured.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+incremental = false

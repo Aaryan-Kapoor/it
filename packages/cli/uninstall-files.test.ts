@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -43,6 +44,8 @@ test('uninstall removes the lock a killed command left beside a note of conversa
     writeFileSync(path.join(at, `${lock}.after.0123456789abcdef`), record(ended, 'aaaaaaaaaaaaaaaa'))
     writeFileSync(path.join(at, `${lock}.after.legacy-${'a'.repeat(64)}`), record(ended, 'bbbbbbbbbbbbbbbb'))
     writeFileSync(path.join(at, `${lock}.fedcba9876543210.tmp`), record(ended, 'fedcba9876543210'))
+    writeFileSync(path.join(at, `${lock}.${ended}.fedcba9876543210.tmp`), record(ended, 'cccccccccccccccc'))
+    writeFileSync(path.join(at, `${lock}.after.0123456789abcdef.${ended}.fedcba9876543210.tmp`), record(ended, 'dddddddddddddddd'))
   }
   writeFileSync(path.join(at, 'opencode-unclaimed.json'), '{}')
   expect(removeInstallationFiles(at, false)).toEqual([])
@@ -70,6 +73,18 @@ test('uninstall leaves the claims beside a note lock while a running command is 
     'conversations.json.lock.after.0123456789abcdef',
     'conversations.json.lock.after.aaaaaaaaaaaaaaaa',
   ])
+})
+
+test('takes away a copy of a record that a command ended before it could put in place, by either name one goes by, and leaves one that is being written', () => {
+  const at = folder()
+  markInstallation(at)
+  const ended = spawnSync(process.execPath, ['-e', '']).pid!
+  const mark = () => randomBytes(8).toString('hex')
+  const names = ['machine.json', 'token.json', 'conversations.json'].flatMap((record) => [`${record}.${ended}.${mark()}.tmp`, `${record}.${ended}.tmp`])
+  const written = `machine.json.${process.pid}.${mark()}.tmp`
+  const unknown = `their.json.${ended}.${mark()}.tmp`
+  for (const name of [...names, written, unknown]) writeFileSync(path.join(at, name), '{}')
+  expect(removeInstallationFiles(at, false).sort()).toEqual([written, unknown].sort())
 })
 
 test('the protection page distinguishes whole subfolder removal from unknown top-level files', () => {
@@ -145,6 +160,12 @@ test('every name used with inHome in the CLI has an uninstall rule', () => {
     calls.filter((call) => ts.isIdentifier(call.expression) && call.expression.text === 'inHome').flatMap((call) => strings(call.arguments[0]!)),
   )
   for (const name of ['setup.lock', 'enrol.lock', 'addons/setup.lock']) expect(names).toContain(name)
+  // And those the native program names there
+  const native = path.join(import.meta.dirname, '../it/src')
+  for (const file of readdirSync(native).filter((name) => name.endsWith('.rs')))
+    for (const [, name, constant] of readFileSync(path.join(native, file), 'utf8').matchAll(/home\.(?:file|json)\("([^"]+)"\)|: &str = "([\w-]+\.json)"/g))
+      names.add((name ?? constant)!)
+  expect(names).toContain('publication-pending')
   const recognised = [INSTALLATION_FILE, ...ROOT_FILES, ...ROOT_FOLDERS, ...ROOT_LOCKS]
   for (const name of names) expect(recognised, `${name} needs an uninstall rule`).toContain(name.split(/[\\/]/)[0]!)
 })

@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { afterAll, describe, expect, test } from 'vitest'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -31,6 +32,8 @@ const steps = (id) => {
 /** Which of a job's steps is the first to hold a piece of text, or -1. */
 const stepWith = (id, text) => steps(id).findIndex((step) => step.includes(text))
 const GATE = 'ok'
+/** What runs `npm run generate`, with the native program an earlier run built where that is the same. */
+const GENERATE = './.github/actions/generate'
 const waitsFor = /^ {4}needs: \[(.*)\]$/m
   .exec(jobs[GATE].join('\n'))[1]
   .split(',')
@@ -102,7 +105,16 @@ describe('what the workflow is trusted with', () => {
   test('every action is pinned to a commit, no checkout keeps its credentials, and the token can only read', () => {
     const uses = lines.filter((line) => /^\s*-?\s*uses:/.test(line))
     expect(uses.length).toBeGreaterThan(0)
-    for (const line of uses) expect(line, line.trim()).toMatch(/uses: [\w./-]+@[0-9a-f]{40} # v\d/)
+    const action = readFileSync(path.join(root, GENERATE, 'action.yml'), 'utf8')
+    for (const line of [...uses.filter((line) => !line.endsWith(`uses: ${GENERATE}`)), ...action.split('\n').filter((line) => /uses:/.test(line))])
+      expect(line, line.trim()).toMatch(/uses: [\w./-]+@[0-9a-f]{40} # v\d/)
+    // `npm run generate` in its two parts, with what is kept of the second put back in between
+    expect(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.generate).toBe(
+      'npm run -s generate:typescript && node packages/it/build.mjs --here',
+    )
+    expect(action.replace(/\s+/g, ' ')).toMatch(
+      /- run: npm run generate:typescript .* packages\/it\/build\.mjs --key.* actions\/cache@.* - run: node packages\/it\/build\.mjs --here/,
+    )
     const checkouts = lines.flatMap((line, i) => (/uses: actions\/checkout@/.test(line) ? [lines.slice(i, i + 4).join('\n')] : []))
     for (const checkout of checkouts) expect(checkout).toMatch(/persist-credentials: false/)
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n\n/m)
@@ -162,7 +174,7 @@ const MUST_RUN = [
   ['programs', '"$program" serve'],
   ['programs-smoke', 'node e2e/windows-json.mjs', 'Windows'],
   ['programs-smoke', 'packages/cli/child.test.ts', 'Windows'],
-  ['programs-smoke', 'packages/cli/wake-windows.test.ts', 'Windows'],
+  ['programs-smoke', 'packages/cli/keep.test.ts', 'Windows'],
   ['e2e', 'node e2e/https.mjs'],
 ]
 
@@ -176,7 +188,7 @@ describe('what the jobs are held to running', () => {
 
   test('the unit tests come by the backend program before they run, on every system, so that the tests that start it are not skipped', () => {
     const first = stepWith('test', 'packages/cli/dist/it.mjs setup')
-    const built = stepWith('test', 'npm run generate')
+    const built = stepWith('test', GENERATE)
     const tests = stepWith('test', 'run: npm test')
     expect(built).toBeGreaterThan(-1)
     expect(first).toBeGreaterThan(built)
@@ -229,25 +241,23 @@ describe('what the jobs are held to running', () => {
     expect(step).not.toMatch(/runner\.os|matrix\.os/)
     expect(step).not.toMatch(/continue-on-error/)
     // The tests themselves say which browsers they are: the two that are installed
-    const pages = readFileSync(path.join(root, 'packages', 'content', 'page.test.ts'), 'utf8')
+    const pages = readFileSync(path.join(root, 'packages/it/tests/page.test.ts'), 'utf8')
     expect(pages).toMatch(/import \{[^}]*\bchromium\b[^}]*\bfirefox\b[^}]*\} from 'playwright'/)
     expect(pages).not.toMatch(/\bwebkit\b/)
   })
 
-  test('the door’s tests, the service’s, the content service’s, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
-    const DOOR = 'bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000'
-    const EXPORTS = 'bun test ./packages/cli/export.test.ts --timeout 30000'
-    const CONTENT = 'npm run test:bun -w @it/content'
+  test('the service’s tests, those of notifications, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
+    const DIRECT = 'bun test ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000'
     // On Linux in a job of their own, with the service's, and with the Hermes add-on's own in Python. Each is
     // a step of its own, run whatever became of the one before it, and none is allowed to fail
     const said = (step) => /^ {8}run: (.+)$/m.exec(step)?.[1]
     const own = steps('beside').filter((step) => /^(bun test|npm run test:)/.test(said(step) ?? ''))
-    expect(own.map(said)).toEqual([DOOR, EXPORTS, 'bun test ./packages/cli/serve.test.ts', CONTENT, 'npm run test:hermes'])
+    expect(own.map(said)).toEqual([DIRECT, 'bun test ./packages/cli/serve.test.ts', 'npm run test:hermes'])
     for (const step of own) expect(step).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m)
     expect(jobs.beside).toContain('    runs-on: ubuntu-latest')
     expect(jobs.beside.join('\n')).not.toMatch(/continue-on-error|^ {4}(if|needs):/m)
     // The backend program and both browsers are come by first, as they are for the unit tests, so that no test skips itself
-    const first = stepWith('beside', DOOR)
+    const first = stepWith('beside', DIRECT)
     for (const text of [
       'packages/cli/dist/it.mjs setup --none --no-service',
       'npx playwright install --with-deps chromium firefox',
@@ -258,11 +268,9 @@ describe('what the jobs are held to running', () => {
     }
     const program = steps('beside')[stepWith('beside', 'packages/cli/dist/it.mjs setup')]
     expect(program).toBe(steps('test')[stepWith('test', 'packages/cli/dist/it.mjs setup')])
-    // On macOS and Windows beside the unit tests, but for the content service's on Windows, where vitest cannot load its files under Bun
-    const elsewhere = (command) => steps('test').find((step) => said(step) === command)
-    for (const command of [DOOR, EXPORTS])
-      expect(elsewhere(command), command).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os != 'Linux' \}\}$/m)
-    expect(elsewhere(CONTENT)).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'macOS' \}\}$/m)
+    // On macOS and Windows beside the unit tests
+    const elsewhere = steps('test').find((step) => said(step) === DIRECT)
+    expect(elsewhere).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os != 'Linux' \}\}$/m)
     expect(stepWith('test', 'uses: oven-sh/setup-bun@')).toBeGreaterThan(-1)
   })
 
@@ -432,7 +440,13 @@ describe('what the jobs are held to running', () => {
     ])
       expect(stepWith('programs', text), text).toBeGreaterThan(-1)
     const started = [...jobs['programs-smoke'].join('\n').matchAll(/- os: (\S+)\n\s+program: (\S+)/g)].map((m) => `${m[1]} ${m[2]}`)
-    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe', 'ubuntu-latest it-linux-x64'])
+    expect(started).toEqual([
+      'macos-latest it-darwin-arm64',
+      'macos-15-intel it-darwin-x64',
+      'windows-latest it-windows-x64.exe',
+      'ubuntu-latest it-linux-x64',
+      'ubuntu-24.04-arm it-linux-arm64',
+    ])
     const installs = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')]
     expect(installs).toBeDefined()
     expect(installs).not.toMatch(/^ {8}if:/m)
@@ -453,13 +467,57 @@ describe('what the jobs are held to running', () => {
     ])
   })
 
+  test('the programs carry the native ones that were built just before them, here and each night, and nothing of an earlier run is given out', () => {
+    const at = stepWith('programs', 'node packages/it/build.mjs')
+    expect(at).toBeGreaterThan(stepWith('programs', GENERATE))
+    expect(stepWith('programs', 'node packages/cli/release.mjs')).toBe(at + 1)
+    expect(readFileSync(path.join(root, '.github/workflows/platforms.yml'), 'utf8')).toMatch(
+      /run: node packages\/it\/build\.mjs\n\s+- run: node packages\/cli\/release\.mjs\n/,
+    )
+    // Any job may write a cache, and what is given out is built from the source alone. What the tests start may be kept, by a name its own build makes
+    expect(jobs.programs.join('\n')).not.toContain('actions/cache')
+    const kept = readFileSync(path.join(root, GENERATE, 'action.yml'), 'utf8')
+    expect(kept).toMatch(/key: native-\$\{\{ steps\.native\.outputs\.key \}\}$/m)
+    expect(kept).not.toContain('target')
+    expect(jobs.native.join('\n')).toContain('os: [ubuntu-latest, macos-latest, windows-latest]')
+    for (const text of ['cargo test --locked', 'cargo fmt --check', 'cargo clippy --locked --lib --bins -- -D warnings'])
+      expect(stepWith('native', text), text).toBeGreaterThan(stepWith('native', GENERATE))
+  })
+
+  test.skipIf(!shell)('the native program’s own tests are run where a change touches it, and whenever no change is asked about', () => {
+    const look = scriptOf(steps('native')[1])
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-look-'))
+    const git = (...words) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...words], { cwd: folder, stdio: 'pipe' })
+    const said = (file, event = 'pull_request') => {
+      git('init', '-q')
+      git('commit', '-q', '--allow-empty', '-m', 'one')
+      mkdirSync(path.join(folder, path.dirname(file)), { recursive: true })
+      writeFileSync(path.join(folder, file), '')
+      git('add', '-A')
+      git('commit', '-q', '-m', 'two')
+      const output = path.join(folder, '.git', 'output')
+      const ran = asRunner(look, { cwd: folder, env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_EVENT_NAME: event } })
+      expect(ran.status, ran.stderr).toBe(0)
+      const answer = readFileSync(output, 'utf8').trim()
+      for (const name of readdirSync(folder)) rmSync(path.join(folder, name), { recursive: true, force: true })
+      return answer
+    }
+    try {
+      for (const file of ['packages/it/src/js.rs', 'packages/protocol/src/index.ts', '.github/workflows/it.yml']) expect(said(file)).toBe('changed=yes')
+      for (const file of ['web/src/a.tsx', 'docs/install.md', 'packages/cli/src/main.ts']) expect(said(file)).toBe('changed=no')
+      expect(said('web/src/a.tsx', 'schedule')).toBe('changed=yes')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   test('the first job reads every earlier commit for credentials and holds the notices to the bundles', () => {
     expect(steps('check')[0]).toMatch(/fetch-depth: 0/)
     for (const text of CHECKS) expect(stepWith('check', text), text).toBeGreaterThan(-1)
   })
 
   test('each check of the first job is run whatever became of the ones before it, so that one run says everything that is wrong', () => {
-    const built = stepWith('check', 'npm run generate')
+    const built = stepWith('check', GENERATE)
     expect(built).toBeGreaterThan(-1)
     for (const text of CHECKS) {
       const at = stepWith('check', text)
@@ -531,10 +589,57 @@ describe('what the jobs are held to running', () => {
   test('the audit of everything is run whatever the audit of what the product depends on found', () => {
     const product = stepWith('audit', 'npm audit --omit=dev --audit-level=high')
     const everything = stepWith('audit', 'run: npm audit --audit-level=high')
+    // The native program's packages too, by a tool that is the one written down, and that stops a merge as npm's does
+    const native = steps('audit')[stepWith('audit', 'audit --file packages/it/Cargo.lock')]
+    expect(native).toMatch(/^ {10}SHA256: [0-9a-f]{64}$/m)
+    expect(scriptOf(native).indexOf('sha256sum -c -')).toBeLessThan(scriptOf(native).indexOf('tar xzf'))
+    expect(native).not.toContain('continue-on-error')
     expect(product).toBeGreaterThan(-1)
     expect(everything).toBeGreaterThan(product)
     expect(steps('audit')[product]).not.toMatch(/continue-on-error/)
     expect(steps('audit')[everything]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m)
+  })
+})
+
+// Some jobs have the built program and a bare checkout: no `npm run generate`, and some no packages either
+describe('the scripts that jobs start', () => {
+  const tracked = new Set(execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\n'))
+  /** What a script takes in as it is loaded, itself among it: each file that has to be there, and each package. */
+  const taken = (script, found = new Set()) => {
+    if (found.has(script)) return found
+    found.add(script)
+    if (!tracked.has(script)) return found
+    for (const statement of ts.createSourceFile(script, readFileSync(path.join(root, script), 'utf8'), ts.ScriptTarget.Latest).statements) {
+      const from = statement.moduleSpecifier?.text
+      if (!from || statement.isTypeOnly || statement.importClause?.isTypeOnly) continue
+      if (from.startsWith('.')) taken(path.posix.join(path.posix.dirname(script), from), found)
+      else if (!from.startsWith('node:')) found.add(`package ${from}`)
+    }
+    return found
+  }
+  const started = readdirSync(path.join(root, '.github/workflows')).flatMap((file) => {
+    const text = readFileSync(path.join(root, '.github/workflows', file), 'utf8')
+    return text
+      .slice(text.indexOf('\njobs:'))
+      .split(/^ {2}(?=[\w-]+:$)/m)
+      .slice(1)
+      .flatMap((job) =>
+        [...job.matchAll(/node (e2e\/[\w-]+\.mjs)/g)].map((m) => {
+          const before = job.slice(0, m.index)
+          return { job: `${file} ${job.slice(0, job.indexOf(':'))}`, script: m[1], built: /generate/.test(before), packages: /npm ci/.test(before) }
+        }),
+      )
+  })
+
+  test('take in nothing that is not in a bare checkout, where that is what they are started in', () => {
+    expect(started.length).toBeGreaterThan(20)
+    expect(started.filter((one) => !one.built).map((one) => one.script)).toContain('e2e/service.mjs')
+    const missing = started
+      .filter((one) => !one.built)
+      .flatMap(({ job, script, packages }) =>
+        [...taken(script)].filter((one) => (one.startsWith('package ') ? !packages : !tracked.has(one))).map((one) => `${job}: ${script} takes in ${one}`),
+      )
+    expect(missing).toEqual([])
   })
 })
 
@@ -624,15 +729,14 @@ describe('what docs/troubleshooting.md says the door refused', () => {
    * answers a refusal with, what it notes of a connection it turned away, and what the part
    * of it that sends notifications refuses with, which the door writes down for it.
    */
-  const written = ['packages/cli/src/serve/door.ts', 'packages/cli/src/serve/push.ts'].flatMap((file) => {
-    const text = readFileSync(path.join(root, file), 'utf8')
-    return [
-      ...[...text.matchAll(/\b(?:refuse|no)\(\s*\d{3},\s*'([a-z_]+)'/g)].map((m) => m[1]),
-      ...[...text.matchAll(/\b(?:noted|turned)\('([a-z_]+)'\)/g)].map((m) => m[1]),
-      ...[...text.matchAll(/^export type Turned = (.+)$/gm)].flatMap((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((code) => code[1])),
-      ...[...text.matchAll(/const unread = \(why: ([^)]+)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((code) => code[1])),
-    ]
-  })
+  const written = ['packages/it/src/serve/door.rs', 'packages/it/src/serve/wire.rs', 'packages/it/src/serve/live.rs', 'packages/cli/src/serve/push.ts'].flatMap(
+    (file) => {
+      const text = readFileSync(path.join(root, file), 'utf8')
+      return [/\b(?:refuse|no)\(\s*\d{3},\s*['"]([a-z_]+)['"]/g, /\bnoted\(\s*"([a-z_]+)"/g, /\bonly\("[A-Z]+", r, "([a-z_]+)"\)/g].flatMap((code) =>
+        [...text.matchAll(code)].map((m) => m[1]),
+      )
+    },
+  )
 
   test('names every code the door writes down, and no code that it does not', () => {
     const codes = [...new Set(written)].sort()
@@ -646,8 +750,8 @@ describe('what docs/troubleshooting.md says the door refused', () => {
     const rows = said.split('\n').filter((line) => /^\| `/.test(line))
     for (const row of rows) expect(row.split('|').length, row.slice(0, 60)).toBe(5)
     for (const row of rows) expect(row.split('|')[3].trim().length, row.slice(0, 60)).toBeGreaterThan(6)
-    const door = readFileSync(path.join(root, 'packages/cli/src/serve/door.ts'), 'utf8')
-    expect(door).toMatch(/say\(`door refused a request \(\$\{code\}\)/)
+    const door = readFileSync(path.join(root, 'packages/it/src/serve/door.rs'), 'utf8')
+    expect(door).toContain('"door refused a request ({code})')
     expect(said).toContain('`door refused a request (<code>)`')
   })
 })
