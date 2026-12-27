@@ -408,6 +408,11 @@ export const noConnectionTo = (site) => new RegExp(`^WebSocket connection to '${
 export const SENT_AS_IT_CLOSED = /^WebSocket is already in CLOSING or CLOSED state\.$/
 /** What the client of the live connection writes as the backend closes the connection by itself, for being asked too much at that moment. */
 const CLOSED_BY_BACKEND = /^WebSocket closed with code 1013\b/
+/** Gives how often a browser has written of such a closing from here on. */
+const closingsFromHere = (who) => {
+  const before = who.said.length
+  return () => who.said.slice(before).filter(({ type, says }) => type === 'log' && CLOSED_BY_BACKEND.test(says)).length
+}
 /**
  * The same words where nobody closes or restarts anything. The backend ends a tab's live
  * connection by itself when a change the tab asked for could not be made for all the others
@@ -417,10 +422,26 @@ const CLOSED_BY_BACKEND = /^WebSocket closed with code 1013\b/
  * is seen to have come back afterwards.
  */
 export const sentAsBackendClosed = (who, because) => {
-  const before = who.said.length
-  const closings = () => who.said.slice(before).filter(({ type, says }) => type === 'log' && CLOSED_BY_BACKEND.test(says)).length
+  const closings = closingsFromHere(who)
   return { says: SENT_AS_IT_CLOSED, comesBack: true, times: () => 3 * closings(), may: true, because }
 }
+/**
+ * For a page whose showing was asked for on a connection that the backend then closed by itself.
+ * The client asks no action again, and fails it. The site asks once more a second or two later,
+ * and writes this only where that was lost too. It then says in the page's place that it could
+ * not open it and will try again, and does so by itself five seconds later. So it is foreseen no
+ * oftener than the browser wrote of such a closing from here on, of this one call as the site at
+ * `site` writes it, and only in a tab that is seen to have come back afterwards.
+ */
+export const openingLostAsBackendClosed = (who, site, because) => ({
+  says: /^\[CONVEX A\(mounts:openPage\)\] Connection lost while action was in flight$/,
+  of: under(`${site}/assets/`),
+  written: true,
+  comesBack: true,
+  times: closingsFromHere(who),
+  may: true,
+  because,
+})
 /** For a page that tried to take the tab it is shown in elsewhere and may not: by the address the tab is at. */
 export const mayNotLeave = (tab) => new RegExp(`^Unsafe attempt to initiate navigation for frame with URL '${literally(tab)}'`)
 /**
