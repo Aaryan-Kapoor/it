@@ -346,6 +346,40 @@ export async function reopening<T>(open: () => Promise<T>, ms: number, stopped: 
 const COLLECT_MS = 20_000
 /** How long the backend is given to say whether something was asked of the network on the site. It is asked again a second later. */
 const ASKED_MS = 5_000
+/** How far the clock has to have gone on between two looks, which are a second apart, for the computer to have slept in between, or to have had its clock set on. */
+const SLEPT_MS = 5_000
+/** How often the backend is asked to go on after that, a second apart, where it cannot be asked. */
+const SLEPT_TRIES = 30
+
+/**
+ * To be called at every look: notices that the computer slept since the last one, or that its
+ * clock was set on, and asks for `goOn`. The backend program does not notice by itself, and runs
+ * nothing it is given to run later until long after (see `convex/jobs.ts`). A computer too busy
+ * for a look looks the same from here, and asking for it then does no harm.
+ */
+export function afterSleep(goOn: () => Promise<unknown>, clock: () => number = Date.now): () => Promise<void> {
+  let last = clock()
+  /** How many more times it may be asked for. */
+  let left = 0
+  let asking = false
+  return async () => {
+    const now = clock()
+    if (now - last > SLEPT_MS) left = SLEPT_TRIES
+    last = now
+    if (asking || left === 0) return
+    asking = true
+    const then = --left
+    try {
+      await goOn()
+      // Asked for before the computer slept once more, it may have been done before that too
+      if (left === then) left = 0
+    } catch {
+      // Asked for again at the next look
+    } finally {
+      asking = false
+    }
+  }
+}
 
 /**
  * What the service says to the backend of how it stands, under the names the backend's
@@ -840,7 +874,12 @@ async function keptDoor(
     await content.close().catch(() => {})
     return null
   }
-  const timer = setInterval(() => void look(), LOOK_MS)
+  // A backend that serves the functions of an earlier It cannot be asked to go on after a sleep, and does so later by itself
+  const slept = backend.behind === undefined ? afterSleep(() => asAdmin(backend, 'jobs:goOn', {}, ASKED_MS)) : undefined
+  const timer = setInterval(() => {
+    void slept?.()
+    void look()
+  }, LOOK_MS)
   // What happened between a screen and the backend is noted there, and taken from it here a few
   // times a minute, where what is sent is sent from (see `convex/lib/counted.ts`). Once a day
   // the backend is also asked how much this It holds, which is counted in bands. A backend that

@@ -22,6 +22,7 @@ import type * as delivery from "../delivery.js";
 import type * as displays from "../displays.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
+import type * as jobs from "../jobs.js";
 import type * as keys from "../keys.js";
 import type * as lib_authz from "../lib/authz.js";
 import type * as lib_calls from "../lib/calls.js";
@@ -73,6 +74,7 @@ declare const fullApi: ApiFromModules<{
   displays: typeof displays;
   files: typeof files;
   http: typeof http;
+  jobs: typeof jobs;
   keys: typeof keys;
   "lib/authz": typeof lib_authz;
   "lib/calls": typeof lib_calls;
