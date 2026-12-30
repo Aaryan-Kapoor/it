@@ -440,6 +440,38 @@ describe('where a page is shown', () => {
     // The new showing begins as any does, opening, with nothing said yet of where pages come from
     expect(host.textContent).toBe('Opening…')
   })
+
+  test('a frame in which something other than the page has loaded is asked for again about a second later with nothing said, and where that comes to nothing too it is said', async () => {
+    const { didNotLoad, HELLO_MS } = await import('./mount')
+    await renderHeld()
+    const passed = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    /** What loads where the page's connection was lost is the browser's error page, which says no hello. */
+    const loads = () => act(async () => void host.querySelector('iframe')!.dispatchEvent(new Event('load')))
+    const hello = () =>
+      act(async () => {
+        const source = host.querySelector('iframe')!.contentWindow
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', doc: 'doc-1' }, origin: 'null', source }))
+        await vi.advanceTimersByTimeAsync(20)
+      })
+    const frame = () => host.querySelector('iframe')?.getAttribute('src') ?? null
+    await loads()
+    await passed(HELLO_MS - 1)
+    expect(asked('mounts:create').length).toBe(1)
+    await passed(21)
+    expect([frame(), host.textContent]).toEqual([`${PAGES}/open/ticket-for-mount-2`, 'Opening…'])
+    await loads()
+    await passed(HELLO_MS)
+    expect([frame(), host.querySelector('.mount-why')?.textContent]).toEqual([null, didNotLoad()])
+    // From there it is tried again as it always was
+    await passed(5020)
+    expect(frame()).toBe(`${PAGES}/open/ticket-for-mount-3`)
+    // A page whose load the site hears of before its hello is a page
+    await loads()
+    await passed(HELLO_MS - 50)
+    await hello()
+    await passed(HELLO_MS)
+    expect([frame(), host.textContent, asked('mounts:create').length]).toEqual([`${PAGES}/open/ticket-for-mount-3`, '', 3])
+  })
 })
 
 describe('the frame around a page', () => {

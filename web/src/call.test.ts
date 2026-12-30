@@ -378,6 +378,35 @@ describe('the frame of a call', () => {
     }
   })
 
+  test('one in whose frame something else has loaded is asked for again about a second later with nothing said, and where that comes to nothing too it is said', async () => {
+    const { didNotLoad, HELLO_MS } = await import('./mount')
+    await framed()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const passed = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    const loads = () => act(async () => void frame().dispatchEvent(new Event('load')))
+    const showings = () => asked.filter((a) => a.fn === 'attention:show').length
+    const why = () => host.querySelector('.mount-why')?.textContent ?? null
+    try {
+      await loads()
+      await passed(HELLO_MS - 1)
+      expect(showings()).toBe(1)
+      await passed(2)
+      expect([showings(), frame() !== null, why()]).toEqual([2, true, null])
+      await loads()
+      await passed(HELLO_MS)
+      expect([frame(), why()]).toEqual([null, didNotLoad()])
+      await passed(5001)
+      expect(showings()).toBe(3)
+      // A small page whose load the site hears of before its hello is there
+      await loads()
+      await greeted()
+      await passed(HELLO_MS)
+      expect([showings(), box().dataset.shown]).toEqual([3, 'true'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('given its height by the place it is shown in, says the call’s sentence there until its small page has come', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
