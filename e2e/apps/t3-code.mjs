@@ -41,8 +41,12 @@
 // expected, and what is checked is that T3 Code took the message for the right thread. On Windows
 // It finds T3 Code's command by the version T3 Code noted, where T3 Code's launcher keeps it, as
 // it does on a machine where T3 Code was installed from npm; the command T3 Code's desktop app
-// keeps in T3 Code's folder is not covered. A whole loop with the real Claude Code inside T3 Code
-// and a stand-in model is not attempted here.
+// keeps in T3 Code's folder is not covered.
+//
+// Last, outside Windows, T3 Code is started again as it is for a person who ran `it setup`: the
+// Claude Code it runs has It's add-on, and a stand-in for its model on this machine, reached with a
+// made-up key. A turn in a new thread makes a page, and a press on it must come back through the
+// add-on as a turn of that thread's conversation, which changes the page. No Codex thread is tried.
 //
 //   node e2e/apps/t3-code.mjs --version <version | latest | nightly>   installs that T3 Code from npm
 //
@@ -58,6 +62,7 @@ import path from 'node:path'
 import { COMMAND, sleep } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { launch, pairAsOwner } from '../site.mjs'
+import { runs, standInModel, words } from './claude-code/model.mjs'
 import { itsOwnT3 } from './t3-code/its-own.mjs'
 import { otherProtocol } from './t3-code/other-protocol.mjs'
 import { slowSteps, timedUp } from './windows.mjs'
@@ -290,6 +295,7 @@ let server = null
 let serve = null
 let browser = null
 let other = null
+let standIn = null
 
 /**
  * Stops one program the run started, and waits for it: asked first, and ended where it does not
@@ -383,6 +389,7 @@ function cleanUp() {
   cleaning ??= (async () => {
     await browser?.close().catch(() => {})
     await other?.close().catch(() => {})
+    await standIn?.close()
     let stillUp = false
     if (serve && serve.exitCode === null && serve.signalCode === null) {
       stillUp = !(await stopProgram(serve, 90_000, { it: true }))
@@ -460,6 +467,97 @@ const conversationIn = (args) => {
   return null
 }
 
+/**
+ * T3 Code as a person has it who ran `it setup`: It's add-on is on in the Claude Code that T3 Code
+ * runs, whose model is the stand-in. A turn in a thread makes a page, and a press on it is handed
+ * over by the add-on, as a turn that changes the page. Gives back a second look, for a while later:
+ * that the press came once, and not by the add-on and by the thread both.
+ */
+async function wholeTurn({ page, site, startT3, model }) {
+  const slug = 't3-whole-turn'
+  const clicks = []
+  // T3 Code may put words of its own around a message, so each is looked for within what was said
+  standIn = await standInModel((turn) => {
+    if (turn.results.length) return words('Done.')
+    if (turn.text.includes('[It]')) {
+      clicks.push(turn)
+      return runs(`it patch ${slug} '{"pressed":"yes"}'`, 'Marking the page as pressed.')
+    }
+    if (turn.text.includes('Make a page to press'))
+      // A real model takes seconds to answer, in which the add-on puts `it` on the conversation's PATH
+      return {
+        ...runs(
+          `it create "A page to press" --id ${slug} --state '{"pressed":"no"}' --html '<b id="seen" data-it-bind="pressed">no</b><button id="go" onclick="It.action(&quot;press&quot;)">Press</button>'`,
+          'Making the page.',
+        ),
+        after: 5000,
+      }
+    return words('Nothing to do.')
+  })
+  const enabled = await ran(claudeProgram, ['plugin', 'enable', 'it-bridge@it'], { env: itEnv, ms: 60_000 })
+  const before = noted()?.pid
+  await stopProgram(server, 30_000)
+  await untilTrue(async () => !alive(before), 30_000)
+  // With CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC some versions of Claude Code never run the add-on's clock
+  const { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _, ...rest } = t3Env
+  const up = await startT3({
+    ...rest,
+    DISABLE_TELEMETRY: '1',
+    DISABLE_ERROR_REPORTING: '1',
+    ...Object.fromEntries(['CLAUDE_CONFIG_DIR', 'IT_HOME', 'IT_PORT', 'IT_HARNESSES', 'IT_TELEMETRY_URL'].map((k) => [k, itEnv[k]])),
+    ANTHROPIC_BASE_URL: standIn.url,
+    ANTHROPIC_API_KEY: 'made-up-key',
+  })
+  if (!check('T3 Code starts again, with It’s add-on on in the Claude Code it runs', enabled.code === 0 && up, { enabled, up })) return
+  const { threadId } = await t3Json([
+    'thread',
+    'start',
+    '--provider',
+    'claudeAgent',
+    '--model',
+    model,
+    '--title',
+    'It run, whole',
+    work,
+    'Make a page to press.',
+  ])
+  const made = await untilTrue(() => it(['read', slug]), 90_000, 1000)
+  const session = made?.session
+  const asked = () => ({ turns: standIn.turns.map((t) => t.text.slice(0, 200)), faults: standIn.faults })
+  if (
+    !check('a turn in a thread runs `it create`, and the page belongs to a Claude Code conversation', session?.harness === 'claude-code', { made, ...asked() })
+  )
+    return
+  // It hears the add-on in the thread before the press, which would otherwise go by the thread
+  const inThread = { IT_HARNESS: 'claude-code', IT_SESSION: session.id, T3CODE_THREAD_ID: threadId }
+  const heard = await untilTrue(async () => {
+    const { arrives } = await it(['status'], { extra: inThread })
+    return arrives?.via === 'addon' && arrives
+  }, 60_000)
+  check('and It says that what the person does arrives there through the add-on', heard?.byItself === true, heard)
+  await page.goto(`${site}/p/${slug}`)
+  const frame = page.frameLocator('.mount iframe')
+  await frame.locator('#go').waitFor({ timeout: 30_000 })
+  await frame.locator('#go').click()
+  const changed = await untilTrue(async () => (await it(['state', slug])).state?.pressed === 'yes', 60_000)
+  const pressed = (await it(['read', slug])).recentActions?.[0]
+  check('a press on the page becomes a turn of the conversation, which changes the page', changed && clicks.length === 1, { pressed, ...asked() })
+  check('and It records that the add-on handed it over', pressed?.delivery === 'handed_off' && pressed.route === 'addon', pressed)
+  check(
+    'in the same conversation: the turn that made the page comes before it',
+    clicks[0]?.session === session.id && JSON.stringify(clicks[0].messages).includes('Make a page to press'),
+    { said: clicks[0]?.text, session: clicks[0]?.session, made: session.id },
+  )
+  return async () => {
+    const { messages } = await t3Json(['thread', 'show', threadId, '--messages', '50'])
+    check(
+      'the press came to that conversation once, by the add-on, and T3 Code’s thread was given no message of It’s for it',
+      clicks.length === 1 && messages?.some((m) => m.text.includes('Make a page to press')) && !messages.some((m) => m.text.includes('[It]')),
+      { clicks: clicks.map((c) => c.text.slice(-120)), messages: messages?.map((m) => `${m.role}: ${m.text.slice(0, 80)}`) },
+    )
+  }
+}
+
 try {
   // ---------- T3 Code, from its package ----------
   const want = asked === 'latest' || asked === 'nightly' ? npm(['view', `t3@${asked}`, 'version'], top).trim() : asked
@@ -497,19 +595,23 @@ try {
   )
 
   // ---------- T3 Code's server, in the run's own folder ----------
-  ownT3(t3Env)
-  server = spawn(process.execPath, [launcher, 'serve', '--base-dir', t3Home, '--port', String(t3Port), '--host', '127.0.0.1', '--no-browser', work], {
-    cwd: work,
-    env: t3Env,
-    detached: !windows,
-    stdio: ['ignore', openSync(path.join(logs, 't3.log'), 'w'), openSync(path.join(logs, 't3.log'), 'a')],
-  })
-  const up = await untilTrue(async () => {
-    const n = noted()
-    if (!n || !alive(n.pid)) return null
-    const answer = await fetch(`${n.origin}/api/orchestration/shell`, { signal: AbortSignal.timeout(2000) })
-    return answer.status === 401 || answer.status === 403 ? n : null
-  }, 120_000)
+  /** Starts T3 Code's server with these surroundings, and waits for the note it keeps and for its answer. */
+  const startT3 = (env) => {
+    ownT3(env)
+    server = spawn(process.execPath, [launcher, 'serve', '--base-dir', t3Home, '--port', String(t3Port), '--host', '127.0.0.1', '--no-browser', work], {
+      cwd: work,
+      env,
+      detached: !windows,
+      stdio: ['ignore', openSync(path.join(logs, 't3.log'), 'a'), openSync(path.join(logs, 't3.log'), 'a')],
+    })
+    return untilTrue(async () => {
+      const n = noted()
+      if (!n || !alive(n.pid)) return null
+      const answer = await fetch(`${n.origin}/api/orchestration/shell`, { signal: AbortSignal.timeout(2000) })
+      return answer.status === 401 || answer.status === 403 ? n : null
+    }, 120_000)
+  }
+  const up = await startT3(t3Env)
   if (
     !check('T3 Code’s server starts, notes where it is in its own folder, and answers there', up, readFileSync(path.join(logs, 't3.log'), 'utf8').slice(-1500))
   )
@@ -866,6 +968,9 @@ try {
     second && !second.text.endsWith(`[action ${actionId}]`),
     second ?? `nothing more in the thread a minute after the click; the connector said: ${connectorLog().slice(-800)}`,
   )
+  // ---------- A whole turn, with It's add-on in the thread ----------
+  const stillOnce = windows ? undefined : await wholeTurn({ page: opened.page, site, startT3, model })
+
   // What reached the thread, a while after the last click was handed over: each click once, there,
   // and nothing in the thread beside it
   await sleep(5000)
@@ -881,6 +986,7 @@ try {
       new Set(delivered.map((m) => m.text)).size === 2,
     { delivered: delivered.map((m) => m.text.slice(-60)), beside: besideShown.messages?.map((m) => m.text.slice(0, 60)) },
   )
+  await stillOnce?.()
 } catch (err) {
   check(`the run went to its end (${err.message})`, false)
 } finally {

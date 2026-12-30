@@ -16,7 +16,11 @@ name: T3 Code, the real server
 #     and `it status` that what the person does in that conversation arrives through the thread,
 #     and a click on the page in a real browser lands in that thread, and no other, as a message
 #     from the person that T3 Code takes up as a turn; with It's add-on turned off by Claude
-#     Code's own command, a click still lands there.
+#     Code's own command, a click still lands there;
+#   - with It's add-on in the Claude Code that T3 Code runs, and a stand-in for the model on the
+#     runner, a turn in a thread makes a page, and a press on it comes back through the add-on as
+#     a turn that changes the page. What the next paragraph says is of the parts before this one.
+#     No Codex thread is tried.
 #
 # The turn T3 Code starts fails, since Claude Code has no account here: what is checked is that T3
 # Code took the message for the right thread. It runs on Linux. The script also runs on Windows,
@@ -58,6 +62,8 @@ on:
       - '!e2e/fixtures/**'
       - '!.github/workflows/**'
       - '.github/workflows/app-t3-code.yml'
+      # The stand-in for the model that this run uses too
+      - 'e2e/apps/claude-code/model.mjs'
   push:
     branches: [master]
   schedule:
