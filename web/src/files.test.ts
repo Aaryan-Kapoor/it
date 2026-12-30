@@ -1,13 +1,14 @@
 // The files a page sends with a click, as the site's outbox keeps and sends them: taken by It,
 // uploaded and found whole before the click is sent; kept in this browser, apart from the click,
 // while they are not; and let go of with it.
-import { LIMITS, UPLOAD } from '@it/protocol'
+import { createHash } from 'node:crypto'
+import { LIMITS, uploadBudgetMs } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { inMemory, keepBytesIn } from './kept'
 import { backendNow, forgetAll, keepFor, learnClock, learnTakes } from './lib'
-import { drain, outboxBelongsTo, type Sent, submit, tidyBytes, unsaved, unsent } from './outbox'
+import { drain, messageWorkspace, outboxBelongsTo, pendingMessages, type Sent, submit, tidyBytes, unsaved, unsent, workspaceOutbox } from './outbox'
 
 const envelope = (id: string, payload = '{"photo":{"file":1}}'): Sent => ({ v: 1, clientActionId: id, name: 'receipt', payload, contentVersion: 1 })
 const photo = (size = 5000, name = 'receipt.jpg') => new File([new Uint8Array(size).fill(7)], name, { type: 'image/jpeg' })
@@ -31,7 +32,7 @@ function it() {
     uploads: [] as { n: number; grant: string; sha256: string; bytes: number; offset?: number }[],
     prepared: [] as Record<string, unknown>[],
     submitted: [] as Record<string, unknown>[],
-    door: (_n: number, _offset?: number, _grant?: string): number | 'offline' | { next: number } => 200,
+    door: (_n: number, _offset?: number, _grant?: string, _bytes?: number): number | 'offline' | { next: number } => 200,
     prepare: (): ConvexError<any> | null => null,
   }
   const action = vi.fn(async (fn: unknown, args: Record<string, unknown>) => {
@@ -57,16 +58,18 @@ function it() {
       const headers = init.headers as Record<string, string>
       const offset = headers['x-it-offset'] === undefined ? undefined : Number(headers['x-it-offset'])
       const grant = headers.authorization!.slice(7)
-      const said = state.door(n, offset, grant)
+      const bytes = (init.body as Blob).size
+      const said = state.door(n, offset, grant, bytes)
       if (said === 'offline') throw new TypeError('Failed to fetch')
       // Not the part that comes next: the door says which does
       if (typeof said === 'object') return new Response(JSON.stringify({ error: 'out_of_order', next: said.next }), { status: 409 })
-      const bytes = (init.body as Blob).size
       state.uploads.push({ n, grant, sha256: headers['x-it-sha256']!, bytes, ...(offset === undefined ? {} : { offset }) })
       // A file sent in parts is whole once its last part has arrived
       const size = ((state.prepared.at(-1)?.files as { size: number }[] | undefined) ?? [])[n - 1]?.size
-      if (said === 200 && (offset === undefined || offset + bytes === size)) state.holds = Math.max(state.holds, n)
-      return new Response(null, { status: said })
+      const whole = offset === undefined || offset + bytes === size
+      if (said === 200 && whole) state.holds = Math.max(state.holds, n)
+      // Each part but the last is answered with where the next begins
+      return new Response(said === 200 && !whole ? JSON.stringify({ ok: true, next: offset! + bytes }) : null, { status: said })
     }),
   )
   return { client: { mutation, action, connectionState: () => ({ isWebSocketConnected: connected }) } as never, state }
@@ -83,7 +86,13 @@ beforeEach(() => {
   keepFor('alice')
   outboxBelongsTo('alice')
 })
-afterEach(() => vi.unstubAllGlobals())
+/** Uploads that are not answered in the test they are sent in. They end with it, as every one does in the site, whose turn the next then has. */
+const unanswered: (() => void)[] = []
+const never = () => new Promise<Response>((_, no) => unanswered.push(() => no(new TypeError('The upload was given up on'))))
+afterEach(() => {
+  for (const end of unanswered.splice(0)) end()
+  vi.unstubAllGlobals()
+})
 
 describe('a click with files', () => {
   test('is dated when the person made it, however long its files take to be read', async () => {
@@ -211,61 +220,352 @@ describe('a click with files', () => {
     expect(stored()).toHaveLength(1)
   }, 30_000)
 
-  test('sends a file larger than one request carries in parts, each saying where it begins, and goes on from where it had got to under a fresh grant', async () => {
+  /** Takes a file's parts as the door does: the one that comes next, or the first, which begins the file afresh. `asked` is where each began, and `took` what it carried. */
+  function takesParts() {
+    const file = { held: 0, asked: [] as number[], took: [] as number[] }
+    const part = (offset = 0, bytes = 0): 200 | { next: number } => {
+      if (offset === 0) file.held = 0
+      if (offset !== file.held) return { next: file.held }
+      file.held += bytes
+      file.took.push(bytes)
+      return 200
+    }
+    return { file, part }
+  }
+  const film = (size: number, of = 1) => new File([new Uint8Array(size).fill(of)], 'film.webm', { type: 'video/webm' })
+  const sum = (all: number[]) => all.reduce((n, x) => n + x, 0)
+  const tabs: { outboxBelongsTo(user: null): void }[] = []
+  // None of them goes on in the test after, where it would send what another is to: its pairing ends, and what it kept under it goes
+  afterEach(() => {
+    for (const tab of tabs.splice(0)) tab.outboxBelongsTo(null)
+  })
+  /** The site as another tab opens it, which knows of nothing but what this browser keeps. */
+  async function anotherTab() {
+    vi.resetModules()
+    const [kept, lib, outbox] = [await import('./kept'), await import('./lib'), await import('./outbox')]
+    kept.keepBytesIn(bytes)
+    lib.keepFor('alice')
+    outbox.outboxBelongsTo('alice', 'session-tabs')
+    tabs.push(outbox)
+    return outbox
+  }
+
+  test('sends four files at a time, and the rest in the order they were made, each with all its time from when its turn comes; and a film gives way to what waits', async () => {
+    const tab = await anotherTab()
+    const began: string[] = []
+    const ends: (() => void)[] = []
+    let atOnce = true
+    const given = vi.spyOn(AbortSignal, 'timeout')
+    const door = async (_url: string, { headers, body }: { headers: Record<string, string>; body: Blob }) => {
+      began.push(`${headers['x-it-sha256']}${headers['x-it-offset'] ? `+${Number(headers['x-it-offset']) / MB}` : ''}`)
+      if (!atOnce) await new Promise<void>((r) => ends.push(r))
+      const next = Number(headers['x-it-offset'] ?? 0) + body.size
+      return new Response(JSON.stringify({ ok: true, next }))
+    }
+    vi.stubGlobal('fetch', vi.fn(door))
+    const give = (name: string, file: Blob, nth?: number) =>
+      tab.upload(1, file, { name, type: 'video/webm', size: file.size, sha256: name }, 'grant', undefined, false, nth)
+    try {
+      atOnce = false
+      const photos = ['a', 'b', 'c', 'd', 'f', 'e'].map((name) => give(name, photo(), name.charCodeAt(0) - 96))
+      await vi.waitFor(() => expect(began).toHaveLength(4))
+      await new Promise((r) => setTimeout(r, 20))
+      // The two that wait, the later one first in line, have not begun, and nothing counts the time they wait
+      expect([began.join(''), given.mock.calls.length]).toEqual(['abcd', 4])
+      ends[2]!()
+      await vi.waitFor(() => expect([began.join(''), given.mock.calls.length]).toEqual(['abcde', 5]))
+      atOnce = true
+      for (const end of ends) end()
+      expect(await Promise.all(photos)).toEqual(Array(6).fill('done'))
+      expect(began.join('')).toBe('abcdef')
+      // Four films, and a photo after them: it goes once one of them has sent as much as the largest part, and not once one is through
+      began.length = 0
+      const long = film(40 * MB)
+      expect(await Promise.all([...['1', '2', '3', '4'].map((name) => give(name, long)), give('photo', photo())])).toEqual(Array(5).fill('done'))
+      const through = ['1', '2', '3', '4'].map((name) => began.findLastIndex((x) => x.startsWith(name)))
+      expect(began.indexOf('photo')).toBeGreaterThan(3)
+      expect(began.indexOf('photo')).toBeLessThan(Math.min(...through))
+    } finally {
+      given.mockRestore()
+    }
+  }, 30_000)
+
+  test('sends a file whole where that is no more than goes at once, and a larger one in parts, each saying where it begins, and goes on from where it had got to under a fresh grant', async () => {
+    const tab = await anotherTab()
     const b = it()
-    const take = new File([new Uint8Array(2 * UPLOAD.partBytes + 100).map((_, i) => i % 251)], 'take-3.webm', { type: 'video/webm' })
+    const { file, part } = takesParts()
     // The first grant runs out after the first part
-    b.state.door = (_n, offset, grant) => (grant === 'grant-1' && (offset ?? 0) > 0 ? 401 : 200)
-    await submit(b.client, 'alice', 'page1', envelope('click-take-001', '{"take":{"file":1}}'), () => true, undefined, [take])
-    expect(b.state.uploads.map((u) => [u.grant, u.offset, u.bytes])).toEqual([
-      ['grant-1', 0, UPLOAD.partBytes],
-      ['grant-1', UPLOAD.partBytes, UPLOAD.partBytes],
-      ['grant-2', UPLOAD.partBytes, UPLOAD.partBytes],
-      ['grant-2', 2 * UPLOAD.partBytes, 100],
+    b.state.door = (n, offset, grant, size) => (n === 1 ? 200 : grant === 'grant-1' && (offset ?? 0) > 0 ? 401 : part(offset, size))
+    await tab.submit(b.client, 'alice', 'page1', envelope('click-take-001', '{"note":{"file":1},"take":{"file":2}}'), () => true, undefined, [
+      film(2 * MB),
+      film(20 * MB, 2),
     ])
+    const [small, first, refused, ...rest] = b.state.uploads
+    expect([small, small?.offset]).toEqual([expect.objectContaining({ n: 1, bytes: 2 * MB }), undefined])
+    expect([first?.grant, first?.offset, refused?.grant, refused?.offset]).toEqual(['grant-1', 0, 'grant-1', first?.bytes])
+    // Under the second, from there to the end, each where the one before it ended
+    expect(rest.length).toBeGreaterThan(0)
+    let at = first!.bytes
+    for (const u of rest) {
+      expect([u.grant, u.offset]).toEqual(['grant-2', at])
+      at += u.bytes
+    }
+    expect([at, sum(file.took)]).toEqual([20 * MB, 20 * MB])
     expect(b.state.submitted).toHaveLength(1)
   }, 30_000)
 
   test('sends a large file on from the part it had reached where the connection drops or it is told to slow down, and from the start only where the door holds nothing of it', async () => {
-    const part = UPLOAD.partBytes
-    const film = (last: number) => new File([new Uint8Array(3 * part + 100).fill(last)], 'film.webm', { type: 'video/webm' })
     const b = it()
-    // The connection drops in the middle of the second part and of the last, and the third comes too soon
-    const once = new Map<number, 'offline' | 429>([
-      [part, 'offline'],
-      [2 * part, 429],
-      [3 * part, 'offline'],
+    const one = takesParts()
+    // The connection drops in the middle of the second part, and the third comes too soon
+    const trouble = new Map<number, 'offline' | 429>([
+      [2, 'offline'],
+      [4, 429],
     ])
-    b.state.door = (_n, offset) => {
-      const trouble = once.get(offset ?? -1)
-      once.delete(offset ?? -1)
-      return trouble ?? 200
+    let nth = 0
+    const began: number[] = []
+    b.state.door = (_n, offset, _grant, size) => {
+      began.push(offset!)
+      return trouble.get(++nth) ?? one.part(offset, size)
     }
-    await submit(b.client, 'alice', 'page1', envelope('click-film-0001', '{"film":{"file":1}}'), () => true, undefined, [film(1)])
-    expect(b.state.uploads.map((u) => [u.offset, u.bytes])).toEqual([
-      [0, part],
-      [part, part],
-      // Asked for too soon, and then again from there
-      [2 * part, part],
-      [2 * part, part],
-      [3 * part, 100],
-    ])
+    await submit(b.client, 'alice', 'page1', envelope('click-film-0001', '{"film":{"file":1}}'), () => true, undefined, [film(20 * MB)])
+    // Each again from where it was, and not a byte taken twice
+    expect([began[1], began[3]]).toEqual([began[2], began[4]])
+    expect([began.filter((at) => at === 0).length, sum(one.file.took)]).toEqual([1, 20 * MB])
     // The door is started again while the connection is away, and has nothing of the file any more
     const c = it()
-    let away = 1
-    let held = 0
-    c.state.door = (_n, offset) => {
-      if (offset === 2 * part && away-- > 0) {
-        held = 0
+    const two = takesParts()
+    let asked = 0
+    c.state.door = (_n, offset, _grant, size) => {
+      if (++asked === 3) {
+        two.file.held = 0
         return 'offline'
       }
-      if (offset !== held) return { next: held }
-      held += part
-      return 200
+      return two.part(offset, size)
     }
-    await submit(c.client, 'alice', 'page1', envelope('click-film-0002', '{"film":{"file":1}}'), () => true, undefined, [film(2)])
-    expect(c.state.uploads.map((u) => u.offset)).toEqual([0, part, 0, part, 2 * part, 3 * part])
+    await submit(c.client, 'alice', 'page1', envelope('click-film-0002', '{"film":{"file":1}}'), () => true, undefined, [film(30 * MB, 2)])
+    expect(two.file.held).toBe(30 * MB)
     expect([b.state.submitted.length, c.state.submitted.length]).toEqual([1, 1])
+  }, 30_000)
+
+  test('sends as much at once as goes in some seconds: more where it goes quickly, and less where it is slow or cut off, so that a line that breaks every half a minute brings it through', async () => {
+    const tab = await anotherTab()
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    /** A line of so many bytes a second that breaks every so many seconds, and what of a file of so many bytes went over it until the file was there. */
+    const over = async (id: string, size: number, perSecond: number, breaksEvery = Number.POSITIVE_INFINITY) => {
+      const b = it()
+      const { file, part } = takesParts()
+      const began = now
+      let sent = 0
+      b.state.door = (_n, offset, _grant, bytes = 0) => {
+        const ms = (bytes / perSecond) * 1000
+        const until = (Math.floor(now / breaksEvery) + 1) * breaksEvery
+        if (now + ms > until) {
+          sent += ((until - now) / 1000) * perSecond
+          now = until
+          return 'offline'
+        }
+        now += ms
+        sent += bytes
+        // A line this bad that nothing comes through is given up on here, and not after hours
+        return now - began > 600_000 ? 403 : part(offset, bytes)
+      }
+      await tab.submit(b.client, 'alice', 'page1', envelope(id, '{"film":{"file":1}}'), () => true, undefined, [film(size)])
+      return { took: file.took, sent, seconds: (now - began) / 1000 }
+    }
+    try {
+      // 100 Mbps: some of it, to learn its pace by, and then the largest parts there are
+      const quick = await over('click-line-0001', 60 * MB, 12.5 * MB)
+      expect(quick.took).toEqual([4, 16, 16, 16, 8].map((n) => n * MB))
+      // Where that much goes at once, a photo goes whole
+      expect((await over('click-line-0006', 12 * MB, 12.5 * MB)).took).toEqual([12 * MB])
+      // A line that holds and takes twenty seconds for each of its MB: in what goes in eight, once one has shown it
+      const slow = await over('click-line-0002', 20 * MB, 0.2 * MB)
+      expect(slow.took[0]).toBe(16 * MB)
+      expect(slow.took[1]).toBeCloseTo(1.6 * MB, -1)
+      // 3 Mbps, and a break every half a minute, in which 16 MB do not pass. 24 MB take 64 seconds at the best
+      const breaks = await over('click-line-0003', 24 * MB, 0.375 * MB, 30_000)
+      expect(sum(breaks.took)).toBe(24 * MB)
+      expect(breaks.seconds).toBeLessThan(110)
+      // And one every six seconds: no more at a time than goes in three, nor than twice what came through before
+      const real = Date.now()
+      const bad = await over('click-line-0004', 9 * MB, 0.375 * MB, 6000)
+      expect(sum(bad.took)).toBe(9 * MB)
+      expect(bad.seconds).toBeLessThan(60)
+      // And a second after each, not ever longer
+      expect(Date.now() - real).toBeLessThan(15_000)
+      expect(Math.max(...bad.took)).toBeLessThanOrEqual(3 * 0.375 * MB)
+      // A photo that takes longer than that, which would never come whole
+      expect(sum((await over('click-line-0007', 3 * MB, 0.375 * MB, 6000)).took)).toBe(3 * MB)
+      // Some minutes after the last break it is a line that holds again
+      now += 300_000
+      const again = await over('click-line-0005', 60 * MB, 12.5 * MB)
+      expect(again.took.slice(1, 3)).toEqual([16 * MB, 16 * MB])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  }, 60_000)
+
+  test('is sent again, in smaller parts, where not all of one was there in the time the door gives it, as on a line that stands still for a minute or only crawls', async () => {
+    const tab = await anotherTab()
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    /** What the door took of a file and what it gave up on, over a line of so many bytes a second that first stands still so many times. */
+    const over = async (id: string, size: number, perSecond: number, still = 0) => {
+      const b = it()
+      const { file, part } = takesParts()
+      const late: number[] = []
+      b.state.door = (_n, offset, _grant, bytes = 0) => {
+        const has = uploadBudgetMs(bytes)
+        const takes = still-- > 0 ? Number.POSITIVE_INFINITY : (bytes / perSecond) * 1000
+        now += Math.min(takes, has)
+        if (takes <= has) return part(offset, bytes)
+        late.push(bytes)
+        return 408
+      }
+      await tab.submit(b.client, 'alice', 'page1', envelope(id, '{"film":{"file":1}}'), () => true, undefined, [film(size)])
+      expect([b.state.submitted.length, sum(file.took)]).toEqual([1, size])
+      return { took: file.took, late }
+    }
+    try {
+      // A minute and more with nothing coming through, twice in a small file
+      expect(await over('click-still-001', 60_000, 50_000, 2)).toEqual({ took: [60_000], late: [60_000, 60_000] })
+      now += 300_000
+      await over('click-quick-001', 9 * MB, 12.5 * MB)
+      // Then 4 KB a second: what is too much for the time it has is not sent again and again
+      const crawls = await over('click-crawl-001', MB, 4000)
+      expect(crawls.late).toEqual([MB])
+      expect(Math.max(...crawls.took)).toBe(MB / 16)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  }, 30_000)
+
+  test('is given up on in the middle of a part that is not answered, as where the line ended without a word, and goes on from there in the smallest', async () => {
+    const tab = await anotherTab()
+    // The browser's own clock for a request that takes too long, which is not one a test can move
+    const given: number[] = []
+    let over: AbortController | undefined
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      given.push(ms)
+      over = new AbortController()
+      return over.signal
+    })
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const b = it()
+      const { file, part } = takesParts()
+      const answers = fetch
+      let nth = 0
+      // The second part goes into nothing
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+        ++nth === 2 ? new Promise((_, no) => init.signal!.addEventListener('abort', () => no(init.signal!.reason))) : answers(url, init),
+      )
+      b.state.door = (_n, offset, _grant, size) => part(offset, size)
+      const sent = tab.submit(b.client, 'alice', 'page1', envelope('click-film-0006', '{"film":{"file":1}}'), () => true, undefined, [film(9 * MB)])
+      await vi.waitFor(() => expect(nth).toBe(2))
+      now = given[1]!
+      over!.abort(new DOMException('It took too long', 'TimeoutError'))
+      await sent
+      // The first is given as long as the door gives it, since nothing is known of the line yet
+      expect(given.slice(0, 2)).toEqual([uploadBudgetMs(4 * MB), 90_000])
+      expect(file.took.slice(0, 3)).toEqual([4 * MB, MB / 16, MB / 8])
+      expect(sum(file.took)).toBe(9 * MB)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  }, 30_000)
+
+  test('has each part of it read from where it begins and sent as what was read, and not as a part of the file, of which WebKit on Windows sends the beginning', async () => {
+    const tab = await anotherTab()
+    const b = it()
+    const { part } = takesParts()
+    const parts: Promise<ArrayBuffer>[] = []
+    const answers = fetch
+    const whole = new Uint8Array(10 * MB).map((_, i) => (i * 7 + (i >> 12)) % 251)
+    const file = new File([whole], 'film.mov')
+    const slices = vi.spyOn(file, 'slice')
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      expect(slices.mock.results.some((s) => s.value === init.body)).toBe(false)
+      parts.push((init.body as Blob).arrayBuffer())
+      return answers(url, init)
+    })
+    b.state.door = (_n, offset, _grant, size) => part(offset, size)
+    await tab.submit(b.client, 'alice', 'page1', envelope('click-bytes-01', '{"film":{"file":1}}'), () => true, undefined, [file])
+    const came = (await Promise.all(parts)).map((p) => new Uint8Array(p))
+    expect(came.length).toBeGreaterThan(1)
+    expect(createHash('sha256').update(Buffer.concat(came)).digest('hex')).toBe(createHash('sha256').update(whole).digest('hex'))
+  }, 30_000)
+
+  test('is sent with an empty file beside it, which says nothing of the line', async () => {
+    const tab = await anotherTab()
+    const { file, part } = takesParts()
+    vi.spyOn(performance, 'now').mockImplementation(() => 0)
+    try {
+      const b = it()
+      b.state.door = (n, offset, _grant, size) => (n === 1 ? 200 : part(offset, size))
+      await tab.submit(b.client, 'alice', 'page1', envelope('click-empty-01', '{"a":{"file":1},"b":{"file":2}}'), () => true, undefined, [
+        film(0),
+        film(20 * MB),
+      ])
+      expect([b.state.uploads[0]!.bytes, sum(file.took)]).toEqual([0, 20 * MB])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  test('is not sent again at once where another part of it is still arriving, but a moment later', async () => {
+    const tab = await anotherTab()
+    const b = it()
+    const { file, part } = takesParts()
+    // As where the connection the last part went by died without a word: the door waits for the rest of it for a while
+    let busy = 2
+    b.state.door = (_n, offset, _grant, size) => (offset !== 0 && busy-- > 0 ? { next: file.held } : part(offset, size))
+    const began = Date.now()
+    await tab.submit(b.client, 'alice', 'page1', envelope('click-film-0005', '{"film":{"file":1}}'), () => true, undefined, [film(9 * MB)])
+    expect(sum(file.took)).toBe(9 * MB)
+    // After a second, and after two more
+    expect(Date.now() - began).toBeGreaterThan(2900)
+  }, 30_000)
+
+  test('left by a tab that has gone goes on, in the next, from the part of a large file that had arrived, and is whole where only its last byte was missing', async () => {
+    for (const [id, over] of [
+      ['click-film-0003', 100],
+      ['click-film-0004', 1],
+    ] as const) {
+      const b = it()
+      const { file, part } = takesParts()
+      let there = true
+      let gone = false
+      const asked: number[] = []
+      b.state.door = (_n, offset, _grant, size) => {
+        asked.push(offset!)
+        // What the first tab brings through is all of it but so many bytes
+        if (!gone && file.held > 0) {
+          file.held = 6 * MB - over
+          return 'offline'
+        }
+        return part(offset, size)
+      }
+      const tab = await anotherTab()
+      const done = tab.submit(b.client, 'alice', 'page1', envelope(id, '{"film":{"file":1}}'), () => there, undefined, [film(6 * MB, over)])
+      await vi.waitFor(() => expect(asked).toHaveLength(2))
+      // That tab does no more
+      b.state.prepare = () => new ConvexError({ code: 'unavailable', message: 'gone' })
+      there = false
+      await expect(done).rejects.toBeInstanceOf(Error)
+      gone = true
+      asked.length = 0
+      const c = it()
+      c.state.door = b.state.door
+      await (await anotherTab()).drain(c.client, 'alice')
+      await vi.waitFor(() => expect(c.state.submitted).toHaveLength(1))
+      // Its last byte is offered first, and then what is missing
+      expect([over, asked, file.held]).toEqual([over, over === 1 ? [6 * MB - 1] : [6 * MB - 1, 6 * MB - over], 6 * MB])
+      await vi.waitFor(() => expect(stored()).toEqual([]))
+    }
   }, 30_000)
 
   test('goes on uploading once the connection is back, however often it dropped before', async () => {
@@ -382,7 +682,7 @@ describe('a click with files', () => {
   test('sent several at once, from one tab or many, is held to the room this browser keeps for files all the same: the click past it is refused, and not kept', async () => {
     const b = it()
     // Nothing is answered, so that each click that is let in stays kept, as with no connection
-    vi.mocked(fetch).mockImplementation(() => new Promise(() => {}))
+    vi.mocked(fetch).mockImplementation(never)
     // Two of them fit in the room, which is the files of two of the largest actions, and three do not
     const half = () => [sized(768 * MB, 'a.mov'), sized(768 * MB, 'b.mov')]
     const sent = await Promise.allSettled(
@@ -480,8 +780,8 @@ describe('a click with files', () => {
     const b = it()
     keepBytesIn({ ...bytes, put: () => Promise.reject(new Error('no room')) })
     // Their uploads never finish, so what they carry stays in the tab
-    vi.mocked(fetch).mockImplementation(() => new Promise(() => {}))
-    void submit(b.client, 'alice', 'page1', envelope('click-memory-1'), () => true, undefined, [sized(200 * MB, 'a.mov')])
+    vi.mocked(fetch).mockImplementation(never)
+    void submit(b.client, 'alice', 'page1', envelope('click-memory-1'), () => true, undefined, [sized(200 * MB, 'a.mov')]).catch(() => {})
     await vi.waitFor(() => expect(unsaved('alice', 'page1')).toBe(1))
     await expect(submit(b.client, 'alice', 'page1', envelope('click-memory-2'), () => true, undefined, [sized(100 * MB, 'b.mov')])).rejects.toThrow(
       'Too many files are still waiting to be sent from this tab.',
@@ -504,7 +804,7 @@ describe('a click with files', () => {
       put: (key: string, files: Blob[], room: { under: string; most: number }) => new Promise((r) => setTimeout(r, 50)).then(() => bytes.put(key, files, room)),
     }
     keepBytesIn(slow)
-    vi.mocked(fetch).mockImplementation(() => new Promise(() => {}))
+    vi.mocked(fetch).mockImplementation(never)
     const sent = ['click-race-1', 'click-race-2', 'click-race-3', 'click-race-4'].map((id) =>
       Promise.race([
         submit(b.client, 'alice', 'page-race', envelope(id), () => true, undefined, [photo(10)]).then(
@@ -540,7 +840,6 @@ describe('a message with files, typed to a workspace', () => {
   test('has its files taken for the workspace, uploaded, and found whole, and the message names them; with nothing typed it still goes', async () => {
     const b = it()
     vi.stubGlobal('XMLHttpRequest', undefined)
-    const { messageWorkspace, pendingMessages, workspaceOutbox } = await import('./outbox')
     await messageWorkspace(b.client, 'alice', 'wabcdefghijklmnop', 'typed-0000000001', '', [photo(3000, 'sketch.png')])
     // Taken under the message's own id, for the workspace and not a page
     expect(b.state.prepared[0]).toMatchObject({ workspace: 'wabcdefghijklmnop', clientActionId: 'typed-0000000001' })
@@ -557,7 +856,6 @@ describe('a message with files, typed to a workspace', () => {
   test('is kept here, files and all, while there is no connection, shown as waiting with what it carries, and sent once it is back', async () => {
     const b = it()
     vi.stubGlobal('XMLHttpRequest', undefined)
-    const { messageWorkspace, pendingMessages, workspaceOutbox, drain } = await import('./outbox')
     b.state.door = () => 'offline'
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
@@ -582,7 +880,6 @@ describe('a message with files, typed to a workspace', () => {
 
   test('is refused before anything is kept where its files are more than a message may carry', async () => {
     const b = it()
-    const { messageWorkspace } = await import('./outbox')
     await expect(
       messageWorkspace(b.client, 'alice', 'wabcdefghijklmnop', 'typed-0000000003', 'all of them', [sized(LIMITS.actionFileBytes + 1, 'film.mov')]),
     ).rejects.toThrow('A file sent with an action is at most 1 GB.')

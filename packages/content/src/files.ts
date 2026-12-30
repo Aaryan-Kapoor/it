@@ -87,6 +87,12 @@ export interface Files {
    */
   nextPart(prefix: string, file: string, declared?: Declared): number
   /**
+   * Lets go of what had arrived of files that have waited for some time for their next part, but
+   * for those under `prefix`, for whose files there is no room on the disk. Answers whether
+   * anything went.
+   */
+  makeRoom(prefix: string): Promise<boolean>
+  /**
    * Gives a version, once it is declared, the files that an earlier version of the same page has
    * under the same path with the same bytes. Answers with the paths of all that are in place now,
    * and so need not be sent. What a file holds is never taken from what was declared: it was
@@ -196,9 +202,17 @@ async function allOf(body: ReadableStream<Uint8Array> | null, length: number): P
   return size === length ? all : 'size_differs'
 }
 
-/** How many files may be arriving in parts at once, and how long one may wait for its next part before what had arrived of it goes. */
-const PARTS_AT_ONCE = 64
-const PART_IDLE_MS = 10 * 60_000
+/** How many files may be arriving in parts at once, those that wait for their next part among them. */
+const PARTS_AT_ONCE = 256
+/** And how many of them may have a part arriving at one moment. */
+const PARTS_ARRIVING = 64
+/**
+ * How long one may wait for its next part before what had arrived of it goes: a day, since the tab
+ * that sends it may have been closed, or its phone asleep, and it goes on once the site is open
+ * there again. Where the disk has no room for something else, ten minutes.
+ */
+const PART_IDLE_MS = 24 * 3600_000
+const PART_IDLE_NO_ROOM_MS = 10 * 60_000
 /** How many stored files this service remembers having checked as they arrived. */
 const VOUCHED_MOST = 20_000
 
@@ -725,9 +739,9 @@ export function createFiles(folder: string): Files {
       for (const [k, q] of arrivingParts) if (!q.busy && now - q.touched >= PART_IDLE_MS) leaves(k, q)
       const p = arrivingParts.get(key)
       let taking: Arriving | undefined
-      // One part of a file at a time, in order: another is arriving at this moment, or this one
-      // is not the one that comes next. Whoever sends it is told where the next begins
-      if (p?.busy) {
+      // One part of a file at a time, in order, and of so many files: another is arriving at this
+      // moment, or this one is not the one that comes next. Whoever sends it is told where the next begins
+      if (p?.busy || [...arrivingParts.values()].filter((q) => q.busy).length >= PARTS_ARRIVING) {
         // Nothing is taken
       } else if (part.offset === 0) {
         // A file that is begun again is begun afresh, and what had arrived of it goes
@@ -811,6 +825,13 @@ export function createFiles(folder: string): Files {
       const p = arrivingParts.get(partOf(prefix, file))
       if (!p || (declared && (p.declared.size !== declared.size || p.declared.sha256 !== declared.sha256))) return 0
       return p.received
+    },
+
+    async makeRoom(prefix) {
+      const now = Date.now()
+      const going = [...arrivingParts].filter(([key, p]) => !p.busy && now - p.touched >= PART_IDLE_NO_ROOM_MS && !key.startsWith(prefix))
+      await Promise.all(going.map(([key, p]) => letGoOfPart(key, p)))
+      return going.length > 0
     },
 
     async reuse(prefix, files, allowed) {

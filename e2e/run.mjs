@@ -3125,6 +3125,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await away.context.setOffline(false)
   offline()
   const reopened = await away.context.newPage()
+  // A tab that did not send the file itself asks first how much of it has arrived, and is told to begin
+  const asking = during(away, [
+    { says: refusedWith(409), of: exactly(`${APP}/upload/1`), because: 'a tab opened later asked how much of a file has arrived, of which nothing had' },
+  ])
   await reopened.goto(APP)
   const cameBack = await newestFiles(60_000)
   const cameBackAt = savedTo('receipt.jpg')
@@ -3142,6 +3146,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       !(await newestFiles(3000)),
     JSON.stringify({ cameBack, leftThere }),
   )
+  asking()
   await away.browser.close()
   // Several clicks with files at once, as from several tabs, are held to the room the browser
   // keeps for files all the same: each is let in or not in one step that no other comes between.
