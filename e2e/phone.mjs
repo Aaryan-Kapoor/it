@@ -35,23 +35,34 @@ const SEEN_MS = 700
 const RESTS_MS = 20_000
 /** For how long the site stood still while a tap waited, in all. */
 let stoodStill = 0
+/** The tab that was tapped last, and where. */
+let lastTap = {}
 /**
  * Waits until what is on the screen has been there for long enough to be tapped, counted as the site
  * counts it (web/src/press.ts): by the frames it draws, each for a tenth of a second at most, since
- * nobody sees what comes while a computer stands still. And until the cards have come to rest, which
- * take no press while they move. A computer that never gets there is said to be the reason.
+ * nobody sees what comes while a computer stands still. It is counted anew where something else has
+ * come to lie where the finger was last, as the site does: the card under a menu that takes a moment
+ * to fade, for one. And until the cards have come to rest, which take no press while they move. A
+ * computer that never gets there is said to be the reason.
  */
 async function rested(page) {
   const { rests, stood } = await page.evaluate(
-    ([seen, most]) =>
+    ([seen, most, last]) =>
       new Promise((go) => {
+        const under = () => {
+          const el = last && document.elementFromPoint(last.x, last.y)
+          return el?.closest('a[href], button, input, textarea, [role]') ?? el
+        }
+        let lay = under()
         let left = seen
         let stood = 0
         let was = performance.now()
         const over = setTimeout(() => go({ rests: false, stood: stood + performance.now() - was }), most)
         requestAnimationFrame(function drawn() {
           const now = performance.now()
-          left = document.querySelector('.grid[data-moved]') ? seen : left - Math.min(100, now - was)
+          const lies = under()
+          left = lies !== lay || document.querySelector('.grid[data-moved]') ? seen : left - Math.min(100, now - was)
+          lay = lies
           stood += Math.max(0, now - was - 100)
           was = now
           if (left > 0) return requestAnimationFrame(drawn)
@@ -59,7 +70,7 @@ async function rested(page) {
           go({ rests: true, stood })
         })
       }),
-    [SEEN_MS, RESTS_MS],
+    [SEEN_MS, RESTS_MS, lastTap.page === page ? { x: lastTap.x, y: lastTap.y } : null],
   )
   stoodStill += stood
   if (!rests)
@@ -68,7 +79,10 @@ async function rested(page) {
 /** Taps something as a person does, once they have seen it: the site drops a press on what came up a moment before. */
 async function tap(what) {
   await what.waitFor()
-  await rested(what.page())
+  const page = what.page()
+  await rested(page)
+  const box = await what.boundingBox()
+  lastTap = box ? { page, x: box.x + box.width / 2, y: box.y + box.height / 2 } : {}
   await what.tap()
 }
 
