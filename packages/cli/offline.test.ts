@@ -6,7 +6,7 @@
 // nothing. Where bubblewrap runs but takes from what it runs the means to make a sandbox of its
 // own, as Ubuntu's AppArmor does from 25.04, the browser refuses to run without its own, and is
 // run without bubblewrap. Elsewhere only what needs no browser is run.
-import { spawn, spawnSync } from 'node:child_process'
+import { ChildProcess, spawn, spawnSync } from 'node:child_process'
 import dgram from 'node:dgram'
 import { lookup } from 'node:dns/promises'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -1340,6 +1340,13 @@ describe('the walls of a browser, tried each time it starts', () => {
       const asked = () => (existsSync(told) ? readFileSync(told, 'utf8').length : 0)
       const real = setTimeout
       const turn = () => new Promise((resolve) => real(resolve, 20))
+      /** Whether the program that was started last has been told to end. */
+      let ending = false
+      const { kill } = ChildProcess.prototype
+      const killed = vi.spyOn(ChildProcess.prototype, 'kill').mockImplementation(function (this: ChildProcess, signal) {
+        ending = true
+        return kill.call(this, signal)
+      })
       vi.useFakeTimers()
       const from = Date.now()
       const starts: number[] = []
@@ -1369,8 +1376,14 @@ describe('the walls of a browser, tried each time it starts', () => {
         while (!grid && Date.now() - from < 600_000) {
           await vi.advanceTimersByTimeAsync(1000)
           await turn()
-          // The clock stands still while the program itself comes up, however long the machine takes over that
+          // While the program itself ends, however long the machine takes over that, the clock goes no faster than a real one
+          while (ending && ends.length < starts.length) {
+            await vi.advanceTimersByTimeAsync(20)
+            await turn()
+          }
+          // And it stands still while the program comes up
           if (starting > starts.length) {
+            ending = false
             starts.push(Date.now() - from)
             for (let waited = 0; asked() < starts.length && waited < 1000; waited++) await turn()
           }
@@ -1390,6 +1403,7 @@ describe('the walls of a browser, tried each time it starts', () => {
       } finally {
         vi.useRealTimers()
         await offline.stop()
+        killed.mockRestore()
       }
     },
     90_000,
