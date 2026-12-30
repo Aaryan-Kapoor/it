@@ -290,6 +290,80 @@ describe('a click with files', () => {
     }
   }, 30_000)
 
+  test('gives its turn to the next where a file from a drive that is away is never read, and sends none that waited for its turn while the person signed out', async () => {
+    const tab = await anotherTab()
+    vi.useFakeTimers()
+    try {
+      const began: string[] = []
+      let there = true
+      vi.stubGlobal('fetch', async (_url: string, { headers, body }: { headers: Record<string, string>; body: Blob }) => {
+        began.push(headers['x-it-sha256']!)
+        // The person signs out as the first of them goes
+        if (headers['x-it-sha256'] === 'photo') there = false
+        return new Response(JSON.stringify({ ok: true, next: Number(headers['x-it-offset'] ?? 0) + body.size }))
+      })
+      const give = (name: string, file: Blob) =>
+        tab
+          .upload(1, file, { name, type: 'video/webm', size: file.size, sha256: name }, 'grant', undefined, false, undefined, () => there)
+          .catch((e: Error) => e.message)
+      const away = film(5 * MB)
+      away.slice = () => Object.assign(new Blob(), { arrayBuffer: () => new Promise<ArrayBuffer>(() => {}) })
+      const stuck = ['1', '2', '3', '4'].map((name) => give(name, away))
+      const waiting = [give('photo', photo()), give('film', film(5 * MB))]
+      await vi.advanceTimersByTimeAsync(80_000)
+      expect(began).toEqual([])
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await Promise.all(stuck)).toEqual(Array(4).fill(expect.stringContaining('could not be sent')))
+      expect(await Promise.all(waiting)).toEqual(['done', 'This browser’s pairing has ended.'])
+      expect(began).toEqual(['photo'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('goes in smaller parts where something in front of It takes no request so large, however it says so, and is refused where it takes none at all', async () => {
+    for (const says of [413, 502]) {
+      const tab = await anotherTab()
+      const { file, part } = takesParts()
+      const tried: number[] = []
+      let takes = 1.5 * MB
+      let late = () => {}
+      vi.stubGlobal('fetch', async (_url: string, { headers, body }: { headers: Record<string, string>; body: Blob }) => {
+        if (headers['x-it-sha256'] === 'slow') return new Promise((r) => (late = () => r(new Response(null, { status: 413 }))))
+        tried.push(body.size)
+        if (body.size > takes) return new Response('<h1>nginx</h1>', { status: says })
+        const said = part(Number(headers['x-it-offset'] ?? 0), body.size)
+        return said === 200 ? new Response(JSON.stringify({ ok: true, next: file.held })) : new Response(JSON.stringify(said), { status: 409 })
+      })
+      const all = film(9 * MB)
+      const send = () =>
+        tab.upload(1, all, { name: 'film', type: 'video/webm', size: all.size, sha256: 'film' }, 'grant').catch((e: { data: { code: string } }) => e.data.code)
+      // One as large as the first goes beside it, and is not answered yet
+      const slow = tab.upload(1, film(4 * MB), { name: 'slow', type: '', size: 4 * MB, sha256: 'slow' }, 'grant').catch(() => {})
+      const said = []
+      while (said.at(-1) !== 'done' && said.length < 20) said.push(await send())
+      expect([said.at(-1), file.held]).toEqual(['done', 9 * MB])
+      // Told that it was too large, none that large is tried again; from a failure it is only guessed
+      if (says === 413) {
+        expect(tried.filter((size) => size > takes)).toEqual([4 * MB])
+        // Nor where that one is refused only now, once smaller ones were found too large
+        tried.length = file.held = 0
+        takes = 0.3 * MB
+        expect(await send()).toBe('unavailable')
+        late()
+        await slow
+        while ((await send()) !== 'done');
+        expect(tried.filter((size) => size > takes)).toHaveLength(1)
+      }
+      // One that takes nothing: a failure may pass, and is waited out; a refusal does not
+      takes = 0
+      const last = []
+      for (let i = 0; i < 8; i++)
+        last.push(await tab.upload(1, all, { name: 'b', type: '', size: all.size, sha256: 'b' }, 'grant').catch((e: { data: { code: string } }) => e.data.code))
+      expect(last.at(-1)).toBe(says === 413 ? 'invalid' : 'unavailable')
+    }
+  })
+
   test('sends a file whole where that is no more than goes at once, and a larger one in parts, each saying where it begins, and goes on from where it had got to under a fresh grant', async () => {
     const tab = await anotherTab()
     const b = it()
