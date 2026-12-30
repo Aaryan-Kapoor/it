@@ -167,6 +167,16 @@ jobs:
           program="$(find "$IT_HOME/backend/bin" -type f -name 'convex-local-backend*' 2>/dev/null || true)"
           [ -f "$program" ] || { echo "::error::the first run left no backend program under $IT_HOME/backend/bin"; exit 1; }
           echo "IT_BACKEND_BIN=$program" >> "$GITHUB_ENV"
+      # Chromium on Windows has the system draw the port of each connection by lot, and one drawn
+      # as 65535, about one in 16,000, fails with ERR_NO_BUFFER_SPACE. So that port is left out.
+      # This can go once Playwright's Chromium has https://issues.chromium.org/issues/572515601 mended.
+      - name: Leave out the port that Chromium on Windows fails at
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          for ip in ipv4 ipv6; do
+            netsh int $ip set dynamicport tcp start=49152 num=16383 || echo "::warning::The range of ports could not be set for $ip, so a request of the browser may fail with ERR_NO_BUFFER_SPACE"
+            netsh int $ip show dynamicport tcp
+          done
       - name: Install the browsers that pages are run in
         if: ${{ !cancelled() }}
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
