@@ -64,6 +64,7 @@ import {
   stopped,
   toldAboutUsage,
   usageReceiver,
+  within,
   wrongWithBatch,
   wrongWithUsage,
 } from './lib.mjs'
@@ -977,6 +978,42 @@ const sitePolicy = (site, pages) => ({
   'frame-ancestors': ["'none'"],
 })
 /**
+ * The live connections that a listener of the run's own passes through, and the closing of that
+ * listener. Its server waits for each of them and ends none by itself. So one that is still there
+ * when whoever asked for it is long gone is ended here, and it is said what each of its ends had
+ * heard by then: a run once stood still at such a moment until its time was up.
+ */
+function carriedBy(server) {
+  const live = new Set()
+  return {
+    add(socket, through) {
+      const ends = { socket, through }
+      live.add(ends)
+      for (const end of [socket, through])
+        end
+          .on('error', () => {
+            socket.destroy()
+            through.destroy()
+          })
+          .on('close', () => socket.destroyed && through.destroyed && live.delete(ends))
+    },
+    async close(ms = 5000) {
+      const closed = new Promise((resolve) => server.close(resolve))
+      server.closeAllConnections()
+      await until(() => live.size === 0, ms, 20)
+      const heard = (end) => (end.destroyed ? 'was closed' : end.readableEnded ? 'had heard its end' : 'had heard nothing')
+      for (const { socket, through } of live) {
+        console.log(
+          `  note  a live connection was still passed through ${ms / 1000} seconds after that was to end: the end of whoever asked ${heard(socket)}, the door's ${heard(through)}`,
+        )
+        socket.destroy()
+        through.destroy()
+      }
+      await Promise.race([closed, sleep(ms)])
+    },
+  }
+}
+/**
  * A way through to the door on which the run can keep an answer back: a listener of the run's
  * own on this machine that passes on to the door whatever it is asked, and passes back whatever
  * the door answers. Told to, it keeps back the answer to the next request that names a given
@@ -1009,6 +1046,7 @@ async function wayThrough(door) {
         passedOn.end(body)
       })
   })
+  const carried = carriedBy(server)
   // A live connection is passed through as it is, byte for byte, once it has been asked for by the door's own name
   server.on('upgrade', (req, socket, head) => {
     const through = net.connect(Number(to.port), to.hostname, () => {
@@ -1017,11 +1055,7 @@ async function wayThrough(door) {
       through.write(head)
       socket.pipe(through).pipe(socket)
     })
-    for (const end of [socket, through])
-      end.on('error', () => {
-        socket.destroy()
-        through.destroy()
-      })
+    carried.add(socket, through)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   return {
@@ -1038,10 +1072,7 @@ async function wayThrough(door) {
       wanted = null
       give?.()
     },
-    close: () => {
-      server.closeAllConnections()
-      return new Promise((resolve) => server.close(resolve))
-    },
+    close: () => carried.close(),
   }
 }
 /**
@@ -1065,6 +1096,7 @@ async function wayFrom(localAddress) {
     passedOn.on('error', () => res.destroy())
     req.pipe(passedOn)
   })
+  const carried = carriedBy(server)
   // A live connection is asked for as a tunnel, and passed through as it is
   server.on('connect', (req, socket, head) => {
     const [host, port] = req.url.split(':')
@@ -1073,20 +1105,13 @@ async function wayFrom(localAddress) {
       through.write(head)
       socket.pipe(through).pipe(socket)
     })
-    for (const end of [socket, through])
-      end.on('error', () => {
-        socket.destroy()
-        through.destroy()
-      })
+    carried.add(socket, through)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   return {
     /** What a browser is told to make its requests through, this machine's own names among them. */
     proxy: { server: `http://127.0.0.1:${server.address().port}`, bypass: '<-loopback>' },
-    close: () => {
-      server.closeAllConnections()
-      return new Promise((resolve) => server.close(resolve))
-    },
+    close: () => carried.close(),
   }
 }
 /**
@@ -6423,8 +6448,11 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     )
   await stopped(connectorR)
   await way.close()
-  await it(R, ['delete', rslug]).catch(() => {})
-  await it(R, ['logout']).catch(() => {})
+  // Tidying up, which nothing below stands on: a command that does not end is given up on, and named
+  for (const args of [['delete', rslug], ['logout']])
+    await within(60_000)(R, args).catch((err) =>
+      console.log(`  note  \`it ${args[0]}\` did not tidy away the machine whose app was disconnected (${err.code ?? err.message})`),
+    )
 
   // ------------------------------------------------------------------
   section('Revoking and signing out')
