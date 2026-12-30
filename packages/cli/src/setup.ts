@@ -117,6 +117,17 @@ const UNSAFE: Ran = {
 /** Read-only discovery shares answers, including failures, only until that pass ends. */
 const detection = new AsyncLocalStorage<Map<string, Promise<Ran>>>()
 /**
+ * While one app is being connected, what it has answered is kept until it is run to do something
+ * that may change the answer: each start of an app is a second or so on some machines, and
+ * looking at it, checking whose its plugin is and installing it all ask it the same. A failure is
+ * not kept, so whatever asks next tries again.
+ */
+const connecting = new AsyncLocalStorage<Map<string, Promise<Ran>>>()
+/** How long an app that was asked to stop is given to do so. */
+const ENDED_AFTER_MS = 30_000
+/** The commands that change nothing in an app. Any other is taken to change something. */
+const ONLY_ASKS = /^(?:--version|list|debug paths|plugins? (?:marketplace )?(?:list|inspect)(?: .*)?)$/
+/**
  * Runs a harness's own command, outside any agent session this program may itself be inside.
  * `env` is given when the command is for an add-on installed where the harness kept its
  * settings at the time, which may not be where it keeps them now. `noAnswers` closes the
@@ -128,32 +139,49 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
   if (unsafe(args)) return Promise.resolve(UNSAFE)
   const words = windows ? args.map((a) => `"${a}"`) : args
   const pass = detection.getStore()
+  const kept = pass ? undefined : connecting.getStore()
   const key = JSON.stringify([bin, args, env, noAnswers])
-  const previous = pass?.get(key)
+  const asks = ONLY_ASKS.test(args.join(' '))
+  if (!asks) kept?.clear()
+  const previous = (pass ?? kept)?.get(key)
   if (previous) return previous
   const result = new Promise<Ran>((resolve) => {
+    const limit = pass ? Math.min(timeoutMs, 15_000) : timeoutMs
+    let late: NodeJS.Timeout | undefined
     const child = execFile(
       bin,
       words,
       {
         env,
-        timeout: pass ? Math.min(timeoutMs, 15_000) : timeoutMs,
+        timeout: limit,
         ...(pass ? { killSignal: 'SIGKILL' as const } : {}),
         shell: windows,
         windowsHide: true,
         maxBuffer: 8 * 1024 * 1024,
       },
-      (err, out, stderr) =>
+      (err, out, stderr) => {
+        clearTimeout(late)
         resolve({
           ok: !err,
           out: String(out).trim(),
           err: String(stderr).trim() || (err ? err.message : ''),
           ...(err ? { failed: err.killed ? 'timeout' : (err as { code?: unknown }).code === 'ENOENT' ? 'missing' : 'refused' } : {}),
-        }),
+        })
+      },
     )
+    // Asked to stop when its time is up, an app that does not is ended in the end: left to itself
+    // it would hold up whoever waits for all of them for as long as it liked. Not soon, since one
+    // that does stop may first have its settings to write to their end
+    late = setTimeout(() => child?.kill?.('SIGKILL'), limit + ENDED_AFTER_MS)
+    late.unref()
     if (noAnswers) child?.stdin?.end()
   })
   pass?.set(key, result)
+  if (kept && asks) {
+    const forget = () => kept.get(key) === result && kept.delete(key)
+    kept.set(key, result)
+    void result.then((r) => r.ok || forget(), forget)
+  }
   return result
 }
 
@@ -963,9 +991,12 @@ async function marketplacePreflight(id: 'claude-code' | 'codex', at: Place, was:
 /**
  * Whether It's marketplace is registered in the app, which the preflight has already found to
  * be this folder's where it is. Null where the app's answer could not be had or read.
+ *
+ * It is asked for right before one is added, and afresh, whatever the app has answered a moment
+ * ago: one of that name that has come since is not It's, and must not be added over.
  */
 async function marketplaceHere(bin: 'claude' | 'codex', env: NodeJS.ProcessEnv): Promise<boolean | null> {
-  const result = await run(bin, ['plugin', 'marketplace', 'list', '--json'], 60_000, env)
+  const result = await connecting.run(new Map(), () => run(bin, ['plugin', 'marketplace', 'list', '--json'], 60_000, env))
   if (!result.ok) return null
   try {
     const parsed = JSON.parse(result.out)
@@ -2117,10 +2148,10 @@ interface Seen {
   /** That folder, when it is another than this one. */
   other: Other | null
 }
-async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
+async function look(id: Harness, known?: string): Promise<Seen | HarnessStatus | null> {
   const unread = unreadInstallations(id)
   if (unread) return { id, addon: 'error', detail: unread }
-  const version = await versionOf(id)
+  const version = known ?? (await versionOf(id))
   if (!version) return null
   found[id] = version
   const adapter = ADAPTERS[id]
@@ -2204,18 +2235,22 @@ const offDetail = (id: Harness, adapter: Pick<Adapter, 'enable'>): string =>
     : id === 'pi'
       ? 'It’s extension is turned off in Pi’s settings, so nothing done on a page reaches Pi by itself. Run `pi config` in a terminal on this machine and turn it back on there.'
       : `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on in ${KNOWN[id].label}.`
-const statusOf = async (id: Harness): Promise<HarnessStatus | null> => {
-  const seen = await look(id)
+/** How an app stands. `known` is its version, where it said it a moment ago. */
+const statusOf = async (id: Harness, known?: string): Promise<HarnessStatus | null> => {
+  const seen = await look(id, known)
   return seen && 'status' in seen ? seen.status : seen
 }
 
-/** Every harness found on this machine, and whether It is connected to it. */
-export async function detectAll(): Promise<HarnessStatus[]> {
+/**
+ * Every harness found on this machine, and whether It is connected to it. One that is in
+ * `settled` has just been looked at, and is taken as it stands there.
+ */
+export async function detectAll(settled: readonly HarnessStatus[] = []): Promise<HarnessStatus[]> {
   // IT_HARNESSES limits which harnesses are looked for at all: for tests, and for a machine
   // where one of them should be left entirely alone
   const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
   const found = await detection.run(new Map(), () =>
-    Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => statusOf(id).catch(() => null))),
+    Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => settled.find((s) => s.id === id) ?? statusOf(id).catch(() => null))),
   )
   return found.filter((s): s is HarnessStatus => s !== null)
 }
@@ -2270,7 +2305,7 @@ export async function whatToDo(
  * `forLog` is how the connector calls this and `disconnect`: what is said is then written to its
  * log, and names no folder and no file.
  */
-export async function connect(
+export function connect(
   id: Harness,
   say: (line: string) => void,
   forLog = false,
@@ -2281,6 +2316,16 @@ export async function connect(
    * person asked: by running `it setup` themselves. Nothing else turns it on.
    */
   turnOn = false,
+): Promise<HarnessStatus> {
+  // Each connecting asks the app afresh, one that begins anew among them
+  return connecting.run(new Map(), () => connectNow(id, say, forLog, told, turnOn))
+}
+async function connectNow(
+  id: Harness,
+  say: (line: string) => void,
+  forLog: boolean,
+  told: (outcome: AddonOutcome) => void,
+  turnOn: boolean,
 ): Promise<HarnessStatus> {
   const label = KNOWN[id].label
   const seen = await look(id)
@@ -2456,7 +2501,7 @@ export async function connect(
   // install says it has, as Codex has when its rules changed. One whose build is not known, as
   // after an install that did not finish, is taken to have another
   told({ id, did: 'installed', ...(was?.version !== 'installing' && was?.build === ADDONS[id]!.build && !r.restart ? {} : { restart: true }) })
-  const now = await statusOf(id)
+  const now = await statusOf(id, before.version)
   // Put in, and the app has it turned off: Claude Code keeps a plugin it updates as it was. Said
   // here, once, and not put in again: from now on it is left as the person has it.
   if (now?.addon === 'disabled')
@@ -2657,9 +2702,11 @@ export function reconcile(
   forLog = false,
   /** The apps whose add-on is turned on again where the app has it turned off: the ones a person running `it setup` chose. */
   turnOn: readonly string[] = [],
+  /** Told how each wanted app stands, as its connecting left it. */
+  settled: (status: HarnessStatus) => void = () => {},
 ): Promise<AddonOutcome[]> {
-  if (forLog) return withoutFileWait(() => reconcileWithFiles(chosen, say, forLog, turnOn))
-  return reconcileWithFiles(chosen, say, forLog, turnOn)
+  if (forLog) return withoutFileWait(() => reconcileWithFiles(chosen, say, forLog, turnOn, settled))
+  return reconcileWithFiles(chosen, say, forLog, turnOn, settled)
 }
 
 /** The command a person runs to turn It's add-on in an app back on, which says why where it cannot. */
@@ -2787,7 +2834,8 @@ function inTurn(work: (told: (outcome: AddonOutcome) => void) => Promise<void>):
   // One run's failure (the lock could not be had, say) is that run's alone: the next still runs
   const run = reconciling.catch(() => {}).then(() => alone(() => work((outcome) => void outcomes.push(outcome))))
   reconciling = run
-  return run.then(() => outcomes)
+  // In the order the apps are always named in, whichever was done first
+  return run.then(() => outcomes.sort((a, b) => HARNESSES.indexOf(a.id) - HARNESSES.indexOf(b.id)))
 }
 
 function reconcileWithFiles(
@@ -2795,6 +2843,7 @@ function reconcileWithFiles(
   say: (line: string) => void,
   forLog: boolean,
   turnOn: readonly string[],
+  settled: (status: HarnessStatus) => void,
 ): Promise<AddonOutcome[]> {
   return inTurn(async (told) => {
     // Whoever follows a choice that can change gives a way to ask for it, and it is asked
@@ -2802,13 +2851,17 @@ function reconcileWithFiles(
     // behind another then goes by the choice as it stands, and undoes nothing the other did
     const wanted = typeof chosen === 'function' ? chosen() : chosen
     const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
-    for (const id of HARNESSES) {
-      if (!(id in ADAPTERS && id in ADDONS) || (only && !only.includes(id))) continue
+    // Side by side: most of the time goes into waiting for an app's own command, and what is done
+    // for one app touches nothing of another's. Each has its own record, its own files in It's
+    // folder and its own settings, and one that fails or is slow keeps none of the others waiting
+    const one = async (id: Harness) => {
+      if (!(id in ADAPTERS && id in ADDONS) || (only && !only.includes(id))) return
       try {
         // An add-on that is held back is never installed, and one that was installed before
         // it was held back can still be taken out
         if (wanted.includes(id) && supported(id)) {
           const s = await connect(id, say, forLog, told, turnOn.includes(id))
+          settled(s)
           if (s.addon === 'error') say(forLog ? `${KNOWN[id].label}: its add-on could not be installed` : `${KNOWN[id].label}: ${s.detail}`)
         } else await disconnect(id, say, {}, forLog)
       } catch (err) {
@@ -2816,5 +2869,6 @@ function reconcileWithFiles(
         say(forLog ? `${KNOWN[id].label}: ${coded(err)}` : `${KNOWN[id].label}: ${(err as { message?: string }).message}`)
       }
     }
+    await Promise.all(HARNESSES.map(one))
   })
 }
