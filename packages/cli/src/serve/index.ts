@@ -911,6 +911,13 @@ async function keptDoor(
 }
 
 /**
+ * How often the service looks for this machine's identity while there is none. A first setup
+ * starts the service, then has the identity made, and then waits for the connector, which starts
+ * only once it is there: so for the first minute the service looks ten times a second. After that
+ * the machine is one that was never enrolled, or is not any more, and a second is soon enough.
+ */
+const UNENROLLED = { soonMs: 100, looks: 600, everyMs: 1000 } as const
+/**
  * How often a service the launcher started looks at whether another connector still holds this
  * folder. Most often the other is one that is stopping, as when an update started both, and It
  * runs again only once this one has seen it go: so for the first two minutes it looks every
@@ -979,6 +986,8 @@ export async function connector(
     })
   /** The identity the connector last ran as, and stopped by itself as. */
   let ended: string | undefined
+  /** How many times it was looked for this machine's identity and there was none. */
+  let unenrolled = 0
   /** How many times in a row it was looked whether another connector holds this folder, and when that one does was last said. */
   let heldTimes = 0
   let heldSaidAt = 0
@@ -996,7 +1005,7 @@ export async function connector(
     }
     const id = readJson<Machine>(machineFile())?.id
     if (!id || id === ended) {
-      await pause(1000)
+      await pause(!id && ++unenrolled <= UNENROLLED.looks ? UNENROLLED.soonMs : UNENROLLED.everyMs)
       continue
     }
     if (heldTimes > 0) {
