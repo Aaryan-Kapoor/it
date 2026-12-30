@@ -130,15 +130,17 @@ describe('what a run foresees of its browsers', () => {
 
   describe('something sent as the backend closed the connection by itself', () => {
     const SENT = 'WebSocket is already in CLOSING or CLOSED state.'
-    const CLOSED = 'log: WebSocket closed with code 1013: OptimisticConcurrencyControlFailure'
+    /** What a script wrote with `console.log`, kept as `launch` keeps it. */
+    const wrote = (text) => site.saidLine('log', site.consoleLine({ type: 'log', text, own: false }))
+    const CLOSED = 'WebSocket closed with code 1013: OptimisticConcurrencyControlFailure'
     /** A browser in which a tab said so `sent` times, with what the client wrote before and since it was foreseen, and whether the tab came back. */
     const tried = async ({ before = [], since = [], sent = 1, back = true }) => {
       const { during, heldToAccount } = site.expectations()
       const tab = {}
-      const one = { ...browser(), said: [...before] }
+      const one = { ...browser(), said: before.map(wrote) }
       const over = during(one, [site.sentAsBackendClosed(one, 'many tabs reported themselves at once')])
       for (let n = 0; n < sent; n++) one.problems.push({ ...says(SENT), tab })
-      one.said.push(...since)
+      one.said.push(...since.map(wrote))
       const notBack = await over.backAgain(async () => back, { ms: 5, every: 1, steady: 0 })
       return { notBack, own: heldToAccount([one]).own }
     }
@@ -152,7 +154,7 @@ describe('what a run foresees of its browsers', () => {
       const own = [`browser 1 said: ${SENT}`]
       expect((await tried({})).own).toEqual(own)
       expect((await tried({ before: [CLOSED] })).own).toEqual(own)
-      expect((await tried({ since: ['log: WebSocket closed with code 1006'] })).own).toEqual(own)
+      expect((await tried({ since: ['WebSocket closed with code 1006'] })).own).toEqual(own)
     })
 
     test('is an error of its own said oftener than the closings account for, and in a tab that did not come back', async () => {
