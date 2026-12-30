@@ -89,6 +89,7 @@ import {
   notLetRead,
   notMade,
   open,
+  openingLostAsBackendClosed,
   ownerAddress,
   pairAsOwner,
   pairAsScreen,
@@ -2275,13 +2276,14 @@ async function pages({ B, one, page, stranger }) {
   // time on that request, and only in a tab that is seen to come back from it. The failed query
   // is excused in one more place, where a machine asks too fast. And ten tabs that report
   // themselves at once can have the backend close the live connection of some of them, each of
-  // which connects again.
+  // which connects again. A tab that lost its asking for its page to that twice says so, and asks again.
   const toldToWait = during(one, [
     { says: refusedWith(429), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'forty tabs asked for tokens in batches' },
     { says: refusedWith(502), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the door found the backend busy' },
     { says: refusedWith(500), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the backend was too busy to make a token' },
     notificationsRanOutOfTime(APP, { times: () => tokensAsked, because: 'the backend ran out of time on the notifications', failed: backendFailed }),
     sentAsBackendClosed(one, 'a tab sent something as the backend closed its live connection'),
+    openingLostAsBackendClosed(one, APP, 'a tab asked twice for its page as the backend closed its live connection'),
   ])
   for (let batch = 0; batch < 4; batch++) {
     const more = await Promise.all(Array.from({ length: 10 }, () => one.context.newPage()))
