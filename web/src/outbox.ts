@@ -758,7 +758,7 @@ async function attach(
         const total = files.reduce((t, f) => t + f.size, 0)
         // How far a message's files have got is shown under it while they go; a page's click shows its own
         const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard, !here, nth)) === 'again') break
+        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard, !here, nth, mine)) === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -796,6 +796,8 @@ const PART = {
   longestMs: 90_000,
 } as const
 let partNow: number = PART.first
+/** The largest there may be: less than what something in front of It, as a proxy, has turned away for its size. */
+let mostNow: number = PART.most
 /** How many requests with a file, or a part of one, the door has taken from this tab. */
 let cameThrough = 0
 /** When one this tab sent was last cut off. */
@@ -808,7 +810,7 @@ function wentThrough(bytes: number, began: number): void {
   const goes = Math.floor((bytes / Math.max(1, now - began)) * (breaks ? PART.breaksMs : PART.holdsMs))
   // Where less went than was to, as with the last of a file, it says only that as much goes and more
   if (bytes < partNow && goes < partNow) return
-  partNow = Math.max(PART.least, Math.min(goes, breaks ? partNow * 2 : PART.most, PART.most))
+  partNow = Math.max(PART.least, Math.min(goes, breaks ? partNow * 2 : mostNow, mostNow))
 }
 /** How long one that carries so many bytes is waited for. */
 const within = (bytes: number): number => (cameThrough ? PART.longestMs : uploadBudgetMs(bytes))
@@ -856,10 +858,11 @@ export async function upload(
   onSent?: (bytes: number) => void,
   left = false,
   nth = ++clicksBegun,
+  mine: () => boolean = () => true,
 ): Promise<'done' | 'again'> {
   await takeTurn(nth)
   try {
-    return await uploadNow(n, file, what, grant, onSent, left)
+    return await uploadNow(n, file, what, grant, onSent, left, mine)
   } finally {
     endTurn()
   }
@@ -871,8 +874,10 @@ async function uploadNow(
   grant: string,
   onSent: ((bytes: number) => void) | undefined,
   left: boolean,
+  mine: () => boolean,
 ): Promise<'done' | 'again'> {
-  if (file.size > (left ? PART.least : partNow) || reached.has(`${what.sha256}:${n}`)) return inParts(n, file, what, grant, onSent, left)
+  if (file.size > (left ? PART.least : partNow) || reached.has(`${what.sha256}:${n}`)) return inParts(n, file, what, grant, onSent, left, mine)
+  if (!mine()) throw new Error('This browser’s pairing has ended.')
   const began = performance.now()
   let answered: Response
   try {
@@ -885,7 +890,7 @@ async function uploadNow(
     wentThrough(file.size, began)
     return 'done'
   }
-  return refused(answered, began)
+  return refused(answered, file.size, began)
 }
 
 /**
@@ -905,6 +910,7 @@ async function inParts(
   grant: string,
   onSent: ((bytes: number) => void) | undefined,
   left: boolean,
+  mine: () => boolean,
 ): Promise<'done' | 'again'> {
   const which = `${what.sha256}:${n}`
   let asks = left && !reached.has(which)
@@ -918,16 +924,15 @@ async function inParts(
         await takeTurn(++clicksBegun)
         thisTurn = 0
       }
+      // It may have waited for its turn for minutes, and a film takes minutes itself: nothing more of it goes once the person has signed out
+      if (!mine()) throw new Error('This browser’s pairing has ended.')
       const length = Math.min(partNow, file.size - offset)
       // Read first, and what was read is sent, not the part of the file: WebKit as it is built for
       // Windows sends as many bytes as such a part has, but from the file's beginning. As a blob, since
       // bytes by themselves hold the site still as they go. A file that cannot be read is no cut line
-      const read = await file
-        .slice(offset, offset + length)
-        .arrayBuffer()
-        .catch(() => {
-          throw cannotSend()
-        })
+      const read = await readSoon(file.slice(offset, offset + length)).catch(() => {
+        throw cannotSend()
+      })
       const part = new Blob([read])
       const began = performance.now()
       let answered: Response
@@ -953,7 +958,7 @@ async function inParts(
       const next = Number.isSafeInteger(said.next) && (said.next as number) >= 0 && (said.next as number) <= file.size ? (said.next as number) : undefined
       // Not the part that comes next: the door says which does
       if (!answered.ok && !(answered.status === 409 && next !== undefined)) {
-        const outcome = await refused(answered, began)
+        const outcome = await refused(answered, length, began)
         if (outcome === 'again') return 'again'
       }
       // This is the part that comes next, and it is not taken: another is still arriving, as the
@@ -973,6 +978,16 @@ async function inParts(
     if (settled(err)) reached.delete(which)
     throw err
   }
+}
+/** Reads a part of a file, for no longer than one may take to go: a drive that is away may never answer, and its turn is wanted by others. */
+function readSoon(part: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error('The file could not be read in time.')), PART.longestMs)
+    void part
+      .arrayBuffer()
+      .then(resolve, reject)
+      .finally(() => clearTimeout(late))
+  })
 }
 /**
  * How far each file that is being sent in parts has got, by its checksum and number, for as long
@@ -1027,8 +1042,8 @@ export function sendingProgress(user: string, artifactId: string, clientActionId
 const cannotSend = () =>
   new ConvexError({ code: 'unavailable', message: 'The file could not be sent. Check the connection: it is kept, and sent again when it can be.' })
 const notJustNow = () => new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now.' })
-/** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
-async function refused(answered: Response, began: number): Promise<'again'> {
+/** What an upload of so many bytes that the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
+async function refused(answered: Response, bytes: number, began: number): Promise<'again'> {
   if (answered.status === 401) return 'again'
   if (answered.status === 429) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 2000 })
   if (answered.status === 507) {
@@ -1038,9 +1053,19 @@ async function refused(answered: Response, began: number): Promise<'again'> {
       message: `The disk It keeps its files on has too little room left for these${typeof keepFree === 'number' ? `: It always leaves ${sizeSaid(keepFree)} of it free` : ''}. Make room on that disk, or delete some pages.`,
     })
   }
-  // Not all of it was there in the time the door gives it, which for a small part is less than the site waits: as one that was cut off
-  if (answered.status === 408) wasCutOff(began)
-  if (answered.status >= 500 || answered.status === 408) throw notJustNow()
+  // It takes a request of any size sent here, so this is something in front of It that takes none so large: they are to be smaller
+  if (answered.status === 413 && bytes > PART.least) {
+    // Of several on their way, one that comes back late says nothing new of what is too large
+    mostNow = Math.max(PART.least, Math.min(mostNow, Math.floor(bytes / 4)))
+    partNow = Math.min(partNow, mostNow)
+    throw notJustNow()
+  }
+  if (answered.status >= 500 || answered.status === 408) {
+    // As one that was cut off. Not all of it was there in the time the door gives it, which for a small part is less than the site
+    // waits; or something in front of It failed, as some do that take none so large
+    wasCutOff(began)
+    throw notJustNow()
+  }
   // Not what It took, or nowhere to put it any more: its page was deleted, say
   throw new ConvexError({ code: 'invalid', message: 'This file could not be sent as it was taken.' })
 }
