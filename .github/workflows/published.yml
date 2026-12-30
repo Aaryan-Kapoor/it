@@ -4,11 +4,13 @@ name: The install from GitHub
 # the five systems a program is published for. Nothing of It is built from this repository:
 # what is installed and upgraded is whatever the release holds.
 #
-# The first job installs a release on a machine that never had It, with the one line from It's
-# page and the install script's own IT_VERSION, sets it up, and publishes a page. The second
-# installs an earlier release the same way, sets it up, publishes a page and pairs a browser,
-# then upgrades to the release under test with `it upgrade`, as a person is told to, and holds
-# the version, the page, the pairing and the background service to having come through.
+# One job holds the release's files to the ones CI built from its commit, which are the ones
+# that every check before the release was made on. The next installs the release on a machine
+# that never had It, with the one line from It's page and the install script's own IT_VERSION,
+# sets it up, and publishes a page. The last installs an earlier release the same way, sets it
+# up, publishes a page and pairs a browser, then upgrades to the release under test with
+# `it upgrade`, as a person is told to, and holds the version, the page, the pairing and the
+# background service to having come through.
 #
 # It runs by itself whenever a release is published, a pre-release too, against that release.
 # It can also be run by hand, with a release's tag (the release marked Latest where none is
@@ -94,6 +96,69 @@ jobs:
             echo "::notice::No upgrade is checked: $from is not older than $tag. Run this workflow by hand with an earlier release as from."
           fi
           { echo "tag=$tag"; echo "from=$from"; echo "upgrade=$upgrade"; } >> "$GITHUB_OUTPUT"
+
+  # That what was published is what CI built and tried, and not files made somewhere else. Each
+  # file of the release is held, by its checksum, to the ones CI built from the release's own
+  # commit, or in a pull request that passed with the very same files (the same git tree). CI
+  # keeps what it built for a few days. Where it has none left to compare with, that is said, and
+  # not that the files are wrong: a release's own run fails for it, one by hand does not.
+  built:
+    name: The files are the ones CI built
+    needs: releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Every file of the release is the one CI built
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.releases.outputs.tag }}
+        run: |
+          at="repos/$GITHUB_REPOSITORY"
+          commit=$(gh api "$at/commits/$TAG" --jq .sha)
+          tree=$(gh api "$at/git/commits/$commit" --jq .tree.sha)
+          gh api "$at/releases/tags/$TAG" --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | sort -k 2 > published
+          echo "The release $TAG, of commit $commit with tree $tree, holds:"
+          cat published
+          # A pull request's run is of the pull request merged with master, which may not be this
+          # commit's files. It counts where it passed and left a note named for this very tree,
+          # and only from a branch of this repository: a fork's could say anything.
+          runs=$(gh api --paginate "$at/actions/runs?head_sha=$commit&per_page=100" --jq '.workflow_runs[] | select(.event != "pull_request" and (.path | test("/(it|master|platforms)\\.yml"))) | .id')
+          # Each answer is kept before it is gone through, so that one GitHub fails to give stops this
+          # here, and good files are not called wrong for it.
+          notes=$(gh api "$at/actions/artifacts?name=passed-$tree&per_page=100" --jq ".artifacts[] | select(.name == \"passed-$tree\" and .expired == false) | .workflow_run | select(.head_repository_id == .repository_id) | .id")
+          for run in $notes; do
+            runs="$runs $(gh api "$at/actions/runs/$run" --jq 'select(.path == ".github/workflows/it.yml" and .event == "pull_request" and .conclusion == "success") | .id')"
+          done
+          compared=no
+          for run in $runs; do
+            programs=$(gh api "$at/actions/runs/$run/artifacts?name=it-programs&per_page=100" --jq '.artifacts[] | select(.expired == false) | .id')
+            for kept in $programs; do
+              gh api "$at/actions/artifacts/$kept/zip" > built.zip
+              rm -rf built
+              unzip -q built.zip -d built
+              (cd built && sha256sum *) | sort -k 2 > "built-$run"
+              compared=yes
+              if diff published "built-$run"; then echo "Each of them is the file that run $run built."; exit 0; fi
+              echo "They are not all the files that run $run built: < is the release's, > is the run's."
+            done
+          done
+          # CI does not yet build one commit the same every time, and only a build that the release
+          # was made from is sure to match
+          again="Two builds of one commit can still differ, so programs built again by hand on the tag may differ from good files."
+          if [ "$compared" = yes ]; then
+            echo "::error::The files of $TAG are not the ones CI built from its source. Publish the it-programs files of a run named above. $again"
+            exit 1
+          fi
+          why="CI has no programs built from its source: it no longer keeps them, or has not built them yet"
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            echo "::error::The files of $TAG were not compared, which does not say that they are wrong. $why. Run the workflow It by hand on the tag $TAG, which builds them again from its very commit, and then run this job again. $again"
+            exit 1
+          fi
+          echo "::notice::The files of $TAG were not compared, which does not say that they are wrong. $why."
 
   install:
     name: Installed from GitHub (${{ matrix.os }})
