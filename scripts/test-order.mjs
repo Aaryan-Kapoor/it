@@ -146,7 +146,12 @@ export const aged = (took, platform) =>
 
 /** Says, on the page of a run on GitHub, which files' times have grown old. It fails nothing. */
 export class Aged {
+  onInit(vitest) {
+    // What is run in parts is all of the tests. Any other run is of some of a file's tests, or under Bun, and takes less
+    this.parts = Boolean(vitest.config.shard)
+  }
   onTestRunEnd(modules) {
+    if (!this.parts) return
     const took = {}
     for (const one of modules) {
       const file = path.relative(root, one.moduleId).replaceAll('\\', '/')
