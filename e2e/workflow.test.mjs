@@ -432,7 +432,13 @@ describe('what the jobs are held to running', () => {
     ])
       expect(stepWith('programs', text), text).toBeGreaterThan(-1)
     const started = [...jobs['programs-smoke'].join('\n').matchAll(/- os: (\S+)\n\s+program: (\S+)/g)].map((m) => `${m[1]} ${m[2]}`)
-    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe', 'ubuntu-latest it-linux-x64'])
+    expect(started).toEqual([
+      'macos-latest it-darwin-arm64',
+      'macos-15-intel it-darwin-x64',
+      'windows-latest it-windows-x64.exe',
+      'ubuntu-latest it-linux-x64',
+      'ubuntu-24.04-arm it-linux-arm64',
+    ])
     const installs = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')]
     expect(installs).toBeDefined()
     expect(installs).not.toMatch(/^ {8}if:/m)
@@ -440,7 +446,12 @@ describe('what the jobs are held to running', () => {
     const pasted = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"')]
     expect(pasted).toMatch(/^ {8}if: runner\.os != 'Windows'$/m)
     const service = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/service.mjs')]
-    expect(service).toMatch(/^ {8}if: runner\.os != 'Linux'$/m)
+    expect(service).toBeDefined()
+    expect(service).not.toMatch(/^ {8}if:/m)
+    // On Linux the runner's account is first given the systemd that is to keep the service
+    const systemd = stepWith('programs-smoke', 'loginctl enable-linger')
+    expect(systemd).toBeGreaterThan(-1)
+    expect(stepWith('programs-smoke', 'node e2e/service.mjs')).toBeGreaterThan(systemd)
     // On both Macs, what macOS makes of the program's signature is printed before the program is started. It must find the
     // one on the program for Apple silicon sound. An Intel program is meant to have none, which codesign ends as a failure for.
     const said = stepWith('programs-smoke', 'codesign -dv "./$PROGRAM"')
