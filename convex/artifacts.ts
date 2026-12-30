@@ -12,6 +12,7 @@ import { heardFrom, withHeard } from './lib/heard'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
+import { lookChanged } from './lib/look'
 import { lastOf, standsOf } from './lib/stands'
 import { bump } from './lib/tally'
 import { faceGoes, followPage, hasCard, nowOf, saidOverFace, showing, workspaceOf, workspaceOfPage } from './lib/workspace'
@@ -404,6 +405,8 @@ export async function removeArtifact(ctx: MutationCtx, a: Doc<'artifacts'>) {
   await faceGoes(ctx, a)
   const job = await ctx.db.insert('deletions', { userId: a.userId, artifactId: a._id, slug: a.slug, title: a.title, requestedAt: Date.now(), attempts: 0 })
   await ctx.db.delete(a._id)
+  // Its pictures go in this same step, and not with the rest a moment later: no screen that was told of one is given it from here on
+  await forgetPictures(ctx, a._id)
   await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: a._id, deletionId: job })
   // A publish of this page may be under way, with a grant that is still good
   await removeLater(ctx, prefixOf(a.userId, a._id), { grantMayBeLive: true, deletionId: job })
@@ -929,7 +932,10 @@ export const rollback = mutation({
     // The page takes the title that version was published with
     await ctx.db.patch(a._id, { currentVersion: version, updatedAt: Date.now(), title: target.title ?? a.title, tour: null })
     // What was taken back is shown no more, a card's picture of it included
-    if (a.currentVersion !== version) await forgetPictures(ctx, a._id)
+    if (a.currentVersion !== version) {
+      await forgetPictures(ctx, a._id)
+      await lookChanged(ctx, a._id, version)
+    }
     return { version }
   },
 })

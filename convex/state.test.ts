@@ -506,7 +506,7 @@ describe('the removing of what a change to thousands of values left behind', () 
     const due = await withPage()
     await due.patch({ [STORE_KEY]: names(MANY, (i) => i) })
     await due.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
-    expect((await naming(due.t, due.page)).sort()).toEqual(['artifacts', 'leftBehind', 'rateLimits', 'revisions', 'states', 'stored'])
+    expect((await naming(due.t, due.page)).sort()).toEqual(['artifacts', 'leftBehind', 'rateLimits', 'revisions', 'states', 'stored', 'undrawn'])
     await deleted(due.t, due.page)
     // The note that records were left behind went with the first batch of what hung off the page
     expect(await due.t.run((ctx) => ctx.db.query('leftBehind').collect())).toEqual([])

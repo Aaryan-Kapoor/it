@@ -29,7 +29,7 @@ import {
   thisProgram,
   triesBand,
 } from '../usage'
-import { asAdmin, type Backend, endOf, removeCopies, startBackend } from './backend'
+import { asAdmin, type Backend, endOf, hearAsAdmin, removeCopies, startBackend } from './backend'
 import { backendFolder, noteNetwork, readConfig, type ServiceConfig } from './config'
 import { makeContent, startDoor } from './door'
 import { KEEP_MS, keepItsFolder } from './kept'
@@ -892,6 +892,7 @@ async function keptDoor(
   const offline = startOffline({
     read: (prefix, file, most) => content.read(prefix, file, most),
     ask: (name, args) => asAdmin(backend, name, args, ASKED_MS),
+    hear: (name, told, refused) => hearAsAdmin(backend, name, told, refused),
     say,
   })
   return {

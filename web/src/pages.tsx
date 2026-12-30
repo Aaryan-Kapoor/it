@@ -131,12 +131,12 @@ export interface Card {
 export { agentName }
 
 /** Both grids can draw a page from its listing without asking for its files: its picture where there is one, and the shape of a page in its own colour until there is. */
-export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; agent: string | null }) {
+export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title' | 'version'>; agent: string | null }) {
   return (
     <>
       <StandIn id={page.id} agent={agent} />
       {/* The page's still picture, where there is one of it as it is now (stills.tsx), over its cover */}
-      <StillPicture artifactId={page.id} />
+      <StillPicture artifactId={page.id} version={page.version ?? undefined} />
     </>
   )
 }
