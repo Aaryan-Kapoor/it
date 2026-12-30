@@ -452,12 +452,24 @@ const test = inParts(whole)
 const really = setTimeout
 const reallyNext = setImmediate
 const pause = (ms: number) => new Promise((r) => really(r, ms))
+/** Waits for something, and where it has not come in time says what was waited for and what the connector did instead. */
 async function until(what: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
   const end = performance.now() + ms
   while (!(await what())) {
-    if (performance.now() > end) throw new Error('what the test waited for did not happen')
+    if (performance.now() > end) throw new Error(`what the test waited for did not happen in ${ms / 1000} seconds: ${what}\n${lately()}`)
     await pause(10)
   }
+}
+/** The end of what the connector wrote to its log and of what it called on It for, which is what is there to look at when a wait runs out. */
+const lately = () => {
+  const last = (title: string, lines: string[]) => [`${title}, the last of ${lines.length}:`, ...lines.slice(-20).map((line) => `  ${line.slice(0, 300)}`)]
+  return [
+    ...last('What the connector wrote to its log', said),
+    ...last(
+      'What it called on It for',
+      stand.calls.map(({ name, args }) => `${name} ${JSON.stringify(args)}`),
+    ),
+  ].join('\n')
 }
 /**
  * Everything that is ready to run has run. Told something, the connector waits on nothing but
