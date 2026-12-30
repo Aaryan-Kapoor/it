@@ -8902,6 +8902,12 @@ describe.skipIf(process.platform !== 'win32')('a closed conversation reopened on
     }
   }
   /**
+   * That the programs of a job that It has just ended are gone. Windows counts a program out of its job
+   * once nothing of it runs any more, and answers for its number until it has cleared the rest away: a
+   * few milliseconds later, or some tenths of a second where every processor is busy.
+   */
+  const haveGone = (...of: number[]) => until(() => !of.some(alive), 5_000)
+  /**
    * A stand-in for an agent app's script, which Node runs: it keeps what it is given, and then
    * ends at once or works on. Working on, it starts a program of its own apart from it, as a
    * command an agent leaves running is, which only the run's job is there to end. Each file it
@@ -9000,7 +9006,7 @@ process.stdin.on('end', () => {
     const name = begun()[0]!
     me('codex', [{ harness: 'codex', sessionId: 'thread-1', stop: true, run: name }])
     await until(() => ended().includes(name), 90_000)
-    expect([alive(own), alive(left)]).toEqual([false, false])
+    await haveGone(own, left)
     await until(() => said.some((line) => line.includes('was stopped by the person')))
     await until(() => !existsSync(path.join(home, 'runs.json')))
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
@@ -9020,7 +9026,7 @@ process.stdin.on('end', () => {
     stand.notKnown!(saidGone())
     // The connector says that its machine is gone only once the run's job has been ended and has answered for it
     expect(await ran).toBe(true)
-    expect([alive(own), alive(left)]).toEqual([false, false])
+    await haveGone(own, left)
     expect(said).toContain("this machine is not one of It's machines any more; stopping")
     expect(said.at(-1)).toBe('stopped')
   }, 180_000)
@@ -9056,7 +9062,7 @@ process.stdin.on('end', () => {
       )
     })
     // By the time it is up, the run that was there is ended with what it started, and neither is held
-    expect([alive(own), alive(left)]).toEqual([false, false])
+    await haveGone(own, left)
     expect(existsSync(path.join(home, 'runs.json'))).toBe(false)
     expect(said.some((line) => /^a codex conversation \([0-9a-f]{8}\) was still running from before this started/.test(line))).toBe(true)
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)

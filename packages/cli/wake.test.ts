@@ -2775,7 +2775,8 @@ setInterval(() => {}, 1000)
     left.push(ran.left, ran.pid)
     // As a connector that started again does with what it finds noted: by a number that is nobody's, which is never signalled
     expect(await endTree(2_000_000_000, IN_JOB, { harness: 'pi', session: 's-1', run, told: SINCE_TOLD })).toBe('ended')
-    expect([alive(ran.pid), alive(ran.left)]).toEqual([false, false])
+    // Counted out of their job once nothing of them runs any more, their numbers answer for a moment longer
+    await until(() => !alive(ran.pid) && !alive(ran.left), 5_000)
     expect(await ending).toMatch(/^Stand-in exited with /)
     expect(await endTree(2_000_000_000, IN_JOB, { harness: 'pi', session: 's-1', run, told: SINCE_TOLD })).toBe('gone')
   }, 180_000)
