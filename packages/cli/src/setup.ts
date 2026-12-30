@@ -90,7 +90,7 @@ export const KNOWN: Record<Harness, Known> = {
   'claude-code': { label: 'Claude Code', bin: 'claude', min: '2.1.287' },
   codex: { label: 'Codex', bin: 'codex', min: CODEX_MIN_VERSION },
   openclaw: { label: 'OpenClaw', bin: 'openclaw', min: '2026.9.6' },
-  hermes: { label: 'Hermes Agent', bin: 'hermes', min: '0.20.1' },
+  hermes: { label: 'Hermes Agent', bin: 'hermes', min: '0.20.5' },
   opencode: { label: 'OpenCode', bin: 'opencode', min: '1.18.32' },
   pi: { label: 'Pi', bin: 'pi', min: '0.82.0' },
 }
