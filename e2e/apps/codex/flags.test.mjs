@@ -37,11 +37,10 @@ describe.skipIf(!program)('the flags It gives the real Codex', () => {
     const [first, second, ...rest] = carried.argv.slice(1)
     expect([first, second]).toEqual(['exec', 'resume'])
     const text = help('exec', 'resume')
-    // What follows the options: the conversation, and `-` for the message on standard input
+    // What follows the options: the conversation, and `-` for the message on standard input. That
+    // Codex takes both is seen by e2e/apps/codex.mjs, which reopens a conversation with them. Codex's
+    // help is not asked for it, since its sentences are reworded from one version to the next.
     expect(rest.slice(-2)).toEqual([session, '-'])
-    expect(text).toMatch(/Usage: codex exec resume \[OPTIONS\] \[SESSION_ID\] \[PROMPT\]/)
-    // Codex 0.179 also describes what happens when the prompt is omitted.
-    expect(text.replace(/\s+/g, ' ')).toMatch(/If (?:`-` is used, read from stdin|omitted or `-`, read the prompt from stdin)\b/)
     expect(carried.input).toBe('what was done on the page')
     const options = rest.slice(0, -2).filter((word) => word.startsWith('-'))
     expect(options.length).toBeGreaterThan(0)
@@ -50,7 +49,6 @@ describe.skipIf(!program)('the flags It gives the real Codex', () => {
 
   test('`codex queue --thread=<id> --message=<text>`, in the words the connector uses, copied from it', () => {
     const text = help('queue')
-    expect(text).toMatch(/Usage: codex queue \[OPTIONS\] --thread <THREAD> --message <TEXT>/)
     for (const option of ['--thread', '--message']) expect(names(text, option), `codex queue takes ${option}`).toBe(true)
   })
 })
