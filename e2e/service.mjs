@@ -29,7 +29,8 @@ if (!process.env.CI && process.env.IT_E2E_SERVICE !== '1') {
   process.exit(2)
 }
 const windows = process.platform === 'win32'
-const home = mkdtempSync(path.join(os.tmpdir(), 'it-service-'))
+// On Windows a person's folder is named after their account, often with a space or an accent
+const home = mkdtempSync(path.join(os.tmpdir(), windows ? 'it service José-' : 'it-service-'))
 const heldPorts = await holdBase(Number(process.env.IT_PORT ?? 27_000), process.env.IT_PORT ? 1 : 20)
 const port = heldPorts.base
 const env = { ...process.env, IT_HOME: home, IT_PORT: String(port), IT_TELEMETRY_ENABLED: 'false' }
@@ -281,6 +282,16 @@ try {
       retried.code === 0 && recovered && !existsSync(path.join(home, 'startup.json')),
       retried.said.slice(-600),
     )
+    // Where pictures are asked for, their pages are published above, and one more would be counted among them
+    if (!process.env.IT_E2E_PICTURES) {
+      const made = it(['create', 'Hello', '--id', 'hello', '--html', '<!doctype html><p>Hello', '--json'], 60_000)
+      const read = it(['read', 'hello'], 60_000)
+      check(
+        'a page can be published, and is live',
+        made.code === 0 && read.json?.versions?.[0]?.status === 'live',
+        `${made.said.slice(-400)}\n${read.said.slice(-400)}`,
+      )
+    }
   } else check('the service stops before a permanent startup failure is tested', false, beforeFailure.said.slice(-600))
 
   const macDefinition = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'LaunchAgents', 'dev.it.plist') : null
@@ -303,9 +314,27 @@ try {
     `${off.said.slice(-600)}\nnow: ${JSON.stringify(stands())}`,
   )
 
-  // The stopped service's folder again, with the service run by hand: on a Mac to draw with the
-  // system's own WebKit, and everywhere with no browser to draw with, so that only the browser
-  // showing the grid can draw
+  // The Mac's own WebKit draws where there is no other browser, and it is launchd that starts what
+  // it draws in. No setting of a person's names the browser, so it is put in the definition here
+  if (gone && macDefinition && process.env.IT_E2E_PICTURES) {
+    const name = 'with no other browser, the Mac’s own WebKit draws both in the service that launchd runs'
+    const from = tail(Infinity).length
+    writeFileSync(
+      macDefinition,
+      savedDefinition.replace(/<key>EnvironmentVariables<\/key>\s*<dict>/, '$&<key>IT_OFFLINE_BROWSER</key><string>/usr/bin/osascript</string>'),
+    )
+    registered = true
+    const loaded = spawnSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, macDefinition], { encoding: 'utf8', timeout: 30_000 })
+    if (await until(answers, 60_000)) await drawn(name, { by: 'service', name: 'webkit-' }, () => tail(Infinity).slice(from))
+    else check(name, false, `the service did not start: ${loaded.stderr}\n${tail()}`)
+    const removed = it(['service', 'uninstall', '--json'], 180_000)
+    registered = removed.code !== 0
+    const quiet = await until(async () => !stands().running && !(await answers()), 60_000, 1000)
+    check('and that service is taken away again, and nothing of it runs', !registered && Boolean(quiet), removed.said.slice(-600))
+  }
+
+  // The stopped service's folder again, with the service run by hand and no browser to draw
+  // with, so that only the browser showing the grid can draw
   const byHand = async (name, more, how) => {
     const child = spawn(program, ['serve'], { env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'] })
     // Run by hand, what it writes down is on its own output and in no log
@@ -321,8 +350,6 @@ try {
     }
   }
   if (gone && process.env.IT_E2E_PICTURES) {
-    if (macDefinition)
-      await byHand('with no other browser, the Mac’s own WebKit draws both', { IT_OFFLINE_BROWSER: '/usr/bin/osascript' }, { by: 'service', name: 'webkit-' })
     await byHand(
       'with no browser on the machine, a phone-sized grid draws the page its markup makes and runs the scripts of neither',
       { IT_OFFLINE_BROWSER: path.join(home, 'absent') },
