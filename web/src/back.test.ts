@@ -16,8 +16,14 @@ import { useNameField } from './workspace-data'
 
 /** Whether the screen is one that a finger is used on, for the rest of a test. */
 const screen = (coarse: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: coarse && q === '(pointer: coarse)', addEventListener() {} }))
-/** Time for a browser to go where its history was asked to, and for the site to have answered that. */
-const settled = () => act(() => new Promise<void>((r) => setTimeout(r, 40)))
+/**
+ * Lets the browser go where its history was asked to, and the site answer that and be on its step again where
+ * anything is open. Each part of that is queued by the one before it and takes no time of its own, so it is given
+ * turns, far more than it has parts, and not a time, which on a slow computer runs out in the middle.
+ */
+const settled = async () => {
+  for (let turns = 0; turns < 20; turns++) await act(() => new Promise<void>((r) => setTimeout(r)))
+}
 const back = () => {
   history.back()
   return settled()
