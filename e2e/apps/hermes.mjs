@@ -29,6 +29,9 @@
 // newest user message begins `[It]` and ends `[action <id>]` for that click. The stand-in answers
 // by running `it patch`, and the page's state and the page in the browser show the change. A
 // second click must then arrive the same way.
+//
+// Last, Hermes is closed and the button pressed once more: It's Auto-wake must reopen the
+// conversation with Hermes's own command, whichever form of id that Hermes gives it.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
@@ -186,7 +189,7 @@ const script = (request) => {
   const said = newestFromUser(request) ?? ''
   if (said.startsWith('[It]')) {
     clickTurns.push(request)
-    return { run: `it patch ${PAGE} '{"pressed":"${clickTurns.length === 1 ? 'yes' : 'again'}"}'` }
+    return { run: `it patch ${PAGE} '{"pressed":"${['yes', 'again'][clickTurns.length - 1] ?? `press ${clickTurns.length}`}"}'` }
   }
   if (said.startsWith('Make a page with one button')) {
     return {
@@ -214,6 +217,28 @@ async function shut(child) {
     await Promise.race([closed, sleep(40_000)])
   }
   await stopped(child, 20_000)
+}
+
+/** Stops Hermes's background gateway, which outlives its terminal, by the process id Hermes notes for it, and only where Hermes says it is its gateway. */
+async function stopGateway() {
+  try {
+    const noted = JSON.parse(readFileSync(path.join(HERMES_HOME, 'gateway.pid'), 'utf8'))
+    if (noted?.kind === 'hermes-gateway' && Number.isInteger(noted.pid) && noted.pid > 1) {
+      process.kill(noted.pid, 'SIGTERM')
+      const end = Date.now() + 20_000
+      while (Date.now() < end) {
+        try {
+          process.kill(noted.pid, 0)
+        } catch {
+          break
+        }
+        await sleep(250)
+      }
+      try {
+        process.kill(noted.pid, 'SIGKILL')
+      } catch {}
+    }
+  } catch {}
 }
 
 /**
@@ -323,6 +348,59 @@ async function resumedInTheTui({ version, session, frame }) {
   } finally {
     await shut(tui)
   }
+}
+
+/**
+ * A click on a page whose conversation is closed: the terminal is closed, as a person closes it,
+ * and Auto-wake has to reopen the conversation with the real `hermes chat --resume`, which asks
+ * the stand-in with the click, and the stand-in's `it patch` changes the page. A Hermes that keeps
+ * its conversations in a gateway leaves the gateway running for ten minutes after that, and
+ * Auto-wake waits for it to go: the run stops it, so as not to wait as long.
+ */
+async function reopenedOnceClosed({ version, frame, tab }) {
+  if (later('0.20.5', version)) {
+    note(`Hermes ${version} reads no message from its input, so It cannot reopen its conversations, and this part is not run`)
+    return
+  }
+  await shut(terminal)
+  await stopGateway()
+  const clicksBefore = clickTurns.length
+  const newest = (await it('read', PAGE)).json?.recentActions?.[0]?.id
+  await frame.locator('#go').click()
+  // Auto-wake waits until no Hermes has been heard from for a while, so that an open one can take the click first
+  const wokenBy = Date.now() + 180_000
+  while (clickTurns.length === clicksBefore && Date.now() < wokenBy) await sleep(500)
+  const turn = clickTurns[clicksBefore]
+  const action = (await it('read', PAGE)).json?.recentActions?.[0]
+  must(
+    'with Hermes closed, a click reopens the conversation, and Hermes asks the model with it',
+    turn && action?.id !== newest && newestFromUser(turn).includes(`[action ${action?.id}]`),
+    JSON.stringify({ action, said: turn && newestFromUser(turn), status: (await statusOf()).hermes, page: await tab.locator('.page-nav').innerText() }),
+  )
+  check(
+    'in the same conversation: the turn that made the page comes before it',
+    turn.messages.some((m) => m.role === 'user' && textOf(m).startsWith('Make a page with one button')),
+    JSON.stringify(turn.messages.map((m) => `${m.role}: ${textOf(m).slice(0, 60)}`)),
+  )
+  // Each press leaves another word on the page, so that this turn's is told from an earlier one's
+  const word = `press ${clicksBefore + 1}`
+  const changed = await until(
+    () => it('state', PAGE),
+    (s) => s.json?.state?.pressed === word,
+    60_000,
+  )
+  check('and its `it patch` changed the page', changed.json?.state?.pressed === word, changed.out + changed.err)
+  const handed = await until(
+    () => it('read', PAGE),
+    (r) => r.json?.recentActions?.find((a) => a.id === action.id)?.delivery === 'handed_off',
+    30_000,
+  )
+  const recorded = handed.json?.recentActions?.find((a) => a.id === action.id)
+  check(
+    'and It records that the click was handed over by reopening the conversation, and not by an add-on',
+    recorded?.delivery === 'handed_off' && recorded?.route === 'queue',
+    JSON.stringify(recorded ?? handed.err),
+  )
 }
 
 try {
@@ -611,12 +689,15 @@ try {
   )
   check('and its `it patch` changed the page again', pressedAgain.json?.state?.pressed === 'again', pressedAgain.out + pressedAgain.err)
   if (model.faults.length) check('the stand-in for the model answered every request', false, model.faults.join('; '))
-  else await resumedInTheTui({ version, session, frame })
+  else {
+    await resumedInTheTui({ version, session, frame })
+    await reopenedOnceClosed({ version, frame, tab })
+    if (model.faults.length) check('the stand-in for the model answered every request once Hermes was closed', false, model.faults.join('; '))
+  }
 } catch (err) {
   if (!(err instanceof Stop)) check(`the run finished (${err.message})`, false, err.stack)
 } finally {
-  // The terminal is closed as a person closes it. Hermes's background gateway outlives it, so it
-  // is stopped by the process id Hermes notes for it, and only where Hermes says it is its gateway.
+  // The terminal is closed as a person closes it, and Hermes's gateway, which outlives it, is stopped.
   // terminal.py closes Hermes itself once its input ends (Ctrl-D, a hang-up, then a kill, ten
   // seconds apart), and is waited for before it is asked to stop: stopped at once, it would
   // leave a Hermes that is slow to close running
@@ -626,24 +707,7 @@ try {
     await Promise.race([closed, sleep(40_000)])
   }
   await stopped(terminal, 20_000)
-  try {
-    const noted = JSON.parse(readFileSync(path.join(HERMES_HOME, 'gateway.pid'), 'utf8'))
-    if (noted?.kind === 'hermes-gateway' && Number.isInteger(noted.pid) && noted.pid > 1) {
-      process.kill(noted.pid, 'SIGTERM')
-      const end = Date.now() + 20_000
-      while (Date.now() < end) {
-        try {
-          process.kill(noted.pid, 0)
-        } catch {
-          break
-        }
-        await sleep(250)
-      }
-      try {
-        process.kill(noted.pid, 'SIGKILL')
-      } catch {}
-    }
-  } catch {}
+  await stopGateway()
   await stopped(service, 60_000)
   await browser?.close().catch(() => {})
   await model?.close()

@@ -277,6 +277,9 @@ describe('the command each agent app is carried on with', () => {
     expect((all.pi as { argv: string[] }).argv).toEqual(['pi', '--print', '--session', UUID])
     expect((all.opencode as { argv: string[] }).argv).toEqual(['opencode', 'run', '--session', 'ses_6f2a9c01ffe4'])
     expect((all.hermes as { argv: string[] }).argv).toEqual(['hermes', 'chat', '--resume', '20261006_005959_a9a014', '--query-file', '-'])
+    // And a conversation that Hermes's gateway holds, by the id it gives it there
+    const held = `local-${'0123456789abcdef'.repeat(4)}`
+    expect((carrying('hermes', held, said, has) as { argv: string[] }).argv).toEqual(['hermes', 'chat', '--resume', held, '--query-file', '-'])
     // Codex in its sandbox for a workspace, with the network and It's own folder, which is what `it` needs, and nothing bypassed
     const codex = (all.codex as { argv: string[] }).argv
     expect(codex.slice(0, 3)).toEqual(['codex', 'exec', 'resume'])
@@ -379,7 +382,35 @@ describe('the command each agent app is carried on with', () => {
       pi: ['--no-session', '-p', 'x', ''],
       opencode: ['--auto', 'ses_', 'ses_a b', 'session', ''],
       // A title, or the word that means the newest conversation, is not an id
-      hermes: ['--yolo', 'latest', 'my plan', '20261006', ''],
+      hermes: [
+        '--yolo',
+        'latest',
+        'my plan',
+        '20261006',
+        '',
+        // Nor is anything but `local-` and the 64 lower-case hex digits of a SHA-256 the gateway's id:
+        // a shorter one, which Hermes takes for the beginning of an id, a longer one, other letters,
+        // anything before or after it, a line's end among it, and what a shell or an option would read
+        'local-',
+        `local-${'0f'.repeat(8)}`,
+        `local-${'0f'.repeat(31)}0`,
+        `local-${'0f'.repeat(32)}0`,
+        `local-${'0F'.repeat(32)}`,
+        `local-${'0g'.repeat(32)}`,
+        `Local-${'0f'.repeat(32)}`,
+        `local_${'0f'.repeat(32)}`,
+        '0f'.repeat(32),
+        `--local-${'0f'.repeat(32)}`,
+        ` local-${'0f'.repeat(32)}`,
+        `local-${'0f'.repeat(32)}\n`,
+        `local-${'0f'.repeat(32)}\n--yolo`,
+        `local-${'0f'.repeat(32)} --yolo`,
+        `local-${'0f'.repeat(31)};x`,
+        `local-${'0f'.repeat(30)}$(x)`,
+        `local-${'0f'.repeat(32)}/20261006_005959_a9a014`,
+        `20261006_005959_a9a014local-${'0f'.repeat(32)}`,
+        `local-${'\uff10f'.repeat(32)}`,
+      ],
     }))
       for (const id of ids) expect(carrying(harness, id, 'x', has), `${harness} ${id}`).toMatch(/conversation id is not one/)
     expect(carrying('openclaw', 'main', 'x', has)).toMatch(/no way to reopen/)
