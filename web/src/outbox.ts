@@ -494,8 +494,23 @@ function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): vo
  */
 let lastGrant: { session: string | null; until: number; asked: ClockReading } | null = null
 /** Notes a deadline this tab asked for and was given for a click made under the session it has now, as the last where it is. */
-function noteGrant(e: Entry, { until, asked }: Grant): void {
+function noteGrant(e: Pick<Entry, 'session'>, { until, asked }: Grant): void {
   if (asked && session === e.session && (lastGrant?.session !== session || lastGrant.asked.mono <= asked.mono)) lastGrant = { session, until, asked }
+}
+/**
+ * Asks for a deadline as a page comes up, before anything is done on it. A click that finds none
+ * asked for a short while ago waits for one to be asked for and to come back, which is a trip to It
+ * and back before the click sets out: so did the first in every tab, and the only one of most tabs
+ * that a link opens. One that is pressed before this has come back asks for its own, as ever.
+ */
+export function readyForClicks(convex: ConvexReactClient): void {
+  if (session === null || (lastGrant?.session === session && askedLately(lastGrant))) return
+  const under = { session }
+  const asked = readClocks()
+  convex.mutation(api.actions.replayGrant, {}).then(
+    ({ until }) => noteGrant(under, { until, asked }),
+    () => {},
+  )
 }
 /**
  * The deadline asked for while a click's page judges it: the asking, which the sending after waits
