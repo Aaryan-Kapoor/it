@@ -218,6 +218,11 @@ const out = (value: unknown): void => written(process.stdout, `${JSON.stringify(
 
 /** Says something to a person, a sentence or a paragraph to the line, on standard output. */
 const tell = (lines: (string | undefined)[]): void => written(process.stdout, `${lines.filter((line) => line !== undefined).join('\n')}\n`)
+/** Takes the background service away, and tells a person who waits for it what is waited for. */
+const removeService = (a: Args): void =>
+  service.uninstall(undefined, () => {
+    if (forPerson(a)) tell(['The background service is still stopping, since it closes its database first. This waits up to five minutes for it.'])
+  })
 
 /** Whether It's add-on is in the app, whatever the app has loaded of it. */
 const inApp = (h: LoadedStatus) => h.addon === 'connected' || h.addon === 'outdated' || h.addon === 'incompatible'
@@ -1869,13 +1874,13 @@ async function uninstall(a: Args) {
     else {
       const was = defined === 'this folder'
       try {
-        service.uninstall()
+        removeService(a)
         if (was) say('The background service is stopped, and no longer starts by itself.')
       } catch (err) {
         throw new Problem(
           `It was not taken off this machine: ${err instanceof Error && err.message.trim() ? err.message.replace(/\.$/, '') : 'the background service could not be stopped or removed'}.`,
           'error',
-          'Nothing else was changed, and It is as it was. Run `it uninstall` again once the service can be stopped.',
+          'Nothing else was changed. Run `it uninstall` again once the service can be stopped.',
         )
       }
     }
@@ -3806,7 +3811,7 @@ async function serviceCommand(a: Args) {
         'invalid',
         'Run this with IT_HOME set to that folder to take it away.',
       )
-    service.uninstall()
+    removeService(a)
     // To a person, in a sentence: it is the last thing some of them ever ask It
     if (forPerson(a))
       return tell([
@@ -4497,7 +4502,7 @@ async function main(given: string[]): Promise<void> {
       }
       // Only the service this folder set up: another folder's is not this one's to remove
       try {
-        if (service.definedFor() === 'this folder') service.uninstall()
+        if (service.definedFor() === 'this folder') removeService(a)
       } catch (err) {
         say(`The background service could not be removed (${String((err as Error).message).slice(0, 200)}). Run \`it service uninstall\` to try again.`)
       }

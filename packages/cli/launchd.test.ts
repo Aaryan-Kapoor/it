@@ -120,6 +120,14 @@ type Standing =
   | 'plutil-of-15'
   /** The definition cannot be read by the person once launchd has been given it. */
   | 'unreadable'
+  /** The agent takes a while to stop. `launchctl bootout` ends well at once, and launchd holds the agent until it has: here for three more looks. */
+  | 'stops-slowly'
+  /** The agent, asked to stop, goes on running. */
+  | 'never-stops'
+  /** The agent is stopping already: `launchctl bootout` ends with 36, and the agent goes on as the two above say. Not seen on a Mac: macOS 26 ended a second stop well too. */
+  | 'stopping-already'
+  /** `launchctl bootout` is refused, and the agent goes on running: in the words macOS 26 had for a service the account may not stop. */
+  | 'refuses-to-stop'
   /** `launchctl` ends with a code that says nothing, whatever it is asked. */
   | 'answers-nothing'
   /** `launchctl print-disabled` ends with a code that says nothing, and answers every other question. */
@@ -135,6 +143,7 @@ function onAMac(run: (mac: Mac) => void): void {
   const homedir = vi.spyOn(os, 'homedir').mockReturnValue(user)
   const [commands, standing, asked] = [path.join(user, 'commands'), path.join(user, 'launchd'), path.join(user, 'launchctl-was-asked')]
   const [askedOf, listed] = [path.join(user, 'launchctl-was-asked-of'), path.join(user, 'launchctl-lists')]
+  const looks = path.join(user, 'launchctl-looks')
   const definition = path.join(user, 'Library', 'LaunchAgents', 'dev.it.plist')
   const uid = process.getuid?.() ?? 501
   try {
@@ -164,6 +173,10 @@ if [ "$1" = print-disabled ]; then
 fi
 case "$1" in
   print)
+    if [ -f '${looks}' ]; then
+      echo look >> '${looks}'
+      if ${is('stops-slowly')} && [ "$(grep -c look '${looks}')" -gt 3 ]; then rm -f '${path.join(standing, 'loaded')}'; fi
+    fi
     if ${is('loaded')}; then
       printf 'gui/${uid}/dev.it = {\\n\\tactive count = 1\\n\\tpath = %s\\n\\ttype = LaunchAgent\\n\\tstate = running\\n}\\n' '${definition}'
     else
@@ -174,6 +187,10 @@ case "$1" in
     if ${is('disabled')}; then printf '\\t\\t"dev.it" => disabled\\n'; fi
     printf '\\t}\\n' ;;
   bootout)
+    if ${is('refuses-to-stop')}; then echo 'Boot-out failed: 1: Operation not permitted'; exit 1; fi
+    if ${is('stops-slowly')} || ${is('never-stops')}; then : > '${looks}'; fi
+    if ${is('stopping-already')}; then echo 'Boot-out failed: 36: Operation now in progress'; exit 36; fi
+    if ${is('stops-slowly')} || ${is('never-stops')}; then exit 0; fi
     if ${is('loaded')}; then rm -f '${path.join(standing, 'loaded')}'; else echo 'Boot-out failed: 3: No such process'; exit 3; fi ;;
   bootstrap)
     refuse=
@@ -249,6 +266,45 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the b
       uninstall()
       expect([existsSync(mac.definition), stands()]).toEqual([false, { installed: false, registered: false, state: 'not loaded', defined: 'none' }])
     }))
+
+  test.each([false, true])('taking away an agent that is slow to stop waits until launchd no longer holds it, stopping already: %s', (already) =>
+    onAMac((mac) => {
+      install()
+      mac.set('stops-slowly')
+      mac.set('stopping-already', already)
+      const slow = vi.fn()
+      uninstall(undefined, slow)
+      expect([mac.has('loaded'), existsSync(mac.definition)]).toEqual([false, false])
+      // Gone within a few seconds, there is nothing to say of the wait
+      expect(slow).not.toHaveBeenCalled()
+    }),
+  )
+
+  test.each([
+    ['does not stop', 'never-stops', 20_000, /is still stopping, so its definition was left where it is\. Run this again/],
+    ['is stopping already and does not end', 'stopping-already', 20_000, /is still stopping, so its definition was left where it is\. Run this again/],
+    ['launchd refuses to stop', 'refuses-to-stop', 3000, /could not be stopped \(Boot-out failed: 1: Operation not permitted\), so its definition was left/],
+  ] as const)('taking away an agent that %s keeps its definition and says so, as soon as waiting is of no more use', (_what, how, after, said) =>
+    onAMac((mac) => {
+      install()
+      mac.set(how)
+      const began = Date.now()
+      let now = began
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000))
+      const slow = vi.fn()
+      try {
+        expect(() => uninstall(20_000, slow)).toThrow(said)
+      } finally {
+        clock.mockRestore()
+      }
+      // Within a few looks of when it is to be said
+      expect(now - began).toBeGreaterThanOrEqual(after)
+      expect(now - began).toBeLessThan(after + 10_000)
+      // And a person is told of the wait once, where there is one
+      expect(slow).toHaveBeenCalledTimes(how === 'refuses-to-stop' ? 0 : 1)
+      expect([mac.has('loaded'), existsSync(mac.definition)]).toEqual([true, true])
+    }),
+  )
 
   test('with the label switched off and no definition from before, the load is refused: said with what turns it on, the definition kept, and nothing registered', () =>
     onAMac((mac) => {
