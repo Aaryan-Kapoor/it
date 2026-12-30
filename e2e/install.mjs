@@ -331,9 +331,9 @@ const whole = (r, release) =>
   ].every(([at, name]) => existsSync(at) && readFileSync(at).equals(readFileSync(path.join(release, name))))
 /** Nothing an install makes for its own use while it runs is still in the folder: no folder of downloads, and no lock. */
 const nothingOfItsOwn = (r) => !existsSync(r.folder) || readdirSync(r.folder).every((f) => !f.startsWith('.'))
-/** Waits, for a few seconds at most, until something is so. */
+/** Waits until something is so, for a minute at most: an install that is waited for downloads the program first, which takes a slow computer ten seconds. */
 const until = async (so) => {
-  for (let i = 0; i < 200 && !so(); i++) await sleep(50)
+  for (const end = Date.now() + 60_000; !so() && Date.now() < end; ) await sleep(50)
   return so()
 }
 /**
@@ -719,12 +719,15 @@ try {
         local.said,
       )
       mkdirSync(path.join(tmp, 'zsh-hung'), { recursive: true })
-      writeFileSync(path.join(tmp, 'zsh-hung', '.zshenv'), 'sleep 60\n')
-      const began = Date.now()
+      // The shell says when it has slept to its end. An install that waited for that finds it said, however fast or slow the computer is
+      writeFileSync(path.join(tmp, 'zsh-hung', '.zshenv'), 'sleep 60\n: > "$HOME/slept"\n')
       const hung = await install('zsh-hung', {}, { shell: zshBinary })
       check(
         'hung zsh startup is bounded without timeout(1) and no unused profile is claimed to work',
-        hung.code === 0 && Date.now() - began < 15_000 && read(path.join(hung.home, '.zshrc')) === null && /PATH file was left alone/.test(hung.said),
+        hung.code === 0 &&
+          read(path.join(hung.home, 'slept')) === null &&
+          read(path.join(hung.home, '.zshrc')) === null &&
+          /PATH file was left alone/.test(hung.said),
         hung.said,
       )
     }
