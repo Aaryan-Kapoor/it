@@ -655,9 +655,8 @@ try {
  * this way.
  */
 function leftRunning() {
-  // On Windows, by the run's folder: in the program's path or its command line
-  if (windows) return processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]
-  if (process.platform !== 'linux') return []
+  // On Windows and on a Mac, by the run's folder: in the program's path or its command line
+  if (process.platform !== 'linux') return processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]
   const left = []
   let pids = []
   try {

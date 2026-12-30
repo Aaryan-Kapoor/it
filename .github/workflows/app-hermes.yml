@@ -25,7 +25,8 @@ name: Hermes Agent, the real app
 #
 # It runs on every pull request, on every push to master, once a night and by hand. It is a
 # workflow of its own and blocks no merge: when Hermes publishes a version that It does not work
-# with, the nightly run goes red, and that is what it is for.
+# with, the nightly run goes red, and that is what it is for. Once a night and by hand the newest
+# Hermes is run on a Mac too, and not on a pull request, since GitHub has few Macs.
 #
 # Every action is pinned to a commit, the checkout keeps no credentials, the token can only read,
 # and no job is given a secret.
@@ -87,13 +88,18 @@ env:
 
 jobs:
   hermes:
-    name: Hermes Agent, ${{ matrix.which }}
-    runs-on: ubuntu-latest
+    name: Hermes Agent, ${{ matrix.which }}${{ matrix.os == 'macos-latest' && ', on a Mac' || '' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
         which: [oldest, '0.21.5', '0.23.1', newest]
+        exclude:
+          - { os: macos-latest, which: oldest }
+          - { os: macos-latest, which: '0.21.5' }
+          - { os: macos-latest, which: '0.23.1' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
