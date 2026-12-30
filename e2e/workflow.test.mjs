@@ -216,7 +216,7 @@ describe('what the jobs are held to running', () => {
     expect(readFileSync(path.join(root, 'addons', 'claude-code', 'loads.test.ts'), 'utf8')).toContain('process.env.IT_CLAUDE_BINS')
   })
 
-  test('both browsers that pages are run in are installed before the unit tests, on every system, so that those tests are not skipped', () => {
+  test('the browsers that pages are run in are installed before the unit tests, on every system, so that those tests are not skipped', () => {
     const install = stepWith('test', 'npx playwright install')
     expect(install).toBeGreaterThan(-1)
     expect(stepWith('test', 'run: npm test')).toBeGreaterThan(install)
@@ -231,7 +231,13 @@ describe('what the jobs are held to running', () => {
     // The tests themselves say which browsers they are: the two that are installed
     const pages = readFileSync(path.join(root, 'packages', 'content', 'page.test.ts'), 'utf8')
     expect(pages).toMatch(/import \{[^}]*\bchromium\b[^}]*\bfirefox\b[^}]*\} from 'playwright'/)
-    expect(pages).not.toMatch(/\bwebkit\b/)
+    // And WebKit, which a step of its own installs on Linux, and where it is not installed is not asked for
+    expect(pages).toMatch(/process\.env\.IT_TEST_WEBKIT \? \(\[\['WebKit', webkit\]\]/)
+    const added = stepWith('test', 'npx playwright install --with-deps webkit')
+    expect(added).toBeGreaterThan(install)
+    expect(stepWith('test', 'run: npm test')).toBeGreaterThan(added)
+    expect(steps('test')[added]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && runner\.os == 'Linux' \}\}$/m)
+    expect(steps('test')[added]).toContain('echo "IT_TEST_WEBKIT=1" >> "$GITHUB_ENV"')
   })
 
   test('the door’s tests, the service’s, the content service’s, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
