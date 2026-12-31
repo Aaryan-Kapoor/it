@@ -4,7 +4,7 @@
 // person last opened it, which filter it is in, and the order of the grid, which is fixed when the
 // grid is drawn for a filter, a search or an order so that no card moves under the person's eyes
 // because an agent finished. Everything here is worked out from what the backend gave.
-import { type AttentionCall, isWorkspaceId, type WorkspaceFacts, type WorkspaceFailure, workspaceStatus } from '@it/protocol'
+import { ALIVE, type AttentionCall, isWorkspaceId, type WorkspaceFacts, type WorkspaceFailure, workspaceStatus } from '@it/protocol'
 import { appChoiceName } from './appmark'
 import { agentName, keptFor } from './lib'
 import { atWorkNow, quietAtWork, type Work } from './pages'
@@ -306,6 +306,82 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
 export const asLeft = (cards: GridCard[], ended: { has(id: string): boolean }, connected: boolean): GridCard[] =>
   cards.map((c) => (c.call && ended.has(c.call.id) ? { ...c, state: 'rest', sentence: null, mark: c.mark ?? (connected ? null : 'Waiting for It') } : c))
 
+/**
+ * The cards as they are now, with every card that says what it said before the very one it was, and
+ * the whole list the very one it was where nothing in it is anything else. The backend says of
+ * every page and workspace anew when one of them changes, or when a machine is only heard from
+ * again: the grid draws the cards that are others, and nothing for the rest.
+ */
+export function sameCards(before: readonly GridCard[], now: GridCard[]): GridCard[] {
+  const was = new Map(before.map((c) => [c.key, c]))
+  let same = before.length === now.length
+  const cards = now.map((c, i) => {
+    const old = was.get(c.key)
+    const is = old && sameCard(old, c) ? old : c
+    if (is !== before[i]) same = false
+    return is
+  })
+  return same ? (before as GridCard[]) : cards
+}
+/** Whether two cards of one key say the same: all that is drawn of a card, and all that its actions and its grid go by. */
+function sameCard(a: GridCard, b: GridCard): boolean {
+  for (const k of SAID) if (a[k] !== b[k]) return false
+  return (
+    a.picture?.id === b.picture?.id &&
+    a.picture?.title === b.picture?.title &&
+    a.picture?.version === b.picture?.version &&
+    a.call?.id === b.call?.id &&
+    a.words.length === b.words.length &&
+    a.words.every((w, i) => w === b.words[i]) &&
+    // Of what it was made from: what it is opened, deleted and found again by, and what tells one agent from another
+    a.workspace?.face?.slug === b.workspace?.face?.slug &&
+    a.page?.id === b.page?.id &&
+    a.page?.version === b.page?.version &&
+    a.page?.face === b.page?.face &&
+    a.page?.workspace === b.page?.workspace &&
+    a.page?.session?.harness === b.page?.session?.harness &&
+    a.page?.session?.id === b.page?.session?.id
+  )
+}
+/** Every field of a card but those that `sameCard` looks into by itself, and the key. One that a card is given later has to be named in one of the two, or the types refuse it. */
+const SAID = Object.keys({
+  id: true,
+  href: true,
+  title: true,
+  app: true,
+  agent: true,
+  harness: true,
+  via: true,
+  machine: true,
+  at: true,
+  from: true,
+  pinned: true,
+  state: true,
+  sentence: true,
+  mark: true,
+  failed: true,
+  unseen: true,
+  pending: true,
+  screen: true,
+} satisfies Record<Exclude<keyof GridCard, 'key' | 'picture' | 'call' | 'words' | 'workspace' | 'page'>, true>) as (keyof GridCard)[]
+
+/**
+ * The moments at which a card stands otherwise, or comes to be one, though the backend says nothing
+ * new, and the only ones, by the time machines are judged by: when each machine with something at
+ * work or waiting on it will be taken to have gone quiet, if it is not heard from again, and when a
+ * page is no longer about to be opened. Each once.
+ */
+export function turnsAt(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[]): number[] {
+  const times = new Set<number>()
+  for (const p of pages) {
+    if (p.work?.turn && p.work.machineSeenAt != null) times.add(p.work.machineSeenAt + ALIVE.onlineMs)
+    if (justPutUp(p)) times.add(p.updatedAt + TO_OPEN_MS)
+  }
+  for (const { facts } of workspaces)
+    if (facts && facts.machine.seenAt !== null && (facts.turn || facts.run || facts.start === 'pending')) times.add(facts.machine.seenAt + ALIVE.onlineMs)
+  return [...times]
+}
+
 /** How long an agent has to open the first page it put up before the page is a card of its own. */
 const TO_OPEN_MS = 10_000
 
@@ -357,9 +433,12 @@ export function agentsAtWork(cards: readonly GridCard[]): number {
  * over.
  */
 function toOpen(p: PageCardRow, listed: ReadonlyMap<string, WorkspaceCardRow>, now: number): boolean {
-  const w = p.workspace && !p.face && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
+  const w = justPutUp(p) && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace!) : undefined
   return w !== undefined && !w.face && atWork(standing(w, now).status)
 }
+
+/** Whether a page is a workspace's, as its agent first put it up, and is not the one that workspace shows. */
+const justPutUp = (p: PageCardRow): boolean => Boolean(p.workspace) && !p.face && p.version === 1
 
 /**
  * Whether a page is the one an archived workspace shows, as the backend says of each page: the
@@ -599,4 +678,33 @@ export function stepFrom(boxes: readonly Box[], at: number, key: 'ArrowLeft' | '
     if (nearer || (sameRow && Math.abs(b.left + b.width / 2 - mid) < Math.abs(was.left + was.width / 2 - mid))) best = i
   }
   return best
+}
+
+/**
+ * As `stepFrom` goes, for cards that lie in rows in their own order, and measuring only the ones
+ * between this card and the end of the row it goes to: a browser that is asked where something
+ * lies in a card it has not drawn draws all of that card first.
+ */
+export function stepAmong(count: number, at: number, key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown', boxOf: (i: number) => Box): number | null {
+  if (at < 0 || at >= count) return null
+  if (key === 'ArrowLeft') return at > 0 ? at - 1 : null
+  if (key === 'ArrowRight') return at < count - 1 ? at + 1 : null
+  const by = key === 'ArrowDown' ? 1 : -1
+  const here = boxOf(at)
+  const boxes = [here]
+  let row: number | null = null
+  for (let i = at + by; i >= 0 && i < count; i += by) {
+    const b = boxOf(i)
+    // Past the row it goes to
+    if (row !== null && Math.abs(b.top - row) > 1) break
+    if (Math.abs(b.top - here.top) > 1) row = b.top
+    boxes.push(b)
+  }
+  const to = stepFrom(boxes, 0, key)
+  return to === null ? null : at + by * to
+}
+/** The card the keys go to with an arrow among `cards`, each by its picture, or nothing where there is none that way. Its cell is measured, which lies round its picture and stays where it is: the picture of the card that has the keys is lifted. */
+export const stepOf = (cards: readonly HTMLElement[], at: number, key: string): HTMLElement | null => {
+  const to = stepAmong(cards.length, at, key as 'ArrowLeft', (i) => cards[i]!.closest('.page-card')!.getBoundingClientRect())
+  return to === null ? null : cards[to]!
 }
