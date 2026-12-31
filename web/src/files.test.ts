@@ -1077,6 +1077,29 @@ describe('a click with files', () => {
       expect(b.state.uploads.map((u) => u.bytes)).toEqual([301])
     })
 
+    test('is sent all the same where that comes before its checksum is made, from the bytes the browser kept; and where it kept none, it is told at once', async () => {
+      const b = it()
+      const put = bytes.put
+      for (const [id, copy] of [
+        ['click-early-001', new Uint8Array(300).fill(8)],
+        ['click-early-002', null],
+      ] as const) {
+        const { file, disk } = onDevice()
+        file.arrayBuffer = () => file.slice().arrayBuffer()
+        bytes.put = async (key, files, room) => {
+          const said = await put(key, copy ? [new Blob([copy])] : files, room)
+          disk.state = 'unreadable'
+          return said
+        }
+        const sent = told(submit(b.client, 'alice', 'page1', envelope(id), () => true, undefined, [file]))
+        await vi.advanceTimersByTimeAsync(100)
+        expect(await sent).toEqual(copy ? 'sent' : { code: 'invalid', message: 'The requested file could not be read.' })
+      }
+      // What was sent is the copy, under the copy's own checksum
+      expect(b.state.uploads.map((u) => [u.sha256, u.bytes])).toEqual([[createHash('sha256').update(Buffer.alloc(300, 8)).digest('hex'), 300]])
+      expect([stored(), bytes.held.size]).toEqual([[], 0])
+    })
+
     test('left by its page is tried for an hour, which it keeps count of for the next tab, and the person is then told of it as of any that could not be sent', async () => {
       const b = it()
       const { file, disk } = onDevice()

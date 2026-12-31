@@ -900,6 +900,17 @@ async function endsOf(file: Blob): Promise<'there' | 'shorter' | 'unreadable'> {
   }
 }
 /**
+ * What the browser keeps of a file this tab has in hand. Where that is the bytes themselves, they
+ * are what was chosen, whatever became of the file on the device.
+ */
+async function copyOf(key: string, n: number): Promise<Blob | undefined> {
+  if (!inHand.has(key)) return undefined
+  const all = await kept_()
+    .get(key)
+    .catch(() => null)
+  return all?.[n - 1]
+}
+/**
  * A file as it can be sent now, and whether it could be read. What a browser holds of a file that
  * was chosen, in the tab and often in what it keeps as well, is where it is on the device, and not
  * its bytes: once the file is changed, moved or deleted there is nothing to send, and an upload of
@@ -909,14 +920,8 @@ async function endsOf(file: Blob): Promise<'there' | 'shorter' | 'unreadable'> {
 async function readyToSend(key: string, n: number, file: Blob, name: string): Promise<{ file: Blob; can: boolean }> {
   const how = await endsOf(file)
   if (how === 'there') return { file, can: true }
-  // Where the browser kept the bytes themselves, they are what was chosen, whatever became of the file
-  if (inHand.has(key)) {
-    const all = await kept_()
-      .get(key)
-      .catch(() => null)
-    const other = all?.[n - 1]
-    if (other && (await endsOf(other)) === 'there') return { file: other, can: true }
-  }
+  const other = await copyOf(key, n)
+  if (other && (await endsOf(other)) === 'there') return { file: other, can: true }
   if (how === 'shorter') throw new ConvexError({ code: 'invalid', message: fileChanged(name) })
   return { file, can: false }
 }
@@ -1212,9 +1217,10 @@ export async function carried(files: Blob[]): Promise<Carried[]> {
 const described = (file: Blob): Carried => ({ name: nameOf(file), type: fileType(file.type), size: file.size, sha256: '' })
 /**
  * Makes the checksums that a click was kept without, and keeps them with it, so that whoever sends
- * it later does not make them again. In the tab it was made in a file that cannot be read is the
- * click's end, and the person is told at once, while they can still choose another. Of a click
- * that was left it is trouble like any other: its disk may be back later.
+ * it later does not make them again. In the tab it was made in a file that cannot be read, there
+ * or where the browser keeps it, is the click's end, and the person is told at once, while they
+ * can still choose another. Of a click that was left it is trouble like any other: its disk may
+ * be back later.
  */
 async function summed(e: Entry, key: string, files: Carried[], mine: () => boolean): Promise<void> {
   const here = inHand.get(key)
@@ -1229,7 +1235,13 @@ async function summed(e: Entry, key: string, files: Carried[], mine: () => boole
         stillUnreadable(e, key, f.name, false)
         throw cannotSend()
       }
-      throw new ConvexError({ code: 'invalid', message: (err as { message?: string } | undefined)?.message || 'This file could not be read.' })
+      const other = await copyOf(key, i + 1)
+      const sum = other && (await sha256Of(other).catch(() => ''))
+      if (sum) {
+        // It is sent from there as well
+        here[i] = other
+        f.sha256 = sum
+      } else throw new ConvexError({ code: 'invalid', message: (err as { message?: string } | undefined)?.message || 'This file could not be read.' })
     }
     if (!mine()) throw new Error('This browser’s pairing has ended.')
     // Only where it is still kept: what was let go of meanwhile is not kept again
