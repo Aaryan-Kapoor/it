@@ -9,7 +9,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { deflateSync } from 'node:zlib'
 import { PICTURE, STILL_SANDBOX } from '@it/protocol'
-import { type Browser, type BrowserType, chromium, firefox } from 'playwright'
+import { type Browser, type BrowserType, chromium, firefox, webkit } from 'playwright'
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from 'vitest'
 import { stillDocument, stillPolicy } from './src/index'
 import { STILL, STILL_VERSION } from './src/runtime.generated'
@@ -27,6 +27,8 @@ const here = (type: BrowserType): boolean => {
 const BROWSERS = [
   ['Chromium', chromium],
   ['Firefox', firefox],
+  // The engine Safari is built on, where CI has installed it with all it needs to start
+  ...(process.env.IT_TEST_WEBKIT ? ([['WebKit', webkit]] as const) : []),
 ] as const
 for (const [name, type] of BROWSERS) {
   const why = 'Bun' in globalThis ? 'Playwright, which runs the browser, does not run under Bun' : `Playwright has no ${name} installed on this machine`
@@ -195,6 +197,14 @@ describe.each(BROWSERS)('a still copy of a page, as %s draws it', (_name, type) 
     }
     pagesAt = `http://localhost:${base + 1}`
     browser = await type.launch({ timeout: 0 })
+    // The first page a browser shows can take Firefox on Windows most of the time a test is
+    // given, so one is shown here, where there is time for it
+    const first = await browser.newPage()
+    try {
+      await first.goto(site, { timeout: 0 })
+    } finally {
+      await first.close()
+    }
   }, 300_000)
   afterAll(async () => {
     try {

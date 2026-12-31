@@ -26,6 +26,7 @@ import {
   LEASE_MS,
   LISTENING_MOST,
   MARK,
+  MODEL_CHOOSERS_BEFORE,
   newer,
   parseJson,
   QUEUES,
@@ -37,6 +38,7 @@ import {
   type StartModelOffer,
   type StartModels,
   type StartPayload,
+  startModelsBefore,
   startModelsOf,
   startModes,
   startPayloadOf,
@@ -54,6 +56,7 @@ import {
 } from '@it/protocol'
 import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
 import { ADDONS } from './addons.generated'
+import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
 import { ClaudeDiscovery, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
 import {
   DeliveryRecovery,
@@ -92,6 +95,7 @@ import {
   writePrivate,
 } from './lib'
 import { incompatible } from './login'
+import { ASKED, askModels, isAsked, ModelLists, standing } from './models'
 import { opencodePlugins, opencodeRefusedAt, unchangedSince } from './opencode-refused'
 import { claudeFolder, profileEnvironment, profileOf, readProfile } from './profiles'
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
@@ -99,7 +103,6 @@ import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
 import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
 import {
-  CLAUDE_MODELS,
   claudeSessionFor,
   codexModelOffer,
   codexModelsFile,
@@ -128,6 +131,7 @@ import {
   t3Running,
   t3RunsIn,
   t3RunsNow,
+  t3Said,
   t3Search,
   t3Send,
   t3Server,
@@ -180,6 +184,8 @@ import {
 } from './wake'
 import { wakeWhy } from './wake-why'
 
+export { type ConnectorInfo, infoFile } from './asking'
+
 /** What a start carries, with a folder typed from the home folder (`~/code`) named whole from this machine's home, as its app is started there. */
 const startHere = (payload: unknown): StartPayload | null => {
   const start = startPayloadOf(payload)
@@ -223,16 +229,6 @@ interface Held {
   /** An add-on has been given it and may be handing it to its agent this moment. */
   served: boolean
 }
-export interface ConnectorInfo {
-  /** A socket only this user can open, where the system has them. */
-  socket?: string
-  port?: number
-  token: string
-  pid: number
-  version: string
-  startedAt: number
-}
-
 const LIVE_MS = 5_000 // an add-on that asked this recently is listening
 /** How often the log says again that an app has It’s add-on turned off, while it stays so. */
 const OFF_SAID_MS = 6 * 3_600_000
@@ -300,7 +296,6 @@ const routeOf = (asked: string | undefined): string => {
   const route = (asked ?? '').split('?')[0]!
   return ROUTES.includes(route) ? route : 'unknown_route'
 }
-export const infoFile = () => inHome('connector.json')
 const socketFile = () => inHome('connector.sock')
 /** Where the socket is opened, before it is given the name add-ons ask at. No longer than that name, since a socket's path can only be so long. */
 const openingFile = () => inHome('connector.new')
@@ -611,19 +606,6 @@ export const codexIn = (env: NodeJS.ProcessEnv): string[] | null =>
   codexCommand(process.platform, env.PATH ?? env.Path ?? '', existsSync, (f) => readFileSync(f, 'utf8'))
 
 /**
- * Bytes as the text they are, or null when they are not UTF-8. Read loosely, a byte that is no
- * character becomes a mark that stands for any such byte: the text would then not be what was
- * sent, and a seal made over the text would hold for bytes it was never made over.
- */
-function textOfBytes(bytes: Buffer): string | null {
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  } catch {
-    return null
-  }
-}
-
-/**
  * The way a click goes when no add-on is there to take it, of the three that start a turn for
  * it. The order is the point of this, and each is asked only where the one before said no:
  *
@@ -719,6 +701,21 @@ const lockHolder = (): number | undefined => {
  * and kept until after it has been taken away.
  */
 export const connectorHeld = (): boolean => lockHeld(lockFile())
+/**
+ * Whether the connector that had this folder has plainly gone: there is no lock, or nothing has
+ * the process number it names. It starts no program to find out, as `connectorHeld` may, so it
+ * can be asked every second. A number that another process has come to have is not told apart.
+ */
+export function connectorGone(): boolean {
+  const pid = lockHolder()
+  if (pid === undefined) return true
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'EPERM'
+  }
+}
 /** Whether the lock is this program's at this moment. */
 const holdsLock = () => lockHolder() === process.pid
 /** What a connector stops with when the lock it took has come to be another's: it does nothing more as the folder's connector. */
@@ -813,11 +810,13 @@ async function unfit(): Promise<Problem | null | undefined> {
 const NOT_STARTED = '\u0000 not started'
 /**
  * How what is done on a conversation's pages would reach it, as the connector answers at
- * `/route`: whether its app is connected here, whether its add-on is listening, how the add-on
- * last spoke for that app, and whether a thread of T3 Code holds it.
+ * `/route`: whether its app is connected here, whether the person chose the app here, whatever has
+ * become of its add-on, whether its add-on is listening, how the add-on last spoke for that app,
+ * and whether a thread of T3 Code holds it.
  */
 export interface Route {
   connected: boolean
+  chosen: boolean
   listening: boolean
   runtime: AddonRuntime['state']
   thread: 'held' | 'none' | 'unknown'
@@ -1996,7 +1995,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(k)
       return (s !== undefined && now - s.seen < LIVE_MS) || (harness === 'codex' && (turnRunning(k, now) || codexOpen(k) === true))
     })
-    const answer = { connected: connected(harness), listening, runtime: runtimes.status(harness).state }
+    const answer = { connected: connected(harness), chosen: chosen(harness), listening, runtime: runtimes.status(harness).state }
     if (harness !== 'claude-code' && harness !== 'codex') return { ...answer, thread: 'none' }
     if (notedThread(key) !== undefined) return { ...answer, thread: 'held' }
     if (t3ThreadsHeld()) return { ...answer, thread: 'unknown' }
@@ -2063,6 +2062,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // What is written down is the thread its clicks go to, which is the one a search found first where it did
     const holding = t3Known.get(key)
     if (holding !== undefined && holding !== 'asking' && holding.thread) noteThread(key, holding.thread)
+    // A workspace whose thread this is, and whose conversation is still looked for, is looked at now
+    for (const [workspace, launched] of t3Launched) if (launched.thread === runs.thread) bindSooner.get(workspace)?.()
     return { ...answer, thread: 'held' }
   }
   /**
@@ -2090,6 +2091,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * been looked for in vain that often, or the connector stops.
    */
   const t3Follows = new Map<string, { at: number; misses: number; retries: number }>()
+  /** What T3 Code said to the last of those looks, which the next goes by as well. */
+  const t3SaidLately = t3Said()
   /** The look this connector is to have again by itself, by the conversation. */
   const followTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The conversation each one carries on as, since It was told so by this connector. */
@@ -2143,7 +2146,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(k)
       return (s !== undefined && Date.now() - s.seen < LIVE_MS) || turnRunning(k, Date.now())
     }
-    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread)
+    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread, undefined, t3SaidLately)
       .catch(() => undefined)
       .then(async (found) => {
         if (!found) return next(misses < 3 ? FOLLOW_SOON_MS : FOLLOW_SELDOM_MS, misses + 1)
@@ -2266,8 +2269,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       })
     return openAsking
   }
-  // The notice alone may go by a look at Windows' processes that is a few minutes old, since it
-  // decides nothing about a click. A routing pass's scan, under way or a moment old, is used as it is.
+  // The notice alone may go by a look at Windows' or a Mac's processes that is a few minutes old,
+  // since it decides nothing about a click. A routing pass's scan, under way or a moment old, is used as it is.
   const openForNotice = (): Promise<OpenClaude[]> => {
     if (discovery.stopped) return Promise.resolve([])
     if (openAsking || performance.now() - openChecked < OPEN_CACHE_MS) return openNow()
@@ -4567,6 +4570,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     files?: Offered['files']
   }
   const startsNow = new Map<string, Start>()
+  /** Whether It takes the lists of the apps' models as they are said now (`TAKES.machineModels`), as it says at its door. */
+  let offersTaken = false
   /** Whether It takes workspaces, as it says at its door (`TAKES.workspaces`): only then are its starts asked for, and what this machine can start reported. */
   let workspacesTaken: boolean | undefined
   /** Reports this machine to It at once, once the report is there to be made: what it can start has changed. */
@@ -4691,41 +4696,94 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (codexListed?.stamp !== stamp) codexListed = { stamp, offer: stamp === 'none' ? undefined : codexModelOffer(file) }
     return codexListed.offer
   }
-  /** What T3 Code last said it offers for its threads (`t3Offers`), and when it was last asked, which is every five minutes at most. */
-  let t3Offered: { at: number; offers?: StartModels; asking?: boolean } = { at: 0 }
+  /** What T3 Code last said it offers for its threads (`t3Offers`), why it did not the last time where it did not, and when it was last asked, which is every five minutes at most, or every minute where it did not say. */
+  let t3Offered: { at: number; offers?: StartModels; why?: 'late' | 'failed'; asking?: boolean } = { at: 0 }
+  /** Asking the apps which models they have is broken off as this connector ends. */
+  const modelsAsked = new AbortController()
+  /** The models the other apps have, each as the app itself says when it is asked. */
+  const lists = new ModelLists((harness) => {
+    if (closing) return Promise.resolve(null)
+    const env = harnessEnv()
+    return askModels(harness, {
+      words: startWords(harness, env).start ?? (process.platform === 'win32' ? null : [PROGRAM[harness] ?? harness]),
+      env,
+      cwd: home(),
+      version: found.find((h) => h.id === harness)?.version ?? null,
+      signal: modelsAsked.signal,
+    })
+  })
+  /** The apps whose models are asked for: those that a start can be made of here, and that It takes models for. */
+  const askedHere = () =>
+    startsHere()
+      .filter(isAsked)
+      .filter((h) => offersTaken || (MODEL_CHOOSERS_BEFORE as readonly string[]).includes(h))
   /**
-   * What each start this machine can make offers to choose: Claude Code's aliases and efforts,
-   * the models Codex lists here, and for a thread of T3 Code what T3 Code offers for that app, or
-   * where it could not say, the same as the app's own.
+   * What each start this machine can make offers to choose: what each app says it has, the models
+   * Codex lists here, and for a thread of T3 Code what T3 Code offers for that app. Where one of
+   * them has none to say, why. Never one's for another's: T3 Code runs a model by a name of its own.
    */
   const startModelsHere = (): StartModels => {
-    const own: Record<string, StartModelOffer | undefined> = { 'claude-code': CLAUDE_MODELS, codex: codexOffer() }
     const out: StartModels = {}
     for (const route of startsHere()) {
-      const [via, harness] = route.includes(':') ? route.split(':', 2) : [undefined, route]
-      const offer = via === 't3' ? (t3Offered.offers?.[harness ?? ''] ?? own[harness ?? '']) : own[harness ?? '']
-      if (offer) out[route] = offer
+      const [via, harness] = route.includes(':') ? (route.split(':', 2) as [string, string]) : [undefined, route]
+      if (via === 't3') {
+        const offer = t3Offered.offers?.[harness]
+        if (offer || t3Offered.offers || t3Offered.why)
+          out[route] = { ...(offer ?? { models: [], efforts: [] }), ...(t3Offered.why ? { why: t3Offered.why } : offer ? {} : { why: 'none' }) }
+      } else if (harness === 'codex') out[route] = codexOffer() ?? { models: [], efforts: [], why: codexListed?.stamp === 'none' ? 'none' : 'failed' }
+      else if (isAsked(harness)) {
+        const offer = lists.offer(harness)
+        if (offer) out[route] = offer
+      }
     }
     return startModelsOf(out)
   }
   /** What It was last told of what this machine's starts offer to choose, so that the same is not said again. */
   let modelsSaid = ''
-  /** Tells It what this machine's starts offer to choose, where that has changed, asking T3 Code again first where it is time to. */
+  /** Tells It what this machine's starts offer to choose, where that has changed, asking the apps and T3 Code again first where it is time to. */
   const reportModels = async (): Promise<void> => {
-    if (!workspacesTaken || closing || over || recovery.erased) return
-    const server = t3Seen?.server
-    if (server && !t3Offered.asking && Date.now() - t3Offered.at > 5 * 60_000) {
-      t3Offered = { ...t3Offered, at: Date.now(), asking: true }
-      const offers = await Promise.resolve()
-        .then(() => t3Offers(server))
-        .catch(() => undefined)
-      // What it said before is kept where it could not be asked this time
-      t3Offered = { at: t3Offered.at, ...(offers ? { offers } : t3Offered.offers ? { offers: t3Offered.offers } : {}) }
+    // Nothing is known of what can be started here before It has said which apps are wanted: to tell it that it is nothing would take away what it has
+    if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
+    const env = harnessEnv()
+    const now = askedHere()
+    for (const harness of ASKED) {
+      if (!now.includes(harness)) lists.forget(harness)
+      else {
+        const version = found.find((h) => h.id === harness)?.version
+        void lists.look(harness, standing(harness, version, env)).then((changed) => (changed ? tellModels() : undefined))
+      }
     }
-    const startModels = startModelsHere()
+    const server = t3Seen?.server
+    if (server && !t3Offered.asking && Date.now() - t3Offered.at > (t3Offered.why ? 60_000 : 5 * 60_000)) {
+      t3Offered = { ...t3Offered, at: Date.now(), asking: true }
+      const said = await Promise.resolve()
+        .then(() => t3Offers(server))
+        .catch(() => ({ why: 'failed' as const }))
+      // What it said before is kept where it could not be asked this time
+      t3Offered = { at: t3Offered.at, ...('offers' in said ? said : { ...(t3Offered.offers ? { offers: t3Offered.offers } : {}), why: said.why }) }
+    }
+    await tellModels()
+  }
+  /** The telling itself. Nothing is told while an app that was found has not been asked to the end yet: what It has of it from before, as from the connector before this one, stands until then. */
+  function tellModels(): Promise<void> {
+    // One at a time, so that an older list never lands after a newer one
+    modelsTold = modelsTold
+      .then(tellModelsNow)
+      .catch((err) => seldom('models', `could not tell It which models this machine offers for a start (${why(err)}); trying again`))
+    return modelsTold
+  }
+  let modelsTold: Promise<void> = Promise.resolve()
+  async function tellModelsNow(): Promise<void> {
+    if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
+    if (t3Offered.asking || askedHere().some((h) => !lists.offer(h))) return
+    const offers = startModelsHere()
+    // An It from before cannot be told that an app did not answer, and would take it to offer nothing: it keeps what it has
+    const unsaid = ([route, o]: [string, StartModelOffer]) => route !== 'codex' && (o.why === 'late' || o.why === 'failed') && !o.models.length
+    if (!offersTaken && Object.entries(offers).some(unsaid)) return
+    const startModels = offersTaken ? offers : startModelsBefore(offers)
     const said = JSON.stringify(startModels)
     if (said === modelsSaid) return
-    await call('mutation', api.workspaces.models, { startModels }).then(
+    await call('mutation', api.workspaces.models, { startModels, ...(offersTaken ? { asked: true } : {}) }).then(
       () => {
         modelsSaid = said
       },
@@ -5179,6 +5237,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   /** How long after its launch a thread's conversation is looked for. */
   const T3_BIND_MS = 24 * 3_600_000
+  /**
+   * And for how long that is every second. T3 Code makes the thread's worktree and starts its app
+   * first, which takes seconds or a minute, and until the conversation is found nothing its agent
+   * says or shows is the workspace's.
+   */
+  const T3_BIND_SOON_MS = 2 * 60_000
   const keepLaunched = () => {
     if (over || recovery.erased) return
     try {
@@ -5197,8 +5261,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const threadBound = new Map<string, string>()
   /** The workspaces whose thread's conversation is being looked for now. */
   const binding = new Set<string>()
+  /** By the workspace, has the next look for it made now, while one is waited for. */
+  const bindSooner = new Map<string, () => void>()
   /**
-   * Looks, every few seconds, for the conversation T3 Code runs in a workspace's thread, and once
+   * Looks, every second at first and then less and less often, and as soon as a command of its
+   * agent's shows that the thread runs it, for the conversation T3 Code runs in a workspace's thread, and once
    * it has one binds the workspace to it and notes that the thread holds it, so that everything
    * typed to the workspace goes to the thread and nowhere else. Looked for until it is found, for
    * a day after the launch at most, while this connector runs.
@@ -5207,7 +5274,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (binding.has(key)) return
     binding.add(key)
     try {
-      for (let wait = 1000; !closing && !over; wait = Math.min(wait * 2, 30_000)) {
+      for (let wait = 1000; !closing && !over; ) {
         const launched = t3Launched.get(key)
         if (!launched?.thread || Date.now() - launched.at > T3_BIND_MS) break
         if (!t3Seen || Date.now() - t3Seen.at > 5000) t3Seen = { at: Date.now(), server: t3Server() }
@@ -5231,10 +5298,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             break
           }
         }
-        await new Promise((r) => setTimeout(r, wait).unref?.())
+        await new Promise<void>((looked) => {
+          bindSooner.set(key, looked)
+          setTimeout(looked, wait).unref?.()
+        })
+        // Where T3 Code gave no session its command is run again for each look, so those come seldom
+        wait = Date.now() - launched.at < T3_BIND_SOON_MS && t3Refusal() === undefined ? 1000 : Math.min(wait * 2, 30_000)
       }
     } finally {
       binding.delete(key)
+      bindSooner.delete(key)
     }
   }
   /**
@@ -5971,6 +6044,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ...(unfitting && unfitting !== NOT_ASKED ? { unfit: `${unfitting.message} ${unfitting.hint ?? ''}`.trim() } : {}),
           ...(unfitting === NOT_ASKED ? { unchecked: true } : {}),
           ...(unread || unsettled.size ? { heldRuns: (unread ? 1 : 0) + unsettled.size } : {}),
+          ...(service.askedOfWindows() ? { task: service.askedOfWindows() } : {}),
           version: VERSION,
           pid: process.pid,
           waiting: inbox.length,
@@ -6627,6 +6701,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     cutTaken = door?.takes.includes(TAKES.turnCut)
     if (door === undefined) return seldom('door', 'could not ask It at its door which later forms of a call it takes; asked again in a minute')
     // Whether It takes workspaces: its starts are then asked for, and what this machine can start is reported
+    offersTaken = door.takes.includes(TAKES.machineModels)
     const startsTaken = door.takes.includes(TAKES.workspaces)
     if (startsTaken !== workspacesTaken) {
       workspacesTaken = startsTaken
@@ -7341,6 +7416,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // started: nothing It runs with nobody watching runs on once It has been stopped. What each
   // was reopened for is given back, and is reopened for again when It next starts.
   closing = true
+  modelsAsked.abort()
   await discovery.stop()
   for (const timer of markTimers) clearTimeout(timer)
   for (const timer of followTimers.values()) clearTimeout(timer)
@@ -7421,46 +7497,5 @@ function macOk(token: string, nonce: string, what: string, given: string): boole
   return timingSafeEqual(Buffer.from(mac(token, nonce, what)), Buffer.from(given))
 }
 
-/**
- * How `it hook` and `it wait` reach the connector on this machine. Null when it is not running.
- * The request is sent to the connector itself, on a connection of this program's own: over a
- * port, a runtime's own way of asking could be sent through a proxy named in the environment,
- * and what is asked and answered here is a person's clicks.
- */
-export async function local<T>(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T | null> {
-  const info = readJson<ConnectorInfo>(infoFile())
-  if (!info || typeof info.token !== 'string') return null
-  const where =
-    typeof info.socket === 'string'
-      ? { path: info.socket }
-      : Number.isInteger(info.port) && info.port! > 0 && info.port! < 65536
-        ? { host: '127.0.0.1', port: info.port! }
-        : null
-  if (!where) return null
-  const body = init.body === undefined ? undefined : JSON.stringify(init.body)
-  const method = init.method ?? 'GET'
-  // Over the socket the token is shown. Over a port it never is: the request and the answer
-  // are each sealed with it instead, so a program that took the port learns nothing and can
-  // answer nothing that will be believed.
-  const nonce = randomBytes(16).toString('hex')
-  const proof: Record<string, string> =
-    'path' in where ? { 'x-it-token': info.token } : { 'x-it-nonce': nonce, 'x-it-mac': mac(info.token, nonce, `${method}\n${path}\n${body ?? ''}`) }
-  try {
-    const answered = await ask(where, {
-      method,
-      path,
-      headers: { ...proof, 'content-type': 'application/json' },
-      body,
-      // The whole exchange has this long, however slowly an answer trickles in, and an answer may
-      // be only so large: over a port, whatever is answering may not be the connector at all
-      signal: AbortSignal.timeout(init.timeoutMs ?? 1500),
-      most: 1_000_000,
-    })
-    // Read as text once it is all there: its seal is over the text as it was sent
-    const text = textOfBytes(answered.body)
-    const genuine = text !== null && ('path' in where || macOk(info.token, nonce, `${answered.status}\n${text}`, answered.headers.get('x-it-mac') ?? ''))
-    return answered.status === 200 && genuine ? ((parseJson(text) ?? null) as T | null) : null
-  } catch {
-    return null
-  }
-}
+/** How a command, and a hook that goes the ordinary way, reaches the connector on this machine. */
+export const local = asking({ mac, macOk, send: ask })

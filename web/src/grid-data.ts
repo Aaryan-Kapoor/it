@@ -6,7 +6,7 @@
 // because an agent finished. Everything here is worked out from what the backend gave.
 import { type AttentionCall, isWorkspaceId, type WorkspaceFacts, type WorkspaceFailure, workspaceStatus } from '@it/protocol'
 import { appChoiceName } from './appmark'
-import { agentName } from './lib'
+import { agentName, keptFor } from './lib'
 import { atWorkNow, quietAtWork, type Work } from './pages'
 import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './start-data'
 import { doingNow, failureOf, type Held, heldBy } from './workspace-words'
@@ -105,33 +105,41 @@ function safeStore(): Storage | null {
 }
 
 /**
+ * Writes it, for the person whose tab it is, while the browser is kept for them. A tab closes the page
+ * that is open in it, and says so here, a moment after everything was erased or the browser was paired
+ * for somebody else: nothing of theirs is written back then, nor among what is another's.
+ */
+function keepSeen(kept: SeenKept, person: string | null, store: Store | null): void {
+  if (person === null || keptFor() !== person) return
+  try {
+    store?.setItem(SEEN, JSON.stringify(kept))
+  } catch {
+    // A browser that keeps nothing marks nothing as new once it is looked at again
+  }
+}
+
+/**
  * What this browser keeps of what the person opened here, begun now where nothing is kept yet:
  * everything from before then counts as seen, so that a browser paired today does not mark every
  * page there is.
  */
-export function seenKept(now: number, store: Store | null = safeStore()): SeenKept {
+export function seenKept(now: number, person: string | null, store: Store | null = safeStore()): SeenKept {
   try {
     const kept = JSON.parse(store?.getItem(SEEN) ?? 'null') as SeenKept | null
     if (kept && typeof kept.since === 'number' && kept.at && typeof kept.at === 'object') return kept
   } catch {}
   const fresh: SeenKept = { since: now, at: {} }
-  try {
-    store?.setItem(SEEN, JSON.stringify(fresh))
-  } catch {
-    // A browser that keeps nothing marks nothing as new once it is looked at again
-  }
+  keepSeen(fresh, person, store)
   return fresh
 }
 
 /** Notes that a card is open now, or was until now. */
-export function noteSeen(key: string, now: number, store: Store | null = safeStore()): SeenKept {
-  const kept = seenKept(now, store)
+export function noteSeen(key: string, now: number, person: string | null, store: Store | null = safeStore()): SeenKept {
+  const kept = seenKept(now, person, store)
   kept.at[key] = Math.max(kept.at[key] ?? 0, now)
   const keys = Object.keys(kept.at)
   if (keys.length > SEEN_MOST) for (const old of keys.sort((a, b) => kept.at[a]! - kept.at[b]!).slice(0, keys.length - SEEN_MOST)) delete kept.at[old]
-  try {
-    store?.setItem(SEEN, JSON.stringify(kept))
-  } catch {}
+  keepSeen(kept, person, store)
   return kept
 }
 

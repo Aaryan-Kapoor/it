@@ -52,24 +52,7 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import {
-  type Args,
-  askHelp,
-  beforeDashes,
-  commandLine,
-  fileText,
-  helpWord,
-  json,
-  loose,
-  need,
-  nested,
-  OPTIONS,
-  optionsFor,
-  outputArgs,
-  parse,
-  setValue,
-  text,
-} from './args'
+import { type Args, askHelp, beforeDashes, fileText, helpWord, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -118,6 +101,7 @@ import {
   end,
   enrolledHere,
   forgetMachine,
+  handed,
   hasLeft,
   home,
   inHome,
@@ -163,7 +147,7 @@ import { joinedBefore, login, runsItsOwn } from './login'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
-import { conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
+import { chosenLink, conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { failure as endedSaying } from './serve/ended'
@@ -217,6 +201,11 @@ const out = (value: unknown): void => written(process.stdout, `${JSON.stringify(
 
 /** Says something to a person, a sentence or a paragraph to the line, on standard output. */
 const tell = (lines: (string | undefined)[]): void => written(process.stdout, `${lines.filter((line) => line !== undefined).join('\n')}\n`)
+/** Takes the background service away, and tells a person who waits for it what is waited for. */
+const removeService = (a: Args): void =>
+  service.uninstall(undefined, () => {
+    if (forPerson(a)) tell(['The background service is still stopping, since it closes its database first. This waits up to five minutes for it.'])
+  })
 
 /** Whether It's add-on is in the app, whatever the app has loaded of it. */
 const inApp = (h: LoadedStatus) => h.addon === 'connected' || h.addon === 'outdated' || h.addon === 'incompatible'
@@ -683,7 +672,7 @@ interface Shown {
 }
 /** The page's address to give the person, as `it create` gives it: `url`, and `urlNote` where it is not at the place chosen for links. */
 function addressOf(shown: Shown): { url?: string; urlNote?: string } {
-  const link = typeof shown.link === 'string' && /^http:\/\/[^/?#]+\/p\//.test(shown.link) ? shown.link : undefined
+  const link = chosenLink(shown.link)
   const url = link ?? (typeof shown.url === 'string' ? throughDoor(shown.url) : undefined)
   if (!url) return {}
   return { url, ...(shown.unlinked && !link ? { urlNote: unlinkedNote(shown.unlinked) } : {}) }
@@ -1626,10 +1615,10 @@ type Answers = 'it' | 'another program' | 'nothing' | 'not let ask'
  * It. What is said by It's own door when it cannot or will not pass the question on is no other
  * program, and no running It either.
  */
-async function asked(at: string): Promise<Answers> {
+async function asked(at: string, within = 3000): Promise<Answers> {
   let answer: Response
   try {
-    answer = await direct(`${at}/health`, { signal: AbortSignal.timeout(3000) })
+    answer = await direct(`${at}/health`, { signal: AbortSignal.timeout(within) })
   } catch (err) {
     if (await keptFromIt(err)) return 'not let ask'
     // What answered otherwise than as It answers anything, or at more length than is read, is a program all the same
@@ -1648,11 +1637,16 @@ const healthy = async (at: string): Promise<boolean> => (await asked(at)) === 'i
  * machine can reach it. The backend program answering at its own port is not It running. `it
  * setup` runs that program by itself for as long as it takes, with no site in front of it and
  * nothing to get a click to an agent.
+ *
+ * It's own door is waited for a good while, since a machine that is busy may take some seconds
+ * over it, and an It that is only slow is not to be called stopped. Where nothing listens at the
+ * port the system says so at once. An address elsewhere may be of a machine that is switched
+ * off, of which nothing says so, and is given only the usual few seconds.
  */
 async function answers(): Promise<Answers> {
   try {
     const port = elsewhere() ? undefined : basePort()
-    return await asked(port === undefined ? backend().site : `http://127.0.0.1:${port}`)
+    return port === undefined ? await asked(backend().site) : await asked(`http://127.0.0.1:${port}`, 15_000)
   } catch {
     return 'nothing'
   }
@@ -1863,13 +1857,13 @@ async function uninstall(a: Args) {
     else {
       const was = defined === 'this folder'
       try {
-        service.uninstall()
+        removeService(a)
         if (was) say('The background service is stopped, and no longer starts by itself.')
       } catch (err) {
         throw new Problem(
           `It was not taken off this machine: ${err instanceof Error && err.message.trim() ? err.message.replace(/\.$/, '') : 'the background service could not be stopped or removed'}.`,
           'error',
-          'Nothing else was changed, and It is as it was. Run `it uninstall` again once the service can be stopped.',
+          'Nothing else was changed. Run `it uninstall` again once the service can be stopped.',
         )
       }
     }
@@ -2353,7 +2347,6 @@ const fromAfar = (): boolean => Boolean(process.env.SSH_CONNECTION || process.en
  */
 const led = (a: Args): boolean => forPerson(a) && flow.live() && !elsewhere() && !a.flags.none
 
-/** Waits until a display is there that was not before, and gives its name. Nothing when the time runs out first. */
 /**
  * Asks one question at a plain terminal. Where the person ends it without an answer (Ctrl-C,
  * Ctrl-D, the terminal closed), that is said as what it is and the command ends: under the
@@ -2385,7 +2378,12 @@ function answerTo(rl: readline.Interface, question: string): Promise<string> {
   })
 }
 
-async function newDisplay(before: Set<string>, forMs: number, given?: AbortSignal): Promise<string | undefined> {
+/**
+ * Waits until a screen is paired, where none is, and gives its name. Nothing when the time runs
+ * out first. A browser whose pairing had ended is the same display once it is paired again, so
+ * what is looked for is a display that is paired, and not one that was not there before.
+ */
+async function pairedDisplay(forMs: number, given?: AbortSignal): Promise<string | undefined> {
   const until = Date.now() + forMs
   while (Date.now() < until && !given?.aborted) {
     // Given up the moment the person says to: left to run out its time, it would hold the command open for that long
@@ -2399,9 +2397,9 @@ async function newDisplay(before: Set<string>, forMs: number, given?: AbortSigna
       given?.addEventListener('abort', done, { once: true })
     })
     if (given?.aborted) break
-    const now = await call<{ id: string; name: string }[]>('query', api.displays.list).catch(() => [])
-    const made = now.find((d) => !before.has(d.id))
-    if (made) return made.name
+    const now = await call<{ name: string; paired?: boolean }[]>('query', api.displays.list).catch(() => [])
+    const paired = now.find((d) => d.paired !== false)
+    if (paired) return paired.name
   }
   return undefined
 }
@@ -2450,6 +2448,9 @@ function noAppConnected(usable: readonly { id: Harness }[], old: readonly { id: 
   return `${noAppFound('this machine')} It connects to ${listed(looked)}. Install one, then run \`it setup\` again. ${other}`
 }
 
+/** An app that was seen, as it was connected, to have the add-on. It is not asked once more how it stands. */
+const connectedNow = (h: HarnessStatus): boolean => h.addon === 'connected' || h.addon === 'needs_approval'
+
 /** Leads a person through setup, network access and pairing their first screen. */
 async function settingUpLed(a: Args, begunAlready = false) {
   // What the parts say in sentences is kept, and said at the end where the person has to act on it
@@ -2469,7 +2470,8 @@ async function settingUpLed(a: Args, begunAlready = false) {
       say: quiet,
       background: inBackground,
       name: text(a, 'name'),
-      progress: (got, of) => at.say(flow.bar(got, of)),
+      // All of it here, it is checked and unpacked, which takes a moment more
+      progress: (got, of) => at.say(got === of ? 'unpacking' : flow.bar(got, of)),
       stage: (stage, how) => {
         if (stage === 'program') fetched = how === 'fetching'
         else if (stage === 'service') {
@@ -2530,9 +2532,10 @@ async function settingUpLed(a: Args, begunAlready = false) {
     let woken = await chosen(wanted).catch(() => null)
     // A person is leading this setup, so an app they chose that has It's add-on turned off is turned on again: that is them asking.
     // With `--only` or `--without`, only the apps named are asked for, and one they leave as it is stays turned off
-    const outcomes = await reconcile(wanted, quiet, false, choice?.named ?? wanted)
+    const settled: HarnessStatus[] = []
+    const outcomes = await reconcile(wanted, quiet, false, choice?.named ?? wanted, (h) => void settled.push(h))
     woken ??= await chosen(wanted)
-    const after = await detectAll()
+    const after = await detectAll(settled.filter(connectedNow))
     await call('mutation', api.machines.inventory, { harnesses: after })
     const on = after.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval')
     const failed = after.filter((h) => wanted.includes(h.id) && h.addon !== 'connected' && h.addon !== 'needs_approval')
@@ -2653,7 +2656,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
         flow.line()
         const screen = flow.step('First screen', 'waiting for a browser to pair · enter to skip')
         const skipped = new AbortController()
-        const paired = await flow.unlessEnter(newDisplay(new Set(displays.map((d) => d.id)), 10 * 60_000, skipped.signal)).finally(() => skipped.abort())
+        const paired = await flow.unlessEnter(pairedDisplay(10 * 60_000, skipped.signal)).finally(() => skipped.abort())
         if (paired) screen.done(paired)
         else screen.warn('not paired yet')
         if (!paired) left.push('No screen is paired yet. `it site` prints a new address to open.')
@@ -2676,7 +2679,11 @@ async function settingUpLed(a: Args, begunAlready = false) {
     const byPath = process.platform === 'win32' ? `& '${process.execPath.replace(/'/g, "''")}'` : `'${process.execPath.replace(/'/g, `'\\''`)}'`
     const it = process.env.IT_INSTALL_FLOW && process.env.IT_INSTALL_ON_PATH !== '1' ? byPath : 'it'
     if (!stays) {
-      flow.line(`${flow.bold('It is set up, and it is not running.')} Nothing starts it by itself on this machine, so two things are yours to do:`)
+      // A definition that is kept for the next login starts It then, and only until then is starting it the person's to do
+      const later = service.installedHereOr(false)
+        ? 'To use it before it next starts by itself, two things are yours to do:'
+        : 'Nothing starts it by itself on this machine, so two things are yours to do:'
+      flow.line(`${flow.bold('It is set up, and it is not running.')} ${later}`)
       flow.line()
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
@@ -2958,6 +2965,7 @@ async function settingUp(a: Args, joined: boolean) {
     // and only the apps it names: one that `--only` or `--without` leaves as it is stays turned off
     // What connecting the apps says is said as it happens, and kept, so that nothing it said is said again below
     const saidConnecting = new Set<string>()
+    const settled: HarnessStatus[] = []
     const outcomes = await reconcile(
       wanted,
       (line) => {
@@ -2966,9 +2974,10 @@ async function settingUp(a: Args, joined: boolean) {
       },
       false,
       byPerson ? (choice?.named ?? wanted) : [],
+      (h) => void settled.push(h),
     )
     woken ??= await chosen(wanted)
-    const after = await detectAll()
+    const after = await detectAll(settled.filter(connectedNow))
     // The site is told what was found, and no more than that. Whether this machine can hear a
     // click is the connector's to say, once one is running: said from here, the site would show
     // the machine as online before anything was there to deliver.
@@ -2999,7 +3008,8 @@ async function settingUp(a: Args, joined: boolean) {
         say(trouble)
         // Something runs It all the same: said as what it is, where that can be told, and not as stopped
         if (await answering(1500)) {
-          const registered = service.installedHereOr(undefined)
+          // With no login at the Mac's own screen launchd runs nothing, though the definition waits there
+          const registered = process.platform === 'darwin' && service.launchdHas().has === 'no login' ? false : service.installedHereOr(undefined)
           say(
             registered === false
               ? `It is running now, from an \`${itForAgent()} serve\` that was started by hand, and stops when that does.`
@@ -3556,7 +3566,8 @@ async function status(a: Args) {
   const blocked = found === 'not let ask'
   const learned = (machine as { latest?: unknown } | null | undefined)?.latest
   const newerOut = typeof learned === 'string' && newer(learned, VERSION) ? learned : null
-  const connector = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
+  // What the running service was told of its scheduled task is for this command alone (`service.status`)
+  const { task, ...connector }: Record<string, unknown> = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
   const runtimes = connector.addons as Record<string, HarnessStatus['runtime']> | undefined
   // Where the add-ons reach the connector at a port, as on Windows, a proxy that this
   // environment names for this machine's own address keeps Claude Code's add-on from asking
@@ -3592,7 +3603,7 @@ async function status(a: Args) {
     network: await networkAsItStands(running && !blocked, !blocked),
     ...(database ? { database } : {}),
     connector,
-    background: service.status(),
+    background: service.status(task),
     harnesses: (await detectAll())
       .map((h) => asLoaded({ ...h, ...(runtimes?.[h.id] ? { runtime: runtimes[h.id] } : {}) }))
       .map((h) => (behindProxy && h.id === 'claude-code' && inApp(h) ? { ...h, proxied: true as const } : h)),
@@ -3765,7 +3776,8 @@ async function serviceCommand(a: Args) {
     // Where It was never set up there is no It to speak of, here or joined: a person is told that, as `it status` tells it
     if (forPerson(a) && !enrolledHere() && !here) return tell(['It is not set up on this machine. Run `it setup`.'])
     const found = await answers()
-    const stands = { ...service.status(), running: found === 'it', connector: (await connectorHealth()) ?? { running: false } }
+    const { task, ...connector }: Record<string, unknown> = (await connectorHealth()) ?? { running: false }
+    const stands = { ...service.status(task), running: found === 'it', connector }
     if (!forPerson(a)) return out(stands)
     return tell([
       stands.running
@@ -3798,7 +3810,7 @@ async function serviceCommand(a: Args) {
         'invalid',
         'Run this with IT_HOME set to that folder to take it away.',
       )
-    service.uninstall()
+    removeService(a)
     // To a person, in a sentence: it is the last thing some of them ever ask It
     if (forPerson(a))
       return tell([
@@ -4151,6 +4163,9 @@ async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<stri
 }
 
 async function main(given: string[]): Promise<void> {
+  // The command is the word right after `it`, and nothing is passed over to find it: an agent app decides by that word whether
+  // the person is asked first. This one is PowerShell's own, which PowerShell takes away and any other shell hands on
+  if (given[0] === '--%') throw new Problem('Leave out `--%`: the word right after `it` is the command.', 'invalid')
   // On Windows, JSON that Windows PowerShell 5.1 spoilt on its way in is read whole from the command line, before anything is done with it
   const argv = await recoveredArgs(given)
   const [cmd, ...rest] = argv
@@ -4166,7 +4181,11 @@ async function main(given: string[]): Promise<void> {
   }
   if (cmd === 'hook') {
     usage.heed()
-    return hook(rest[0] ?? '')
+    return hook(rest[0] ?? '', {
+      told: async () => (process.stdin.isTTY ? '' : textOf(process.stdin)),
+      local,
+      handed: (said) => handed(process.stdout, said),
+    })
   }
   // What the background service has the person's shell run, to learn what it gives a program
   if (cmd === 'shell-env') {
@@ -4485,7 +4504,7 @@ async function main(given: string[]): Promise<void> {
       }
       // Only the service this folder set up: another folder's is not this one's to remove
       try {
-        if (service.definedFor() === 'this folder') service.uninstall()
+        if (service.definedFor() === 'this folder') removeService(a)
       } catch (err) {
         say(`The background service could not be removed (${String((err as Error).message).slice(0, 200)}). Run \`it service uninstall\` to try again.`)
       }
@@ -4936,7 +4955,7 @@ async function main(given: string[]): Promise<void> {
 // a pipe, what was written is still on its way for a moment after it was written.
 const whileItRuns = setInterval(() => {}, 1000)
 const began = Date.now()
-const words = commandLine(process.argv.slice(2))
+const words = process.argv.slice(2)
 /**
  * Counts that a command was run: which of It's commands, who ran it (a person at a terminal, an
  * agent app in a conversation, or a script), how it ended and how long it took, in bands. Never

@@ -360,6 +360,27 @@ describe('what each tab of a display says of itself', () => {
     expect(tabs).toEqual([tab(5)])
   })
 
+  test('the tab in front of the person is not put out by any number of hidden ones that speak after it, and goes once it says that it is hidden too', async () => {
+    const { browser, seen } = await household()
+    const laptop = await browser('owner', key(1))
+    const tab = (n: number) => `tab-${String(n).padStart(28, '0')}`
+    await laptop.as.mutation(api.displays.report, said(laptop, tab(0), 1, true))
+    const speak = async (from: number, to: number) => {
+      for (let n = from; n <= to; n++) {
+        vi.advanceTimersByTime(10)
+        await laptop.as.mutation(api.displays.report, said(laptop, tab(n), 1, false))
+      }
+    }
+    await speak(1, 20)
+    const kept = async () => (await seen(laptop.id)).reports!
+    expect((await kept()).filter((r) => r.visible).map((r) => r.tab)).toEqual([tab(0)])
+    expect(await kept()).toHaveLength(16)
+    vi.advanceTimersByTime(10)
+    await laptop.as.mutation(api.displays.report, said(laptop, tab(0), 2, false))
+    await speak(21, 36)
+    expect((await kept()).map((r) => r.tab)).not.toContain(tab(0))
+  })
+
   test('a use is kept as a time, each time it is newer than the one kept, and only from a tab that is visible', async () => {
     const { browser, seen } = await household()
     const laptop = await browser('owner', key(1))

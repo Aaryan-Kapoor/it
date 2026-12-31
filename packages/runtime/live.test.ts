@@ -12,6 +12,8 @@ const page = (body: string, head = '') => `<!doctype html><html><head>${head}</h
 function open(html: string, at = 'index.html') {
   const withIt = html.replace('<head>', '<head><script>window.__IT__={}</script><script src="/__it/runtime.abc.js"></script>')
   const dom = new JSDOM(withIt, { url: `http://content.test/s/tok/v/1/${at}` })
+  // Nothing scrolls in the stand-in, which has no way to ask an element to
+  dom.window.Element.prototype.scrollTo = () => {}
   return dom.window.document
 }
 const how = { base: '/s/tok/v/1/', version: 2 }

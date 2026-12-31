@@ -57,6 +57,7 @@ import {
   type WorkspaceCardRow,
   workspaceCard,
 } from './grid-data'
+import { useMachineList } from './heard'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, onAnswered, onShownAgain, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
@@ -66,7 +67,9 @@ import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound,
 import { openPill, Pill } from './pill'
 import { byFinger } from './pointer'
 import { useKept } from './quietly'
-import type { MachineRow, ScreenRow } from './start-data'
+import { useSession } from './session'
+import type { ScreenRow } from './start-data'
+import { onceDrawnFor } from './still'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
 import './grid.css'
@@ -237,7 +240,7 @@ export function usePlaces(
   const laid = useMemo(() => (hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]), [shown, hole])
 
   const lay = useRef({ laid, hole, for: drawnFor })
-  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const settling = useRef<() => void>(() => {})
   useLayoutEffect(() => {
     const was = lay.current
     lay.current = { laid, hole, for: drawnFor }
@@ -247,8 +250,8 @@ export function usePlaces(
     const el = grid.current
     if (!el || !laid.some((c, i) => c && place.has(c.key) && place.get(c.key) !== i)) return
     el.dataset.moved = ''
-    clearTimeout(settling.current)
-    settling.current = setTimeout(() => delete el.dataset.moved, CALL_STILL_MS)
+    settling.current()
+    settling.current = onceDrawnFor(CALL_STILL_MS, () => delete el.dataset.moved)
   }, [grid, laid, hole, drawnFor])
   return { laid, keepPlace }
 }
@@ -277,7 +280,7 @@ export function PagesGrid({
   onQuery: (q: string) => void
 }) {
   const list = useKept(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
-  const machines = useKept(api.machines.list, {}) as MachineRow[] | undefined
+  const machines = useMachineList()
   const takesScreens = useBackendTakes(TAKES.screens)
   const screensSaid = useKept(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip', true) as ScreenRow[] | undefined
   // On Back the screen names may still be loading. Keep the cards in place so the
@@ -289,10 +292,11 @@ export function PagesGrid({
   const now = useNow(5_000)
   /** The time machines are judged by, and so whether the agents on them are at work. */
   const heard = heardBy(now)
+  const { user } = useSession()
   // What the person opened here, over this grid or in another tab of the browser, which is as good as seen in both
   const written = useSyncExternalStore(hearSeen, seenWritten)
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again each time what is kept of it has changed
-  const seen = useMemo(() => seenKept(serverNow()), [written])
+  const seen = useMemo(() => seenKept(serverNow(), user), [written, user])
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>('newest')
@@ -761,6 +765,8 @@ export function PagesGrid({
                   />
                 ),
               )}
+              {/* Over the cards for a moment as they change places by themselves (`usePlaces`) */}
+              <li className="grid-shield" aria-hidden="true" />
             </ul>
           )}
         </main>
@@ -829,7 +835,8 @@ const cardHandsOn = (el: HTMLElement | null) => () => {
   // An archived card goes as it is brought back, by a button that each of them has in sight
   const its = el.querySelector('.card-back') ? '.card-back' : '.card-preview'
   if (its === '.card-preview' && !el.querySelector(':focus-visible')) return
-  handsOn(el, () => (el.nextElementSibling ?? el.previousElementSibling)?.querySelector<HTMLElement>(its))()
+  // The last of them has the shield of the grid after it, and no card
+  handsOn(el, () => el.nextElementSibling?.querySelector<HTMLElement>(its) ?? el.previousElementSibling?.querySelector<HTMLElement>(its))()
 }
 
 /** What this browser keeps under a name, or nothing where it keeps nothing. */
@@ -944,7 +951,7 @@ export function Card({
       <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a
           // `cover` is the name every card's link has had, which scripts find a page's card by
-          className="cover card-preview"
+          className={`cover card-preview${c.sentence || c.mark ? ' card-preview--said' : ''}`}
           href={c.href}
           data-key={c.key}
           // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide
@@ -1163,6 +1170,7 @@ function Archived({ onKeyDown, ...of }: ArchivedOf & { onKeyDown: (e: ReactKeybo
     <ul className="grid" ref={list} onKeyDown={onKeyDown}>
       {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
       <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={more} onCome={come} />
+      <li className="grid-shield" aria-hidden="true" />
     </ul>
   )
 }
@@ -1192,7 +1200,8 @@ function ArchivedPage({
   if (said) had.current = said
   const got = said ?? had.current
   const unarchive = useMutation(api.workspaces.unarchive)
-  const [seen] = useState(() => seenKept(serverNow()))
+  const { user } = useSession()
+  const [seen] = useState(() => seenKept(serverNow(), user))
   const unreachable = useUnreachable()
   const first = got?.workspaces[0]?.key
   useLayoutEffect(() => {

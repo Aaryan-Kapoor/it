@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -25,6 +26,7 @@ import type net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline, Readable } from 'node:stream'
+import { gunzipSync } from 'node:zlib'
 import { LIMITS, UPLOAD } from '@it/protocol'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { type Browser, type BrowserType, chromium, firefox } from 'playwright'
@@ -48,6 +50,11 @@ function createContent(settings: ContentSettings): Content {
 vi.mock('node:fs/promises', async () => {
   const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
   return { ...real, default: real, open: vi.fn(real.open), mkdir: vi.fn(real.mkdir), statfs: vi.fn(real.statfs) }
+})
+// And gives a file a second name through this, so that a test can have a disk that does not
+vi.mock('node:fs', async () => {
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs')
+  return { ...real, default: real, linkSync: vi.fn(real.linkSync) }
 })
 /**
  * Holds the service up at the next folder it makes, and gives two things: a promise that the
@@ -143,7 +150,8 @@ function ownService(seed = true): void {
     began = lines.length
     content = make().content
     if (seed) await seedFiles(PREFIX, SEED)
-  })
+    // A busy Windows runner has needed more than the ten seconds a hook is given
+  }, 60_000)
   afterAll(() => content.close())
 }
 
@@ -1147,6 +1155,27 @@ describe('bytes', () => {
     expect(runtime.text).toContain('it:hello')
     // The script is the same for every page, and holds nothing of any
     expect(runtime.text.includes(token)).toBe(false)
+  })
+
+  test('It’s own script goes packed to whoever takes gzip, and as it is to anybody else, with the same headers', async () => {
+    const src = /<script src="(\/__it\/runtime\.[0-9a-f]+\.js)">/.exec((await get(`${at}/v/1/index.html`, DOCUMENT)).text)![1]!
+    const plain = await get(src, { 'accept-encoding': 'identity' })
+    expect(plain.headers.get('content-encoding')).toBeNull()
+    const said = (r: Reply) =>
+      Object.fromEntries([...r.headers].filter(([name]) => !['content-encoding', 'content-length', 'date', 'transfer-encoding'].includes(name)))
+    for (const takes of ['gzip', 'gzip, deflate, br', 'br, GZIP;q=0.5', '*']) {
+      const packed = await get(src, { 'accept-encoding': takes })
+      expect([takes, packed.status, packed.headers.get('content-encoding')]).toEqual([takes, 200, 'gzip'])
+      expect(packed.buf.length * 2).toBeLessThan(plain.buf.length)
+      expect(gunzipSync(packed.buf).equals(plain.buf)).toBe(true)
+      expect(said(packed)).toEqual(said(plain))
+    }
+    for (const takes of ['', 'br', 'gzip;q=0', 'gzip; q=0.000, *']) {
+      const r = await get(src, { 'accept-encoding': takes })
+      expect([takes, r.status, r.headers.get('content-encoding'), r.buf.equals(plain.buf)]).toEqual([takes, 200, null, true])
+    }
+    // Whoever keeps an answer for others is told that it depends on what they take
+    expect(plain.headers.get('vary')).toBe('accept-encoding')
   })
 
   test('a page’s own script that fetches one of its HTML files is given the file as it was published', async () => {
@@ -2446,6 +2475,232 @@ describe('the small page of a call', () => {
   })
 })
 
+describe('files a version is given from an earlier one', () => {
+  let settings: ContentSettings
+  beforeAll(() => {
+    began = lines.length
+    const made = make()
+    content = made.content
+    settings = made.settings
+  })
+  afterEach(async () => {
+    vi.mocked(linkSync).mockImplementation((await vi.importActual<typeof import('node:fs')>('node:fs')).linkSync)
+  })
+  afterAll(() => content.close())
+  let pages = 0
+  const pageOf = () => `u/${USER}/shared${++pages}`
+  const large = randomBytes(3 * 1024 * 1024)
+  /** Where a file of a version lies on the disk, and which file that is. */
+  const at = (prefix: string, file: string, on = settings) => path.join(on.dir, ...prefix.split('/').filter(Boolean), sha256(file))
+  const inode = (prefix: string, file: string, on = settings) => lstatSync(at(prefix, file, on), { bigint: true }).ino
+  const have = async (prefix: string, files: ReturnType<typeof entry>[], on?: Content) =>
+    (await control('stage', { prefix, files }, undefined, { on })).json().have
+  const verified = async (prefix: string, files: ReturnType<typeof entry>[], on?: Content) =>
+    (await control('verify', { prefix, files }, undefined, { on })).json()
+  const WHOLE = { ok: true, missing: [] }
+
+  test('are the same files, and only what is new has to be sent', async () => {
+    const page = pageOf()
+    await seedFiles(`${page}/1/`, { 'index.html': 'one', 'film.webm': large, 'app.js': 'app()' })
+    const files = [entry('index.html', 'two'), entry('film.webm', large), entry('app.js', 'app()')]
+    const next = `${page}/2/`
+    expect(await have(next, files)).toEqual([1, 2])
+    expect(inode(next, 'film.webm')).toBe(inode(`${page}/1/`, 'film.webm'))
+    expect(await verified(next, files)).toEqual({ ok: false, missing: ['index.html'] })
+    expect((await upload('index.html', 'two', { prefix: next })).status).toBe(200)
+    expect(await verified(next, files)).toEqual(WHOLE)
+    const { at: shown } = await open({ p: next, v: '2' })
+    expect((await show(`${shown}/v/2/film.webm`)).buf.equals(large)).toBe(true)
+    // The earlier version is as it was, and can go: what they share stays
+    expect((await show(`${(await open({ p: `${page}/1/`, v: '1' })).at}/v/1/index.html`)).text).toBe('one')
+    expect((await control('delete', { prefix: `${page}/1/` })).json()).toEqual({ removed: 4, more: false })
+    expect(await verified(next, files)).toEqual(WHOLE)
+    expect((await show(`${shown}/v/2/film.webm`)).buf.equals(large)).toBe(true)
+    // The version after that has them from this one, and has them when it is declared again, as a publish that is gone on with is
+    for (let i = 0; i < 2; i++) expect(await have(`${page}/3/`, files)).toEqual([0, 1, 2])
+    // A command that sends one all the same replaces it in its own version alone
+    expect((await upload('film.webm', large, { prefix: `${page}/3/` })).status).toBe(200)
+    expect(inode(`${page}/3/`, 'film.webm')).not.toBe(inode(next, 'film.webm'))
+    for (const n of [2, 3]) expect(await verified(`${page}/${n}/`, files)).toEqual(WHOLE)
+  })
+
+  test('are not looked for in another page, in another person’s, or among the files of actions', async () => {
+    const page = pageOf()
+    const words = entry('1', 'secret words')
+    await seedFiles(`${page}/1/`, { '1': 'secret words' })
+    for (const prefix of [`${pageOf()}/2/`, 'u/someone-else/shared1/2/', `${page}/fabc/`]) expect(await have(prefix, [words]), prefix).toEqual([])
+    await seedFiles(`${pageOf()}/f1/`, { '1': 'sent with an action' })
+    expect(await have(`u/${USER}/shared${pages}/2/`, [entry('1', 'sent with an action')])).toEqual([])
+  })
+
+  test('are never what was changed on the disk since, whether or not the service saw it arrive', async () => {
+    const own = make()
+    const page = pageOf()
+    try {
+      await seedFiles(`${page}/1/`, { 'index.html': 'one', 'film.webm': large }, own.content)
+      const other = Buffer.from(large)
+      other[100] = other[100]! ^ 1
+      writeFileSync(at(`${page}/1/`, 'film.webm', own.settings), other)
+      const files = [entry('index.html', 'one'), entry('film.webm', large)]
+      expect(await have(`${page}/2/`, files, own.content)).toEqual([0])
+      // A service that has only just started reads what it finds, and is held to that
+      const later = createContent(own.settings)
+      expect(await have(`${page}/3/`, files, later)).toEqual([0])
+      expect(await verified(`${page}/3/`, files, later)).toEqual({ ok: false, missing: ['film.webm'] })
+    } finally {
+      await own.content.close()
+    }
+  })
+
+  test('are copied where the disk gives no file a second name, and sent where the copy fails', async () => {
+    const page = pageOf()
+    const files = [entry('index.html', 'one'), entry('film.webm', large)]
+    await seedFiles(`${page}/1/`, { 'index.html': 'one', 'film.webm': large })
+    vi.mocked(linkSync).mockImplementation(() => {
+      throw Object.assign(new Error('not here'), { code: 'EPERM' })
+    })
+    expect(await have(`${page}/2/`, files)).toEqual([0, 1])
+    expect(inode(`${page}/2/`, 'film.webm')).not.toBe(inode(`${page}/1/`, 'film.webm'))
+    expect(await verified(`${page}/2/`, files)).toEqual(WHOLE)
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    // The disk fills up once what the version is to have is declared
+    const declared = path.join(settings.dir, 'manifest', ...`${page}/3`.split('/'), 'files.json')
+    vi.mocked(fsp.open).mockImplementation(async (file, flags, ...rest) => {
+      if (flags === 'wx' && existsSync(declared)) throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+      return real(file, flags, ...rest)
+    })
+    try {
+      expect(await have(`${page}/3/`, files)).toEqual([])
+    } finally {
+      vi.mocked(fsp.open).mockImplementation(real)
+    }
+    expect(arrivingUnder(path.join(settings.dir, 'tmp'))).toEqual([])
+  })
+
+  /** How often a stored file was opened to be read while something was done. */
+  async function readsIn(on: ContentSettings, work: () => Promise<unknown>): Promise<number> {
+    vi.mocked(fsp.open).mockClear()
+    await work()
+    return vi.mocked(fsp.open).mock.calls.filter(([file, flags]) => typeof flags === 'number' && String(file).startsWith(path.join(on.dir, 'u'))).length
+  }
+  const several = (count: number, of = 'n') => Object.fromEntries(Array.from({ length: count }, (_, i) => [`${i}.js`, `${of}(${i})`]))
+  const entries = (files: Record<string, string>) => Object.entries(files).map(([name, data]) => entry(name, data))
+
+  test('are not read again for a version after the oldest one went', async () => {
+    const page = pageOf()
+    const files = entries(several(20))
+    await seedFiles(`${page}/1/`, several(20))
+    for (const n of [2, 3]) expect(await have(`${page}/${n}/`, files)).toHaveLength(20)
+    expect((await control('delete', { prefix: `${page}/1/` })).json().more).toBe(false)
+    let last: unknown[] = []
+    expect(
+      await readsIn(settings, async () => {
+        last = await have(`${page}/4/`, files)
+        expect(await verified(`${page}/4/`, files)).toEqual(WHOLE)
+      }),
+    ).toBe(0)
+    expect(last).toHaveLength(20)
+    // What was written to since is not remembered for having lost a name
+    writeFileSync(at(`${page}/4/`, '3.js'), 'N(3)')
+    expect((await control('delete', { prefix: `${page}/2/` })).json().more).toBe(false)
+    expect(await have(`${page}/5/`, files)).toHaveLength(19)
+  })
+
+  test('are taken from an old version one after another, with others answered in between and a new version given them meanwhile', async () => {
+    const page = pageOf()
+    const files = entries(several(60))
+    await seedFiles(`${page}/1/`, several(60))
+    expect(await have(`${page}/2/`, files)).toHaveLength(60)
+    const old = path.dirname(at(`${page}/1/`, '0.js'))
+    let done = false
+    const going = control('delete', { prefix: `${page}/1/` }).finally(() => {
+      done = true
+    })
+    const given = have(`${page}/3/`, files)
+    // How many files were left each time somebody else had a turn. The folder goes at some moment
+    // too, and under Bun not in this thread, so it is looked at once and may not be there. Windows
+    // says of one that is being removed, while anything still has it open, that it may not be read
+    const leftNow = () => {
+      try {
+        return readdirSync(old).length
+      } catch (err) {
+        const { code } = err as NodeJS.ErrnoException
+        if (code !== 'ENOENT' && !(code === 'EPERM' && process.platform === 'win32')) throw err
+        return 0
+      }
+    }
+    const left = new Set<number>()
+    while (!done) {
+      left.add(leftNow())
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    expect((await going).json()).toEqual({ removed: 61, more: false })
+    expect(left.size).toBeGreaterThan(30)
+    expect(await given).toHaveLength(60)
+    for (const n of [2, 3]) expect(await verified(`${page}/${n}/`, files)).toEqual(WHOLE)
+  })
+
+  test('are looked for no longer than a few seconds, and what was found by then is given', async () => {
+    const own = make()
+    const page = pageOf()
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    try {
+      await seedFiles(`${page}/1/`, several(60), own.content)
+      // It is started again, so it remembers nothing, and on a disk that takes a second for each file
+      const later = createContent(own.settings)
+      clock.start()
+      vi.mocked(fsp.open).mockImplementation(async (file, flags, ...rest) => {
+        if (typeof flags === 'number' && String(file).startsWith(path.join(own.settings.dir, 'u'))) clock.pass(1)
+        return real(file, flags, ...rest)
+      })
+      let given: unknown[] = []
+      expect(await readsIn(own.settings, async () => (given = await have(`${page}/2/`, entries(several(60)), later)))).toBeLessThanOrEqual(16)
+      expect(given.length).toBeLessThan(20)
+    } finally {
+      vi.mocked(fsp.open).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('are given up on where a page of the same shape holds something else', async () => {
+    const own = make()
+    const page = pageOf()
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    try {
+      await seedFiles(`${page}/1/`, several(60), own.content)
+      const later = createContent(own.settings)
+      clock.start()
+      vi.mocked(fsp.open).mockImplementation(async (file, flags, ...rest) => {
+        if (typeof flags === 'number' && String(file).startsWith(path.join(own.settings.dir, 'u'))) vi.setSystemTime(Date.now() + 100)
+        return real(file, flags, ...rest)
+      })
+      const other = entries(several(60, 'm'))
+      expect(await readsIn(own.settings, () => have(`${page}/2/`, other, later))).toBeLessThan(30)
+    } finally {
+      vi.mocked(fsp.open).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('are not given to a version that was deleted while they were looked for', async () => {
+    const page = pageOf()
+    await seedFiles(`${page}/1/`, { 'index.html': 'one' })
+    const files = [entry('index.html', 'one')]
+    // Declaring makes the first folder, and giving the version its files the second
+    const first = await atTheNextFolder()
+    const staging = control('stage', { prefix: `${page}/2/`, files })
+    await first.reached
+    const second = await atTheNextFolder()
+    first.goOn()
+    await second.reached
+    expect((await control('delete', { prefix: `${page}/2/` })).json().more).toBe(false)
+    second.goOn()
+    expect((await staging).json().have).toEqual([])
+    expect(existsSync(at(`${page}/2/`, 'index.html'))).toBe(false)
+    expect((await control('verify', { prefix: `${page}/1/`, files })).json()).toEqual(WHOLE)
+  })
+})
+
 describe('uploads', () => {
   ownService(false)
 
@@ -2665,7 +2920,8 @@ describe('uploads', () => {
           address: '127.0.0.1',
         },
       )
-      expect(broken.status).toBe(400)
+      // Which says nothing of the file, and is not told as a file that is not what was declared
+      expect(broken.status).toBe(408)
       expect(filesUnder(path.join(own.settings.dir, 'u'))).toEqual([])
       expect(arrivingUnder(path.join(own.settings.dir, 'tmp'))).toEqual([])
     } finally {
@@ -3070,7 +3326,7 @@ describe('large files', () => {
         controller.error(new Error('the connection dropped'))
       },
     })
-    expect((await part(prefix, small, 20, 10, { body: cut })).status).toBe(400)
+    expect((await part(prefix, small, 20, 10, { body: cut })).status).toBe(408)
     expect(await json(part(prefix, small, 20, 5))).toEqual([200, { ok: true, next: 25 }])
     // Begun again from the start, what had arrived goes, and it arrives whole all the same
     expect(await json(part(prefix, small, 0, 15))).toEqual([200, { ok: true, next: 15 }])
@@ -3309,6 +3565,82 @@ describe('large files', () => {
           .slice(before)
           .filter((e) => e.event === 'disk.unknown' || e.event === 'disk.full'),
       ).toEqual([])
+    } finally {
+      vi.mocked(fsp.statfs).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('what has arrived of a file waits a day for the rest, and goes then', async () => {
+    clock.start()
+    const small = randomBytes(30)
+    const [slept, left] = [filmPrefix('slept'), filmPrefix('left')]
+    for (const prefix of [slept, left]) {
+      await stage(prefix, [entry('film.webm', small)])
+      expect((await part(prefix, small, 0, 20)).json()).toEqual({ ok: true, next: 20 })
+    }
+    // A phone that slept through the night
+    clock.pass(23 * 3600)
+    expect((await part(slept, small, 20, 5)).json()).toEqual({ ok: true, next: 25 })
+    // A day and more after the last of it, and an hour less after the last of the other
+    clock.pass(2 * 3600)
+    expect((await part(slept, small, 25, 5)).json()).toEqual({ ok: true })
+    expect((await part(left, small, 20, 10)).json()).toEqual({ error: 'out_of_order', next: 0 })
+  })
+
+  test('sixty-four of the files that wait may have a part arriving at one moment, and one more is told where to go on, and taken once one of them has ended', async () => {
+    const own = make()
+    const on = own.content
+    const small = randomBytes(30)
+    const ends: ReadableStreamDefaultController<Uint8Array>[] = []
+    const slow = () => new ReadableStream<Uint8Array>({ start: (c) => void ends.push(c) })
+    const prefixes = Array.from({ length: 65 }, (_, i) => filmPrefix(`many-${i}`))
+    for (const prefix of prefixes) await control('stage', { prefix, files: [entry('film.webm', small)] }, undefined, { on })
+    const going = prefixes.slice(0, 64).map((prefix) => part(prefix, small, 0, 20, { on, body: slow() }))
+    await vi.waitFor(() => expect(arrivingUnder(path.join(own.settings.dir, 'tmp'))).toHaveLength(64))
+    const last = prefixes[64]!
+    expect((await part(last, small, 0, 20, { on })).json()).toEqual({ error: 'out_of_order', next: 0 })
+    ends[0]!.error(new Error('the connection dropped'))
+    await going[0]
+    expect((await part(last, small, 0, 20, { on })).json()).toEqual({ ok: true, next: 20 })
+    for (const c of ends.slice(1)) c.error(new Error('the connection dropped'))
+    await Promise.all(going)
+    await on.close()
+  })
+
+  test('where the disk has no room for a file, what has waited ten minutes for the rest of another makes way, and nothing else does', async () => {
+    clock.start()
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs
+    const own = make()
+    const small = randomBytes(30)
+    const [old, late, none] = [filmPrefix('way-old'), filmPrefix('way-late'), filmPrefix('way-none')]
+    const tmp = path.join(own.settings.dir, 'tmp')
+    // Room for nothing more, until one of the files that wait here has gone
+    let waits = Number.POSITIVE_INFINITY
+    vi.mocked(fsp.statfs).mockImplementation((async () => ({
+      bavail: 2 * 1024 ** 3 + (arrivingUnder(tmp).length < waits ? 30 : 0),
+      bsize: 1,
+    })) as unknown as typeof real)
+    const declare = (prefix: string) => control('stage', { prefix, files: [entry('film.webm', small)] }, undefined, { on: own.content })
+    try {
+      for (const prefix of [old, late]) {
+        expect((await declare(prefix)).status).toBe(200)
+        expect((await part(prefix, small, 0, 20, { on: own.content })).status).toBe(200)
+        if (prefix === old) clock.pass(599)
+      }
+      waits = 2
+      expect(arrivingUnder(tmp)).toHaveLength(2)
+      // A second short of ten minutes nothing goes
+      expect((await declare(none)).status).toBe(507)
+      expect(arrivingUnder(tmp)).toHaveLength(2)
+      clock.pass(1)
+      // Its own file does not make way for itself
+      expect((await declare(old)).status).toBe(507)
+      expect(arrivingUnder(tmp)).toHaveLength(2)
+      expect((await declare(none)).status).toBe(200)
+      expect(arrivingUnder(tmp)).toHaveLength(1)
+      expect((await part(late, small, 20, 10, { on: own.content })).json()).toEqual({ ok: true })
+      expect((await part(old, small, 20, 10, { on: own.content })).json()).toEqual({ error: 'out_of_order', next: 0 })
     } finally {
       vi.mocked(fsp.statfs).mockImplementation(real)
       await own.content.close()
@@ -4014,6 +4346,12 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
   /** The name the pages' port is reached by here, which is no machine's. */
   const HOST = 'pages.invalid'
   const OWN = `http://${HOST}:${PAGES}`
+  /**
+   * What the browser said with a request that is answered here in place of a server, but for its
+   * taking what is packed: Firefox does not unpack an answer that is given to it in this way, as
+   * it does one that arrives, and would be left without It's script.
+   */
+  const unpacked = ({ 'accept-encoding': _packed, ...said }: Record<string, string>): Record<string, string> => said
   let browser: Browser
   // A browser is slow to start on a machine that is busy, and Firefox can be slow to close on
   // Windows, longer than the ten seconds a hook is given unless it says otherwise
@@ -4041,7 +4379,7 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
         const url = new URL(route.request().url())
         asked.push({ url: url.href, said: route.request().headers() })
         if (url.origin !== OWN) return route.fulfill({ status: 404, body: '' })
-        const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: route.request().headers() })
+        const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: unpacked(route.request().headers()) })
         await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: r.buf })
       })
       const tab = await context.newPage()
@@ -4063,6 +4401,48 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
       expect(elsewhere.length).toBeGreaterThanOrEqual(3)
       expect(elsewhere.filter((a) => JSON.stringify(a).includes(token))).toEqual([])
       await context.close()
+    },
+    300_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'It’s script arrives packed over a real connection, runs, and keeps the showing’s token from the site a link leads to',
+    async () => {
+      const prefix = `u/${USER}/packed/1/`
+      const listen = async (answer: http.RequestListener) => {
+        const server = http.createServer(answer)
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+        return { server, at: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}` }
+      }
+      const told: string[] = []
+      const elsewhere = await listen((req, res) => {
+        if (req.url === '/target') told.push(JSON.stringify(req.headers))
+        res.end('elsewhere')
+      })
+      const scripts: unknown[] = []
+      const own = await listen(async (req, res) => {
+        const r = await show(req.url!, { headers: req.headers as Record<string, string> })
+        if (req.url!.startsWith('/__it/runtime.')) scripts.push(r.headers.get('content-encoding'))
+        res.writeHead(r.status, Object.fromEntries(r.headers)).end(r.buf)
+      })
+      const context = await browser.newContext()
+      try {
+        await seedFiles(prefix, {
+          'index.html': `<html><head><meta name="referrer" content="unsafe-url"></head><body><a id="go" target="_blank" href="${elsewhere.at}/target">go</a></body></html>`,
+        })
+        const { at, token } = await open({ p: prefix, a: 'packed', s: 'packed' })
+        const tab = await context.newPage()
+        tab.setDefaultTimeout(120_000)
+        await tab.goto(`${own.at}${at}/v/1/index.html`, { waitUntil: 'load' })
+        expect(scripts).toEqual(['gzip'])
+        expect(await tab.evaluate(() => typeof (window as { It?: { action?: unknown } }).It?.action)).toBe('function')
+        await tab.locator('#go').click({ noWaitAfter: true })
+        await expect.poll(() => told.length, { timeout: 60_000 }).toBe(1)
+        expect(told[0]).not.toContain(token)
+      } finally {
+        await context.close()
+        for (const { server } of [own, elsewhere]) server.close()
+      }
     },
     300_000,
   )
@@ -4110,7 +4490,7 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
                   body: `<iframe id="page" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock" referrerpolicy="no-referrer" src="${OWN}${at}/v/1/${file}"></iframe>`,
                 })
               if (url.origin !== OWN) return route.fulfill({ status: 404, body: '' })
-              const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers })
+              const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: unpacked(headers) })
               await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: r.buf })
             })
             const tab = await context.newPage()
@@ -4191,7 +4571,7 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
                 body: `<iframe id="page" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock" referrerpolicy="no-referrer" src="${OWN}${at}/v/1/${file}"></iframe>`,
               })
             if (url.origin !== OWN) return route.fulfill({ status: 404, body: '' })
-            const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: route.request().headers() })
+            const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: unpacked(route.request().headers()) })
             await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: r.buf })
           })
           const tab = await context.newPage()

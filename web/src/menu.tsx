@@ -11,6 +11,7 @@ import { Glyph } from './glyphs'
 import { hearFrame } from './keyboard'
 import { composing } from './keys'
 import { hearLeft } from './lib'
+import { openDialogs } from './overlay'
 
 /** How long after a finger is lifted the click that its tap makes may still come. */
 const CLICK_COMES_MS = 400
@@ -47,7 +48,8 @@ function takeTap(): void {
  * gone to, where it would be left open out of sight, and be there still on coming back; and on a
  * phone with Back, which then goes nowhere (back.ts). The tap of a finger that closes it does that and
  * no more, as beside the tray and the composer: nearly all there is to tap beside a menu on a phone
- * is a card, which would open.
+ * is a card, which would open. A dialog that came up over it since, as the question before a page is
+ * deleted does, is what the finger is for, and its tap does what a mouse's click does.
  */
 export function useAway(open: boolean, its: (at: Element) => boolean, away: () => void): void {
   const now = useRef({ its, away })
@@ -55,9 +57,10 @@ export function useAway(open: boolean, its: (at: Element) => boolean, away: () =
   useBack(open, away)
   useEffect(() => {
     if (!open) return
+    const there = new Set(openDialogs())
     const pressed = (e: PointerEvent) => {
       if (e.target instanceof Element && now.current.its(e.target)) return
-      if (e.pointerType === 'touch') takeTap()
+      if (e.pointerType === 'touch' && openDialogs().every((box) => there.has(box))) takeTap()
       now.current.away()
     }
     document.addEventListener('pointerdown', pressed, true)

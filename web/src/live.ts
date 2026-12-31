@@ -26,6 +26,8 @@ const agentOf = (json: string | undefined): State => {
 }
 
 export interface LiveState {
+  /** The revision of the state as it is held now; none until it has arrived. */
+  revision: () => number | undefined
   /** The whole state as it is held now, as a message for a document that has just been given its channel; none until it has arrived. */
   whole: () => SiteToPage | null
   /** Hears each message that brings the page's frame up to date. Returns how to stop hearing. */
@@ -85,5 +87,6 @@ export function useLiveState(artifactId: Id<'artifacts'>): LiveState {
     hearers.current.add(hear)
     return () => void hearers.current.delete(hear)
   }, [])
-  return useMemo(() => ({ whole, listen }), [whole, listen])
+  const revision = useCallback(() => held.current?.revision, [])
+  return useMemo(() => ({ revision, whole, listen }), [revision, whole, listen])
 }

@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { fieldsOf, opencodePlugins, opencodeRefusedAt, refusedIn, unchangedSince } from './src/opencode-refused'
 
 // The lines OpenCode writes when it refuses a plugin, as each version wrote them (seen with
@@ -112,6 +113,103 @@ describe('whether OpenCode refused to load It’s add-on', () => {
     log(refusedBy2(after(1000), plugin))
     utimesSync(path.join(logs, 'opencode.log'), after(-5000), after(-5000))
     expect(opencodeRefusedAt([plugin], [logs])).toBeUndefined()
+  })
+
+  describe('looked at every few seconds', () => {
+    // Which logs a look opens, by name
+    let opened: string[]
+    const look = () => {
+      opened = []
+      return opencodeRefusedAt([plugin], [logs])
+    }
+    /** Writes a log as it would be had it last been written at that moment. */
+    const logAt = (name: string, at: Date, ...lines: string[]) => {
+      writeFileSync(path.join(logs, name), `${lines.join('\n')}\n`)
+      utimesSync(path.join(logs, name), at, at)
+    }
+    beforeEach(() => {
+      const open = fs.openSync
+      vi.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
+        if (String(file).endsWith('.log')) opened.push(path.basename(String(file)))
+        return open(file, ...rest)
+      })
+      syncBuiltinESMExports()
+      // A few seconds on, so that the logs a test writes have been left alone for long enough
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000)
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      syncBuiltinESMExports()
+    })
+
+    test('reads each log once while none of them changes, and answers the same at every look', () => {
+      logAt('1.log', after(3000), refusedBy2(after(1000), plugin))
+      logAt('2.log', after(2000), refusedBy2(after(2000), plugin))
+      logAt('3.log', after(1000), 'timestamp=2026-11-11T00:00:00.000Z level=INFO message=init')
+      expect(look()).toBe(after(2000).getTime())
+      expect(opened).toEqual(['1.log', '2.log', '3.log'])
+      for (let n = 0; n < 10; n++) {
+        expect(look()).toBe(after(2000).getTime())
+        expect(opened).toEqual([])
+      }
+    })
+
+    test('reads again only the log that was written to, and sees a refusal in it at the next look', () => {
+      logAt('1.log', after(3000), refusedBy2(after(1000), plugin))
+      logAt('2.log', after(2000), 'timestamp=2026-11-11T00:00:00.000Z level=INFO message=init')
+      look()
+      appendFileSync(path.join(logs, '2.log'), `${refusedBy2(after(4000), plugin)}\n`)
+      expect(look()).toBe(after(4000).getTime())
+      expect(opened).toEqual(['2.log'])
+      // And one that has gone says nothing any more
+      rmSync(path.join(logs, '2.log'))
+      expect(look()).toBe(after(1000).getTime())
+      expect(opened).toEqual([])
+    })
+
+    test('reads the logs again once the add-on is put there anew: a refusal from before that is of another file', () => {
+      logAt('1.log', after(5000), refusedBy2(after(1000), plugin))
+      expect(look()).toBe(after(1000).getTime())
+      utimesSync(plugin, after(2000), after(2000))
+      expect(look()).toBeUndefined()
+      expect(opened).toEqual(['1.log'])
+      // Another file asked about is another question, too
+      expect(opencodeRefusedAt([path.join(dir, 'gone.js')], [logs])).toBeUndefined()
+      utimesSync(plugin, put, put)
+      expect(look()).toBe(after(1000).getTime())
+    })
+
+    test('sees a refusal written in place, in a log of the same size and with the same time as at the last look', () => {
+      vi.mocked(Date.now).mockRestore()
+      const now = new Date()
+      logAt('1.log', now, loadingBy2(after(1000), plugin).padEnd(1000))
+      const { size, mtimeMs } = statSync(path.join(logs, '1.log'))
+      expect(look()).toBeUndefined()
+      logAt('1.log', now, refusedBy2(after(1000), plugin).padEnd(1000))
+      expect(statSync(path.join(logs, '1.log'))).toMatchObject({ size, mtimeMs })
+      expect(look()).toBe(after(1000).getTime())
+      expect(opened).toEqual(['1.log'])
+      // Left alone for a few seconds, it is read once more and no more
+      vi.spyOn(Date, 'now').mockReturnValue(now.getTime() + 5000)
+      expect(look()).toBe(after(1000).getTime())
+      expect(opened).toEqual(['1.log'])
+      expect(look()).toBe(after(1000).getTime())
+      expect(opened).toEqual([])
+    })
+
+    test('reads a log again that was put back with the size and the old time of the one before it', async () => {
+      logAt('1.log', after(3000), loadingBy2(after(1000), plugin).padEnd(1000))
+      const { size, mtimeMs } = statSync(path.join(logs, '1.log'))
+      expect(look()).toBeUndefined()
+      expect(look()).toBeUndefined()
+      expect(opened).toEqual([])
+      // Longer than a system writes a file's own times down by
+      await new Promise((r) => setTimeout(r, 50))
+      logAt('1.log', after(3000), refusedBy2(after(1000), plugin).padEnd(1000))
+      expect(statSync(path.join(logs, '1.log'))).toMatchObject({ size, mtimeMs })
+      expect(look()).toBe(after(1000).getTime())
+      expect(opened).toEqual(['1.log'])
+    })
   })
 
   test('finds a Windows path however its case is written, and with each backslash written once or twice', () => {

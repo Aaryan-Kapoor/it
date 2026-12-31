@@ -22,6 +22,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { hear, hearAgain } from './hear'
 import { tallness } from './height'
 import { keysLeft } from './keys'
 import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
@@ -148,15 +149,17 @@ function get(obj: unknown, path: string): unknown {
 const filled = new WeakSet<Element>()
 const written = new WeakMap<Element, { state: unknown; value: string }>()
 const edited = new WeakSet<Element>()
+/** The page's own words in an element that has been filled with what the page itself keeps, and with nothing It sent: put back where It refuses that. */
+const words = new WeakMap<Element, string>()
 // Typing may begin before the first state arrives, when there is no value from a binding to compare it with.
-for (const event of ['input', 'change'])
-  document.addEventListener(
-    event,
-    (e) => {
-      if (e.target instanceof Element) edited.add(e.target)
-    },
-    true,
-  )
+hear(
+  document,
+  ['input', 'change'],
+  (e) => {
+    if (e.target instanceof Element) edited.add(e.target)
+  },
+  true,
+)
 function applyBindings(): void {
   for (const el of document.querySelectorAll<HTMLElement>('[data-it-bind]')) {
     const value = get(state, el.getAttribute('data-it-bind') ?? '')
@@ -187,7 +190,8 @@ function applyBindings(): void {
       // status the agent had removed went on saying what it said, and an answer it had cleared stayed
       if (!filled.has(el)) continue
       filled.delete(el)
-      if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) el.value = 0
+      if (words.has(el)) el.textContent = words.get(el) as string
+      else if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) el.value = 0
       else if (el instanceof HTMLInputElement) {
         if (el.type === 'checkbox') el.checked = false
         else el.value = ''
@@ -196,6 +200,7 @@ function applyBindings(): void {
       continue
     }
     filled.add(el)
+    words.delete(el)
     if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) el.value = Number(value) || 0
     else if (el instanceof HTMLInputElement) {
       if (el.type === 'checkbox') el.checked = Boolean(value)
@@ -203,16 +208,70 @@ function applyBindings(): void {
     } else if (el instanceof HTMLImageElement || el instanceof HTMLIFrameElement) {
       if (el.getAttribute('src') !== String(value)) el.src = String(value)
     } else {
-      const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
-      if (el.textContent !== text) el.textContent = text
+      write(el, value)
     }
   }
-  for (const el of document.querySelectorAll<HTMLElement>('[data-it-show]')) {
+  showAndHide('[data-it-show]')
+}
+function write(el: Element, value: unknown): void {
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+  if (el.textContent !== text) el.textContent = text
+}
+function showAndHide(which: string): void {
+  for (const el of document.querySelectorAll<HTMLElement>(which)) {
     const expr = el.getAttribute('data-it-show') ?? ''
     const negate = expr.startsWith('!')
     const value = get(state, negate ? expr.slice(1) : expr)
     el.style.display = (negate ? !value : Boolean(value)) ? '' : 'none'
   }
+}
+
+// What the page keeps for itself is shown at the next frame after it is set, and not only once It
+// has it and sends it back, which over a slow line is long after the person's press. Only what
+// shows such a value is touched: its words, and whether it is seen. A field is left until It sends
+// the value back, since what the person types there, and what It refuses, is told apart by what It
+// has sent. So is a picture, and, while the person is still pressing, whether an element is seen:
+// the one they press must not go from under them. None of the page's own functions is called.
+let toShow = false
+const pressing = new Set<number>()
+for (const kind of ['pointerdown', 'pointerup', 'pointercancel'])
+  window.addEventListener(
+    kind,
+    (e) => {
+      if (kind === 'pointerdown') pressing.add((e as PointerEvent).pointerId)
+      else pressing.delete((e as PointerEvent).pointerId)
+    },
+    true,
+  )
+function showOwn(): void {
+  if (toShow || !arrived || typeof requestAnimationFrame !== 'function') return
+  toShow = true
+  requestAnimationFrame(() => {
+    toShow = false
+    bindOwn()
+  })
+}
+function bindOwn(): void {
+  for (const el of document.querySelectorAll(`[data-it-bind^="${STORE_KEY}."]`)) {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) continue
+    if (el instanceof HTMLImageElement || el instanceof HTMLIFrameElement || el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) continue
+    // Typed in like a field
+    if (el instanceof HTMLElement && el.isContentEditable) continue
+    const value = get(state, el.getAttribute('data-it-bind') ?? '')
+    if (value === undefined) {
+      // Taken away by the page, and shown no longer, as where It sends that it is gone (`applyBindings`)
+      if (filled.delete(el)) el.textContent = words.get(el) ?? ''
+      continue
+    }
+    if (!filled.has(el)) {
+      // With elements in it, what the page wrote there could not be put back
+      if (el.firstElementChild) continue
+      words.set(el, el.textContent ?? '')
+      filled.add(el)
+    }
+    write(el, value)
+  }
+  if (pressing.size === 0) showAndHide(`[data-it-show^="${STORE_KEY}."], [data-it-show^="!${STORE_KEY}."]`)
 }
 
 /**
@@ -269,6 +328,8 @@ function post(to: MessagePort, message: PageToSite): void {
 
 /** What the page's own script has failed with, as it was said to the site. */
 const faults: PageToSite[] = []
+/** How many of those have been said a second time. */
+let saidAgain = 0
 
 function send(message: PageToSite): void {
   if (port) post(port, message)
@@ -362,11 +423,16 @@ function receive(message: SiteToPage): void {
   if (players.received(message)) return
   if (agentSeat.received(message)) return
   if (message.type === 'it:state') {
+    // Every new channel begins with the state, and one that the page's functions were told already
+    // is not told them again: a page that writes its document again as it is told would have the
+    // site close the channel for that load, be sent the same state over the next, and never end
+    const again = arrived && message.revision === revision
     sent = isObject(message.state) ? message.state : {}
     revision = message.revision
     arrived = true
     shown()
-    emit()
+    if (again) applyBindings()
+    else emit()
   } else if (message.type === 'it:changed') {
     // What changed since the state that was sent last, which is built on. Anything older than that is passed over
     if (!arrived || message.revision <= revision) return
@@ -474,7 +540,7 @@ async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise
 // The key that opens It's finder from anywhere on the site is pressed here, where the site cannot
 // hear it. It is told to a site that says it takes it, heard last, once the page's own listeners
 // have had it and not used it, and the browser is kept from taking it for its own search
-addEventListener('keydown', (e) => {
+hear(window, ['keydown'], (e: KeyboardEvent) => {
   if (!siteDoes?.finds || framesCall || !port || !e.isTrusted || e.defaultPrevented || e.isComposing || !isFindKey(e)) return
   e.preventDefault()
   post(port, { type: 'it:find' })
@@ -565,6 +631,7 @@ let progress: Progress | null = null
 const progressHearers: ((said: Progress) => void)[] = []
 function progressed(working: unknown, actions: unknown, notLoaded: unknown): void {
   if (!Array.isArray(actions)) return
+  const was = JSON.stringify(progress)
   // Only what is shaped as it is to be: a page is given nothing here that it would have to check
   progress = {
     working: working === true,
@@ -573,7 +640,8 @@ function progressed(working: unknown, actions: unknown, notLoaded: unknown): voi
       .map((a) => ({ id: a.id, handed: a.handed === true, turn: a.turn === 'running' || a.turn === 'ended' ? a.turn : null })),
     ...(typeof notLoaded === 'boolean' ? { notLoaded } : {}),
   }
-  for (const hear of [...progressHearers]) tellProgress(hear)
+  // Said again over a new channel, as the state is, it is told only where it is otherwise
+  if (JSON.stringify(progress) !== was) for (const hear of [...progressHearers]) tellProgress(hear)
 }
 function tellProgress(hear: (said: Progress) => void): void {
   if (!progress) return
@@ -736,6 +804,7 @@ function store(key: string, value: unknown): Promise<unknown> {
     if (earlier) setting.answers.unshift(...earlier.answers)
     toSend.set(key, setting)
     shown()
+    showOwn()
     if (!flushing) {
       flushing = true
       queueMicrotask(flush)
@@ -795,8 +864,10 @@ function lost(): void {
     answer({ type: 'it:result', requestId, ok: false, error: LOST, retryAfterMs: 0 })
   }
   // What a script failed with is said again: one that fails as the document loads says so just as the
-  // site lets go of the channel for that load, as it does under the small page of a call, and was not heard
-  unsent.unshift(...faults)
+  // site lets go of the channel for that load, as it does under the small page of a call, and was not heard.
+  // Once more and no oftener: a page that goes on writing its document again loses its channel each time
+  unsent.unshift(...faults.slice(saidAgain))
+  saidAgain = faults.length
   // Marked as sent again, so that the site takes each as the action it is, and never as new work
   unsent.unshift(...[...actionsOnTheirWay.values()].map((message) => ({ ...message, again: true }) as PageToSite))
   doc = id()
@@ -815,7 +886,7 @@ function lost(): void {
 // and only while what is in it is the site. The site also asks that window, each time a document
 // has loaded in it, whether this is the document the channel was made for (`it:who`), and says so
 // when it has taken this document to be gone (`it:gone`).
-window.addEventListener('message', (e) => {
+hear(window, ['message'], (e: MessageEvent) => {
   if (e.source !== window.parent || e.origin !== config.app) return
   const type = e.data?.type
   if (type === 'it:who') {
@@ -867,8 +938,7 @@ let actedAt = Number.NEGATIVE_INFINITY
 const heardActing = (e: Event) => {
   if (e.isTrusted) actedAt = performance.now()
 }
-window.addEventListener('pointerdown', heardActing, true)
-window.addEventListener('keydown', heardActing, true)
+hear(window, ['pointerdown', 'keydown'], heardActing, true)
 const acted = (): { acted?: boolean } => (document.activeElement?.localName === 'iframe' ? {} : { acted: performance.now() - actedAt < ACTED_MS })
 // This document's own name. The site answers each document once, however often it asks. It is
 // named afresh only when the site has taken it to be gone, and it asks for a channel again.
@@ -902,8 +972,8 @@ function keep(): void {
 }
 
 setInterval(keep, 180_000)
-document.addEventListener('visibilitychange', keep)
-window.addEventListener('online', keep)
+hear(document, ['visibilitychange'], keep)
+hear(window, ['online'], keep)
 
 // The address a page is shown from holds its showing's token, so nothing of it is to be told to
 // another site. Every answer from the pages' port says so, with `referrer-policy: no-referrer`,
@@ -970,6 +1040,11 @@ const elsewhere = (to: URL) => (to.protocol === 'http:' || to.protocol === 'http
 /** The targets that name the frame a link is in, or one around it: `_parent` and `_top` are refused to a page, which cannot move the tab it is shown in. */
 const IN_PLACE = new Set(['', '_self', '_parent', '_top'])
 /**
+ * The page's `<base>` elements as they are whenever this is read. The browser keeps the list, so that
+ * a page of many links is not searched to its end for each of them.
+ */
+const bases = document.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'base')
+/**
  * The target a link or a form is followed in, as the browser takes it: its own, or else the page's
  * `<base target>`, as it is written. The browser trims nothing from a name, and compares the
  * keywords alone without regard to case: ` inside ` is no frame's name `inside`, and ` _self ` is
@@ -977,7 +1052,9 @@ const IN_PLACE = new Set(['', '_self', '_parent', '_top'])
  * browser takes it.
  */
 function targetOf(el: Element): string {
-  const said = el.hasAttribute('target') ? el.getAttribute('target') : document.querySelector('base[target]')?.getAttribute('target')
+  let said = el.getAttribute('target')
+  // The first that has a target, whatever stands before it
+  for (let n = 0; said === null && bases[n]; n++) said = bases[n]!.getAttribute('target')
   const target = said ?? ''
   return /[\t\n\r]/.test(target) && target.includes('<') ? '_blank' : target
 }
@@ -1055,8 +1132,8 @@ const put = (el: Element, name: string, value: string | null) => (value === null
 function guide(el: Element): void {
   if (!isLink(el)) return
   const to = leadsTo(el)
-  const target = targetOf(el)
   if (to && elsewhere(to)) {
+    const target = targetOf(el)
     if (target.toLowerCase() !== '_blank' && !namesAFrame(target)) {
       pageSaid.set(el, { target: el.getAttribute('target'), rel: pageSaid.get(el)?.rel ?? el.getAttribute('rel') })
       setAttr.call(el, 'target', '_blank')
@@ -1425,13 +1502,14 @@ const onItsWayOut = (e: Event) => {
 /** Whatever the page's own markup declares, once it is all parsed. */
 const reachAll = () => reachWithin(document)
 /**
- * What the window hears of links and forms, what each root It reached hears, and what the
- * observer watches. Opening a document again, as `document.open` does, and `document.write` once
- * the page has loaded, takes every listener away from the window and from everything in that
- * document, its roots too: so they are all put back each time, and putting back one that is there
- * already does nothing.
+ * What the window hears of links and forms, what each root It reached hears, what the
+ * observer watches, and what else It hears of the page (hear.ts). Opening a document again, as
+ * `document.open` does, and `document.write` once the page has loaded, takes every listener away
+ * from the window and from everything in that document, its roots too: so they are all put back
+ * each time, and putting back one that is there already does nothing.
  */
 function listen(): void {
+  hearAgain()
   for (const event of FOLLOWING) {
     window.addEventListener(event, followedBefore, true)
     window.addEventListener(event, followedAfter)
@@ -1634,12 +1712,12 @@ function fault(message: unknown): void {
   faults.push(said)
   send(said)
 }
-window.addEventListener('error', (e) => {
+hear(window, ['error'], (e) => {
   // A picture or a stylesheet that did not load raises an event here too, with no message: that is not a script failing
   if (e instanceof ErrorEvent && e.message) fault(e.message)
 })
-window.addEventListener('unhandledrejection', (e) => {
-  const why = (e as PromiseRejectionEvent).reason
+hear(window, ['unhandledrejection'], (e: PromiseRejectionEvent) => {
+  const why = e.reason
   fault(why instanceof Error ? `${why.name}: ${why.message}` : typeof why === 'string' ? why : undefined)
 })
 
@@ -2686,7 +2764,7 @@ function grantedByTheBrowser(): void {
     .then(() => askFullscreen(true, el))
     .catch(() => {})
 }
-for (const kind of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(kind, grantedByTheBrowser, true)
+hear(document, ['fullscreenchange', 'webkitfullscreenchange'], grantedByTheBrowser, true)
 // What a page reads of fullscreen: the browser's own where the browser has something
 // fullscreen in the page, and otherwise It's
 const fullscreenReads: [string, () => unknown][] = [
@@ -2736,7 +2814,7 @@ const api = {
   action,
   /**
    * Hears whether the page's agent is at work and where the things done on the page have got to,
-   * each time the site says: whether a turn of the page's conversation is `working`, and for each
+   * each time that is otherwise: whether a turn of the page's conversation is `working`, and for each
    * of the last few things done, by the `id` that `It.action` resolved with, whether it was
    * `handed` to the agent's conversation and what is known of the agent's `turn` for it; and,
    * where the site says, whether the conversation is open and has `notLoaded` It's add-on.
@@ -2804,5 +2882,6 @@ const api = {
 }
 
 Object.defineProperty(window, 'It', { value: api, writable: false })
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyBindings)
+// And into each document written in this one's place, whose state may have come long before
+hear(document, ['DOMContentLoaded'], applyBindings)
 hello()

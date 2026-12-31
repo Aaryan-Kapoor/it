@@ -482,7 +482,7 @@ const VIEWPORT_MOST = 100_000
 const TAB = /^[A-Za-z0-9_-]{16,64}$/
 /** How long what a tab last said of itself stands. A visible tab says so again every minute. */
 export const REPORT_MS = 150_000
-/** How many tabs of one display are kept. A tab past this many puts out the one that spoke longest ago. */
+/** How many tabs of one display are kept. A tab past this many puts out the hidden one that spoke longest ago, and a visible one only where all are visible. */
 const TABS = 16
 /**
  * How far a tab's word of when it said something, by the backend's clock as the tab learned it,
@@ -587,10 +587,12 @@ export const report = mutation({
       if (m.picture) fail('invalid', 'A card’s live preview is no page shown.')
       page = { artifactId: m.artifactId, version: m.version }
     }
-    // Never one refused for want of room: the tabs that spoke longest ago make way
+    // Never one refused for want of room: the tabs that spoke longest ago make way, and hidden ones
+    // before visible ones. Many hidden tabs would otherwise put out the one the person has in front
+    // of them, and the display would count as closed until that one spoke again, a minute later
     const others = fresh
       .filter((r) => r.tab !== a.tab)
-      .sort((x, y) => y.at - x.at)
+      .sort((x, y) => Number(y.visible) - Number(x.visible) || y.at - x.at)
       .slice(0, TABS - 1)
     const reports = [...others, { tab: a.tab, sequence: a.sequence, at, epoch: d.epoch, phase: a.phase, visible: a.visible, ...page }]
     // Written to the display's presence, and never to the display itself, whose record a tray and

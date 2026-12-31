@@ -11,14 +11,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { describeStart, LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi, test as whole } from 'vitest'
 import { ADDONS } from './src/addons.generated'
 import { arrives } from './src/arrives'
 import { KEPT_FOR_NOTICE_MS } from './src/claude-open'
 import { conversationFolder, conversationProfile, noteConversation } from './src/publish'
 import * as wake from './src/wake'
+import { inParts } from './test-parts'
 
 const stand = vi.hoisted(() => ({
+  /** What each agent app says of its models where a test has it say something, and the apps that were asked, in turn. */
+  models: {} as Record<string, unknown>,
+  modelsAsked: [] as string[],
   /** What the add-ons were brought to each time the connector had them made to match what is wanted: the apps wanted then. */
   reconciled: [] as string[][],
   /** The apps whose add-on the connector had turned back on, and what turning one on answers where a test says. */
@@ -119,6 +123,8 @@ const stand = vi.hoisted(() => ({
     looked: [] as { harness: string; ids: string[]; known?: string }[],
     /** Why T3 Code gave It no session, as its own command would have said. */
     refusal: null as string | null,
+    /** What it says it offers its threads: `{ offers }`, or `{ why }`. */
+    offers: undefined as unknown,
     /** Every time it was asked whether a thread runs a conversation now, by the ids it was asked of (`t3RunsNow`). */
     runsAsked: [] as string[][],
     /** Whether T3 Code could not say whether a thread runs a conversation now, as `t3RunsNow` says when its time runs out. */
@@ -150,12 +156,20 @@ const stand = vi.hoisted(() => ({
 }))
 // T3 Code is asked over its own server and its own command (t3.test.ts tries what is read from
 // them). Here it is a stand-in, so that the way a click goes can be tried with T3 Code running.
+// The agent apps are not asked which models they have (models.test.ts does that), but by a test that says what each answers
+vi.mock('./src/models', async (original) => ({
+  ...(await original<typeof import('./src/models')>()),
+  askModels: async (harness: string) => {
+    stand.modelsAsked.push(harness)
+    return stand.models[harness] ?? { why: 'failed' }
+  },
+}))
 vi.mock('./src/t3', async (original) => ({
   T3_HELD_MOST: (await original<typeof import('./src/t3')>()).T3_HELD_MOST,
   t3Server: () => (stand.t3.running ? { origin: 'http://127.0.0.1:1', home: '/no-t3-code', command: ['t3'] } : undefined),
   t3Refusal: () => stand.t3.refusal ?? undefined,
-  // T3 Code offers no model of its own here, so a thread offers what its app does
-  t3Offers: async () => undefined,
+  // What T3 Code says it offers its threads, where a test has it say something
+  t3Offers: async () => stand.t3.offers ?? { why: 'failed' },
   t3Tells: () => {},
   t3Search: () => ({}),
   t3Held: (search: { held?: number }) => search.held ?? 0,
@@ -190,6 +204,7 @@ vi.mock('./src/t3', async (original) => ({
     if (stand.t3.claimsUnread) return false
     return of.ids.some((id) => stand.t3.threads.get(id) === thread)
   },
+  t3Said: () => ({}),
   t3Running: async (_t3: unknown, of: { harness: string; ids: readonly string[] }, known?: string) => {
     stand.t3.looked.push({ harness: of.harness, ids: [...of.ids], ...(known === undefined ? {} : { known }) })
     for (const [thread, run] of stand.t3.runs) if (run.now.harness === of.harness && of.ids.includes(run.now.id)) return { thread, before: run.before }
@@ -456,6 +471,9 @@ import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED, WOKEN_MARK } from './src/wake'
 
+// Each part of this file runs the tests that are its own (test-parts.ts)
+const test = inParts(whole)
+
 // The real clock, kept from before any test puts a stand-in in its place
 const really = setTimeout
 const reallyNext = setImmediate
@@ -480,6 +498,23 @@ const settled = async () => {
     await Promise.allSettled([...stand.saving])
     await new Promise((r) => reallyNext(r))
   } while (stand.saving.size)
+}
+/**
+ * How much longer each of the connector's passes takes, in milliseconds, where IT_TEST_SLOW_PASS
+ * says so, as a pass takes longer on a busy machine. It is for finding the tests here that hold
+ * only where a pass is quick: one that waits until a pass is over (`settled`) waits for this too.
+ *   IT_TEST_SLOW_PASS=12 npx vitest run packages/cli/connector.test.ts
+ */
+const SLOW_PASS_MS = Number(process.env.IT_TEST_SLOW_PASS) || 0
+if (SLOW_PASS_MS) {
+  // Every pass begins with this, whatever else it does
+  const { pruneWaiters } = DeliveryRecovery.prototype
+  DeliveryRecovery.prototype.pruneWaiters = function (...args) {
+    const slow = new Promise<void>((r) => really(r, SLOW_PASS_MS))
+    stand.saving.add(slow)
+    void slow.then(() => stand.saving.delete(slow))
+    return slow.then(() => pruneWaiters.apply(this, args))
+  }
 }
 /** The connector's once-a-second timer is a stand-in, and its other waits too when asked: its passes run when a test says. To be called before it starts. */
 const standIn = (waits = false) => vi.useFakeTimers({ toFake: [...(waits ? (['setTimeout', 'clearTimeout'] as const) : []), 'setInterval', 'clearInterval'] })
@@ -615,6 +650,8 @@ afterEach(async () => {
   stand.unknown.clear()
   stand.profiles = true
   stand.takes = true
+  stand.models = {}
+  stand.modelsAsked = []
   stand.doorHeld = null
   stand.notKnown = null
   stand.doorAnswered = 0
@@ -635,6 +672,7 @@ afterEach(async () => {
     slow: false,
     refusing: null,
     refusal: null,
+    offers: undefined,
     runsUnknown: false,
     runsAfter: null,
     claimsUnread: false,
@@ -1251,8 +1289,13 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
-    const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
-    expect(heard?.clicks).toHaveLength(1)
+    // Asked again until it is there: while a pass is under way, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
   })
 
   test('an app still running an earlier build of the add-on that speaks the same delivery API is given its clicks and listened for, and is said once in the log to want a restart', async () => {
@@ -1260,8 +1303,14 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 1, version: 'earlier-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
-    const first = await local<{ clicks: { id: string }[]; runtime?: unknown }>('/clicks', { method: 'POST', body: report })
-    expect(first?.clicks.map((c) => c.id)).toEqual(['click-1'])
+    // Asked again until it is there, as an add-on asks every second: where a pass is under way, as one is once the
+    // person's choice is heard, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
     const health = await local<{ sessions: string[]; addons: Record<string, { state: string; outdated?: boolean; detail: string }> }>('/health')
     expect(health?.sessions).toEqual(['pi:session-one'])
     expect(health?.addons.pi).toMatchObject({ state: 'active', outdated: true })
@@ -3978,6 +4027,9 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         }),
       ),
     )
+    // The pass that the click begins is over before the add-on asks: its asking is then what begins the next
+    offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
+    await settled()
     const write = files.writePrivateAsync
     let resume = () => {}
     const blocked = new Promise<void>((resolve) => {
@@ -3990,7 +4042,6 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await write(...args)
     })
     try {
-      offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
       let answered = false
       const asking = local<{ clicks: unknown[] }>('/clicks?harness=pi&session=thread-8').finally(() => {
         answered = true
@@ -4963,6 +5014,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     offered(click('pi', 20))
     await until(() => called('delivery:claim').includes('click-20'))
     offered(click('pi', 20), click('pi', 21))
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The second conversation is heard from, and the first one's add-on asks: answering it begins
@@ -5190,6 +5242,8 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
   }, 30_000)
 
   test('an add-on that went away while its asking was being answered is counted as given nothing: the click claimed for it meanwhile is not written down as handed over, and is handed to it when it asks again', async () => {
+    // No pass but those the click and the askings begin
+    standIn()
     const info = await start()
     const session = { harness: 'pi', id: 'conversation-1' }
     const click = { id: 'click-1', artifact: 'plan', title: 'A page', name: 'approve', payload: '{}', at: Date.now() - 1000, attended: true, session }
@@ -5204,6 +5258,7 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
         .map((line) => line.event)
     // The click is there before its conversation is heard from, so nothing is done with it yet
     stand.watching.get('delivery:inboxPage')!([click])
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The add-on asks, by the bytes, on a connection of its own, and its asking is what has the click claimed for it
@@ -7016,7 +7071,9 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
       await retry(600)
       stand.t3.asked.at(-1)!.answer('t3-thread-c')
       await settled()
+      // The pass it begins sees it before `advance` takes it out of what is offered
       offered({ ...click(3), id: 'after-recovery' })
+      await settled()
       await advance(10)
       await until(() => stand.t3.sent.length === 1)
       expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
@@ -8875,9 +8932,16 @@ describe.skipIf(process.platform !== 'win32')('a closed conversation reopened on
     }
   }
   /**
+   * That the programs of a job that It has just ended are gone. Windows counts a program out of its job
+   * once nothing of it runs any more, and answers for its number until it has cleared the rest away: a
+   * few milliseconds later, or some tenths of a second where every processor is busy.
+   */
+  const haveGone = (...of: number[]) => until(() => !of.some(alive), 5_000)
+  /**
    * A stand-in for an agent app's script, which Node runs: it keeps what it is given, and then
    * ends at once or works on. Working on, it starts a program of its own apart from it, as a
-   * command an agent leaves running is, which only the run's job is there to end.
+   * command an agent leaves running is, which only the run's job is there to end. Each file it
+   * writes gets its name once it is whole, since it is read as soon as it is there.
    */
   const agent = (folder: string, mode: 'done' | 'wait') => `const fs = require('fs')
 const path = require('path')
@@ -8892,7 +8956,8 @@ process.stdin.on('end', () => {
     left = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true, windowsHide: true })
     left.unref()
   }
-  fs.writeFileSync(path.join(folder, 'pids-' + n + '.json'), JSON.stringify({ own: process.pid, left: left && left.pid }))
+  fs.writeFileSync(path.join(folder, 'pids-' + n + '.part'), JSON.stringify({ own: process.pid, left: left && left.pid }))
+  fs.renameSync(path.join(folder, 'pids-' + n + '.part'), path.join(folder, 'pids-' + n + '.json'))
   fs.writeFileSync(path.join(folder, 'given-' + n + '.part'), input)
   fs.renameSync(path.join(folder, 'given-' + n + '.part'), path.join(folder, 'given-' + n))
   if (left) setInterval(() => {}, 1000)
@@ -8919,7 +8984,8 @@ process.stdin.on('end', () => {
           return false
         }
       }, 15_000)
-  })
+    // Cut off, it would have the file's own clean-up left out as well, and the next test would find what this one left
+  }, 60_000)
   /**
    * An app as npm installs it on Windows, in a folder that is the whole of the PATH beside Node's:
    * a command script, and the script it starts, which is the stand-in. Nothing else on the
@@ -8970,7 +9036,7 @@ process.stdin.on('end', () => {
     const name = begun()[0]!
     me('codex', [{ harness: 'codex', sessionId: 'thread-1', stop: true, run: name }])
     await until(() => ended().includes(name), 90_000)
-    expect([alive(own), alive(left)]).toEqual([false, false])
+    await haveGone(own, left)
     await until(() => said.some((line) => line.includes('was stopped by the person')))
     await until(() => !existsSync(path.join(home, 'runs.json')))
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
@@ -8990,7 +9056,7 @@ process.stdin.on('end', () => {
     stand.notKnown!(saidGone())
     // The connector says that its machine is gone only once the run's job has been ended and has answered for it
     expect(await ran).toBe(true)
-    expect([alive(own), alive(left)]).toEqual([false, false])
+    await haveGone(own, left)
     expect(said).toContain("this machine is not one of It's machines any more; stopping")
     expect(said.at(-1)).toBe('stopped')
   }, 180_000)
@@ -9026,7 +9092,7 @@ process.stdin.on('end', () => {
       )
     })
     // By the time it is up, the run that was there is ended with what it started, and neither is held
-    expect([alive(own), alive(left)]).toEqual([false, false])
+    await haveGone(own, left)
     expect(existsSync(path.join(home, 'runs.json'))).toBe(false)
     expect(said.some((line) => /^a codex conversation \([0-9a-f]{8}\) was still running from before this started/.test(line))).toBe(true)
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
@@ -9077,11 +9143,11 @@ describe('how what is done on a conversation’s pages would reach it, as the co
 
   test('a conversation whose add-on is listening is said to be listening, and one that is not is said not to be', async () => {
     await start()
-    expect(await way('codex', 'thread-1')).toEqual({ connected: true, listening: true, runtime: 'inactive', thread: 'none' })
+    expect(await way('codex', 'thread-1')).toEqual({ connected: true, chosen: true, listening: true, runtime: 'inactive', thread: 'none' })
     await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1' } })
     expect(await way('codex', 'thread-1')).toMatchObject({ connected: true, listening: true, thread: 'none' })
     // An app the person has not connected here is said to be not connected
-    expect(await way('opencode', 'ses_abc')).toMatchObject({ connected: false, listening: false, thread: 'none' })
+    expect(await way('opencode', 'ses_abc')).toMatchObject({ connected: false, chosen: false, listening: false, thread: 'none' })
   })
 
   test('an open idle Codex queue makes arrivals automatic after a minute without a hook', async () => {
@@ -9119,7 +9185,7 @@ describe('how what is done on a conversation’s pages would reach it, as the co
     stand.t3.running = true
     stand.t3.threads.set(claude, 't3-thread-a')
     await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] })
-    expect(await way('claude-code', claude)).toEqual({ connected: true, listening: false, runtime: 'inactive', thread: 'held' })
+    expect(await way('claude-code', claude)).toEqual({ connected: true, chosen: true, listening: false, runtime: 'inactive', thread: 'held' })
     // Only whether a thread runs it now is asked, and the whole workspace is never searched for it
     expect(stand.t3.runsAsked).toEqual([[claude]])
     expect(stand.t3.asked).toEqual([])
@@ -9514,6 +9580,20 @@ describe('how what is done on a conversation’s pages would reach it, as the co
     )
     expect(await way('claude-code', claude)).toMatchObject({ thread: 'unknown' })
   })
+
+  test('a conversation that a thread of T3 Code holds is said to arrive there with the add-on turned off, and not once the person has not chosen its app', async () => {
+    stand.t3.running = true
+    stand.t3.threads.set(claude, 't3-thread-a')
+    const session = { harness: 'claude-code', id: claude }
+    const found = [{ id: 'claude-code', version: '2.1.322', addon: 'disabled' }]
+    await start('socket', { wanted: ['claude-code'], found })
+    const off = await way('claude-code', claude)
+    expect(off).toMatchObject({ connected: false, chosen: true, thread: 'held' })
+    expect(arrives({ session, addonHere: false, route: off! })).toMatchObject({ byItself: true, via: 't3' })
+    stand.watching.get('machines:me')!({ wanted: [] })
+    await until(async () => (await way('claude-code', claude))?.chosen === false)
+    expect(arrives({ session, addonHere: false, route: (await way('claude-code', claude))! })).toMatchObject({ byItself: false })
+  })
 })
 
 describe('an agent app that has It’s add-on turned off', () => {
@@ -9859,21 +9939,24 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
       }),
     )
 
-  test('what each start offers to choose is reported once, and again only when it changes', async () => {
+  const PI_SAYS = { offer: { models: [{ id: 'local/llama', label: 'Llama' }], efforts: ['high'] } }
+
+  test('what each start offers to choose is reported once, as each app says it, and again only when it changes', async () => {
+    stand.models = { pi: PI_SAYS }
     await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6.2-sol'))
-    // Said as soon as the look has found what this machine can start
-    await until(() => calls('workspaces:models').some((c) => c.startModels.codex))
-    // Codex's models from its own list here; Pi, which chooses none, has no entry
-    expect(calls('workspaces:models').at(-1)).toEqual({
-      startModels: { codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] } },
-    })
+    // Said as soon as the look has found what this machine can start, and Pi has answered: never Codex's alone, which would take Pi's away
+    await until(() => calls('workspaces:models').length > 0)
+    const codex = { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] }
+    expect(calls('workspaces:models')).toEqual([{ startModels: { codex, pi: PI_SAYS.offer }, asked: true }])
     const told = calls('workspaces:models').length
-    // Another report, after another look, with nothing changed in what is offered: nothing more is said
+    // Another report, after another look, with nothing changed in what is offered: nothing more is said, and Pi, which is not started any more, is not told of
     const reported = calls('machines:report').length
-    wants(['codex'])
+    codexList('gpt-6.2-sol')
+    wants(['codex', 'pi', 'claude-code'])
     await until(() => calls('machines:report').length > reported)
     await pause(300)
     expect(calls('workspaces:models')).toHaveLength(told)
+    expect(stand.modelsAsked).toEqual(['pi'])
     // Codex's list changes, and with the next report it is said again
     codexList('gpt-6.2-sol', 'gpt-6-luna')
     wants(['codex', 'pi'])
@@ -9885,13 +9968,61 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     ).toEqual(['gpt-6.2-sol', 'gpt-6-luna'])
   })
 
-  test('where Codex’s list is missing or cannot be read, Codex offers no choice, and nothing else is the worse for it', async () => {
+  test('where Codex’s list is missing or cannot be read, or an app does not answer, that is what is said, and no model is made up', async () => {
+    stand.models = { pi: { why: 'late' } }
     await start('socket', { wanted: ['codex', 'pi'] }, () => writeFileSync(path.join(process.env.CODEX_HOME!, 'models_cache.json'), '{ not json'))
-    await until(() => calls('machines:report').some((r) => Array.isArray(r.starts) && r.starts.length === 2))
     await until(() => calls('workspaces:models').length > 0)
     await pause(300)
-    expect(calls('workspaces:models').every((c) => JSON.stringify(c) === JSON.stringify({ startModels: {} }))).toBe(true)
+    const none = { models: [], efforts: [] }
+    expect(calls('workspaces:models')).toEqual([{ startModels: { codex: { ...none, why: 'failed' }, pi: { ...none, why: 'late' } }, asked: true }])
+    // With no list there at all, as before Codex is first run, it has none
+    rmSync(path.join(process.env.CODEX_HOME!, 'models_cache.json'))
+    wants(['codex', 'pi', 'claude-code'])
+    await until(() => calls('workspaces:models').at(-1)!.startModels.codex.why === 'none')
     expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
+  })
+
+  test('an It from before it took all this is told what it takes, in the form it takes', async () => {
+    stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.machineModels)
+    stand.models = { pi: PI_SAYS }
+    await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('workspaces:models').length > 0)
+    expect(calls('workspaces:models')).toEqual([
+      { startModels: { codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] } } },
+    ])
+    expect(stand.modelsAsked).toEqual([])
+  })
+
+  test('and is told nothing where that would only say that there is nothing: it keeps what it has', async () => {
+    stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.machineModels)
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('machines:report').some((r) => r.starts?.includes('t3:claude-code')))
+    await pause(500)
+    expect(calls('workspaces:models')).toEqual([])
+  })
+
+  test('a thread of T3 Code offers what T3 Code says and never what the app itself does, and where T3 Code does not say, that', async () => {
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('workspaces:models').some((c) => c.startModels['t3:codex']))
+    const none = { models: [], efforts: [] }
+    const last = calls('workspaces:models').at(-1)!.startModels
+    expect([last['t3:codex'], last['t3:claude-code']]).toEqual([
+      { ...none, why: 'failed' },
+      { ...none, why: 'failed' },
+    ])
+    expect(last.codex.models).toHaveLength(1)
+  })
+
+  test('the models T3 Code names for its threads are told as it names them, and an app it has none for has none', async () => {
+    stand.t3.running = true
+    const theirs = { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (T3)' }], efforts: [] }
+    stand.t3.offers = { offers: { codex: theirs } }
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6-luna'))
+    await until(() => calls('workspaces:models').some((c) => c.startModels['t3:codex']))
+    const last = calls('workspaces:models').at(-1)!.startModels
+    expect([last['t3:codex'], last['t3:claude-code']]).toEqual([theirs, { models: [], efforts: [], why: 'none' }])
   })
 
   test('is run with the model and the effort chosen for it, and with neither where none was', async () => {
@@ -10578,6 +10709,60 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => stand.t3.stops.length > 0)
     expect(stand.t3.stops[0]!.thread).toBe('thread-launched')
   }, 30_000)
+
+  test('as a thread of T3 Code whose app takes a while to begin is bound within a second or two of its conversation being there', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { via: 't3' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    // Handed over, it is no longer offered: left on offer here, it would be taken again every second, which It itself never gives twice
+    offer()
+    await pause(8000)
+    expect(calls('workspaces:bind')).toEqual([])
+    const at = performance.now()
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-78' })
+    await until(() => calls('workspaces:bind').length > 0, 20_000)
+    expect(performance.now() - at).toBeLessThan(4000)
+    // Once, and it is looked for no more
+    await pause(2500)
+    expect(calls('workspaces:bind')).toEqual([{ key: KEY, harness: 'codex', conversation: 'thread-78' }])
+  }, 60_000)
+
+  test('as a thread of T3 Code that gives no session is asked after less and less often from the start, since each look runs T3 Code’s own command again', async () => {
+    stand.t3.running = true
+    stand.t3.refusal = 'its own command ended with code 1'
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 't3-launched.json'), JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() } })),
+    )
+    // Looked for at once, and one, three and seven seconds after
+    await pause(3800)
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-80' })
+    await pause(2200)
+    expect(calls('workspaces:bind')).toEqual([])
+    await until(() => calls('workspaces:bind').length > 0, 6000)
+  }, 60_000)
+
+  test('as a thread of T3 Code that was launched long ago is asked after seldom, and at once when a command of its agent’s shows that the thread runs its conversation', async () => {
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(
+        path.join(home, 't3-launched.json'),
+        JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() - 10 * 60_000 } }),
+      ),
+    )
+    // Looked for at once, and one, three and seven seconds after: the next look is eight seconds away
+    await pause(7500)
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-79' })
+    stand.t3.threads.set('thread-79', 'thread-launched')
+    await pause(1500)
+    expect(calls('workspaces:bind')).toEqual([])
+    expect(await local('/route?harness=codex&session=thread-79')).toMatchObject({ thread: 'held' })
+    await until(() => calls('workspaces:bind').length > 0, 2000)
+    expect(calls('workspaces:bind')).toEqual([{ key: KEY, harness: 'codex', conversation: 'thread-79' }])
+  }, 60_000)
 
   test('as a thread of T3 Code whose launch T3 Code took without answering is asked after, stopped where the person stopped it meanwhile, and only then ended', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))

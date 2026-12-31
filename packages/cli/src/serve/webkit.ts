@@ -219,7 +219,7 @@ class Helper {
     return new Promise((resolve, reject) => {
       this.answer = (said) => {
         this.answer = null
-        if (said === null) reject(new Error(`WebKit ended: ${this.told.trim().slice(0, 300)}`))
+        if (said === null) reject(new Error(`WebKit ended: ${this.told.trim()}`))
         else resolve(said)
       }
       if (this.over) this.answer(null)
@@ -312,7 +312,7 @@ export class WebKit {
   }
 
   async open(page: PageToDraw, scheme: 'light' | 'dark'): Promise<Open> {
-    const helper = await this.up((this.changed.answers ?? answers)(page, ORIGIN))
+    const helper = await this.up((this.changed.answers ?? answers)(page, ORIGIN, true))
     const shoot = async (width: number, png: boolean) => Buffer.from(await helper.ask({ width, png }), 'base64')
     await helper.ask({ open: `${ORIGIN}/${HOLDER}`, show: scheme }).catch(async (err) => {
       await this.end()

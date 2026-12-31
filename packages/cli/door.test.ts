@@ -23,7 +23,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { Problem, VERSION } from './src/lib'
 import { doorKey } from './src/serve/config'
 import { type Arrival, boundPort, type DoorParts, inheritable, makeContent, makeDoor, startDoor } from './src/serve/door'
-import { BRIDGE, isPrivate } from './src/serve/network'
+import { BRIDGE, isPrivate, networkCards } from './src/serve/network'
 import { answerSite, type Site } from './src/serve/site'
 import { forgetTailnetName, tailnetName } from './src/serve/tailnet'
 
@@ -1049,6 +1049,37 @@ describe('Where the door listens, as the machine moves between networks', () => 
     60_000,
   )
 
+  test('A private address the machine comes to have is listened for at the very next look, whatever list of its addresses was read a moment before', async () => {
+    const listed = vi.spyOn(os, 'networkInterfaces').mockReturnValue({})
+    const said: string[] = []
+    let opened: Awaited<ReturnType<typeof startDoor>> | undefined
+    try {
+      for (let tries = 0; !opened; tries++) {
+        const base = 20_000 + Math.floor(Math.random() * 9_000)
+        opened = await startDoor(config(base, true), backend, (line) => said.push(line), parts()).catch((err) => {
+          if (!(err instanceof Problem) || err.code !== 'port_taken' || tries > 20) throw err
+          return undefined
+        })
+      }
+      // The list the service goes by for what it says of itself is read, and is the one before the machine joins a network
+      expect(networkCards(0)).toEqual({})
+      // An address the machine does not have in truth, so that nothing is opened to a network here: that it was tried is said
+      listed.mockReturnValue({
+        eth9: [{ address: '10.255.254.253', family: 'IPv4', internal: false, netmask: '255.0.0.0', mac: '00:00:00:00:00:09', cidr: '10.255.254.253/8' }],
+      })
+      await opened.refresh()
+      expect(said.filter((line) => line.startsWith('door: could not listen at'))).toHaveLength(1)
+      // And what the door read is what the service then says of itself
+      listed.mockClear()
+      expect(networkCards()).toHaveProperty('eth9')
+      expect(listed).not.toHaveBeenCalled()
+    } finally {
+      listed.mockRestore()
+      networkCards(0)
+      await opened?.stop()
+    }
+  })
+
   test('An address that cannot be listened at is said once, by its code alone, and tried again at each look until it can be', async () => {
     // An address the machine does not have, as one that is still being checked on the network is not yet had
     const listed = vi.spyOn(os, 'networkInterfaces').mockReturnValue({
@@ -2015,18 +2046,21 @@ describe('What the door passes on to the backend', () => {
       let [sent, went] = [0, 0]
       /** What the door closed the WebSocket with, once it has. */
       const closing = () => unframed(caller.got().subarray(caller.got().indexOf('\r\n\r\n') + 4)).frames.find((frame) => frame.op === 8)
+      /** Sends one message, and answers once it has gone, or once the connection it was to go on has closed. */
+      const next = () => {
+        sent += 1
+        return new Promise<true>((resolve) =>
+          caller.socket.write(message, (err) => {
+            if (!err) went += 1
+            resolve(true)
+          }),
+        )
+      }
       /** Sends until the door closes the connection or a message does not go, and answers whether it was the second. */
       const goOn = async (): Promise<boolean> => {
         while (sent < most && !closing() && !caller.closed()) {
-          sent += 1
-          const gone = new Promise<boolean>((resolve) =>
-            caller.socket.write(message, () => {
-              went += 1
-              resolve(true)
-            }),
-          )
           // One that does not go is still waiting to, and nothing more is sent behind it meanwhile
-          if (!(await Promise.race([gone, pause(1500).then(() => false)]))) return true
+          if (!(await Promise.race([next(), pause(1500).then(() => false)]))) return true
         }
         return false
       }
@@ -2048,8 +2082,14 @@ describe('What the door passes on to the backend', () => {
         // system itself holds on the way, and the rest goes when the backend takes again
         expect(went).toBeLessThan(most / 2)
         lone.take()
-        await goOn()
-        await until(() => went === most && lone.took() === most * 1024 * 1024, 20_000)
+        // All that is left is sent now, each message for as long as it needs: a computer that is held
+        // up for a moment is no door that has stopped. There is one limit, for the whole of it
+        const rest = (async () => {
+          while (sent < most && !caller.closed()) await next()
+        })()
+        await until(() => (went === most && lone.took() >= most * 1024 * 1024) || caller.closed(), 40_000).catch(() => {})
+        expect({ closed: caller.closed(), sent, went, took: lone.took() }).toEqual({ closed: false, sent: most, went: most, took: most * 1024 * 1024 })
+        await rest
         expect(other.said).toHaveLength(1)
       }
       caller.end()

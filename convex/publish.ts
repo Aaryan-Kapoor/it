@@ -13,8 +13,10 @@ import { artifactBySlug, ownArtifact, requireMachine } from './lib/authz'
 import { endCallOn } from './lib/calls'
 import { askingUntil, overClashes } from './lib/clash'
 import { fail } from './lib/errors'
+import { heldAtMost, holdAtMost } from './lib/held'
 import { quota, rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
+import { lookChanged } from './lib/look'
 import { mint } from './lib/signing'
 import { bump, tally } from './lib/tally'
 import { adoptTourPage, isTourPage, startTourPage } from './lib/tourPages'
@@ -31,6 +33,7 @@ const beginArgs = {
   slug: v.optional(v.string()),
   title: v.string(),
   files: v.array(fileEntry),
+  /** Which repository or folder an older command ran in. It is kept with a new page, and nothing asks for it. */
   project: v.optional(v.object({ key: v.string(), name: v.string() })),
   session: v.optional(session),
   agent: v.optional(v.string()),
@@ -210,12 +213,13 @@ export const _begin = internalMutation({
     }
 
     // Workspaces' own records are read with the pages and are none: they count against workspaces, and not here
-    const mine = (
-      await ctx.db
-        .query('artifacts')
-        .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
-        .take(QUOTA.artifacts + LIMITS.workspaces + 1)
-    ).filter((a) => a.workspace === undefined)
+    const readPages = async () =>
+      (
+        await ctx.db
+          .query('artifacts')
+          .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
+          .take(QUOTA.artifacts + LIMITS.workspaces + 1)
+      ).filter((a) => a.workspace === undefined)
 
     const now = Date.now()
     // Making a page of one's own is a conversation's to do: from a plain terminal there is none to keep a page for
@@ -245,17 +249,19 @@ export const _begin = internalMutation({
       log('publish.refused', { reason: 'anothers', userId: user._id, artifactId: artifact._id }, 'warn')
       fail('conflict', ANOTHERS, { anothers: true })
     }
+    // Every page is read only where a new one is made, or where what they come to is not known or is too much (see held.ts)
+    const pages = artifact ? null : await readPages()
     if (!artifact) {
       // Said to the agent with what to do, which it passes on: only the person, or the agent whose pages they are, makes room
       quota(
-        mine.length,
+        pages!.length,
         QUOTA.artifacts,
         'pages',
         user._id,
         'Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with `it delete <id>`.',
       )
       let slug = args.slug ?? slugify(title)
-      if (!args.slug) while (mine.some((a) => a.slug === slug)) slug = `${slugify(title)}-${crypto.randomUUID().slice(0, 6)}`
+      if (!args.slug) while (pages!.some((a) => a.slug === slug)) slug = `${slugify(title)}-${crypto.randomUUID().slice(0, 6)}`
       const id = await ctx.db.insert('artifacts', {
         tour: args.tour === undefined ? null : { name: args.tour, identity: crypto.randomUUID() },
         userId: user._id,
@@ -289,8 +295,9 @@ export const _begin = internalMutation({
     // What is stored, plus what has been declared and not yet finished, plus this. Counted after
     // anything stale was cleared away just above, so an abandoned attempt does not block its own retry.
     const totals = await tally(ctx, user._id)
-    const used = mine.reduce((sum, a) => sum + a.bytes, 0) + totals.stagingBytes
     const most = pagesBytes()
+    let used = pages ? null : await heldAtMost(ctx, user._id, now)
+    if (used === null || used + bytes > most) used = (pages ?? (await readPages())).reduce((sum, a) => sum + a.bytes, 0) + totals.stagingBytes
     if (used + bytes > most) {
       log('quota.reached', { what: 'storage', who: user._id, have: used, max: most }, 'warn')
       fail(
@@ -299,6 +306,7 @@ export const _begin = internalMutation({
       )
     }
     quota(totals.stagingCount, QUOTA.staging, 'publishes in progress', user._id)
+    await holdAtMost(ctx, user._id, used + bytes, now)
     await ctx.db.patch(artifact._id, { lastVersion: n })
     const operation = args.operation ?? crypto.randomUUID()
     const publicationId = await ctx.db.insert('publications', {
@@ -400,10 +408,7 @@ export const abandon = mutation({
 /** Step one: declare the files. Returns where to upload them and a grant that allows it. */
 export const begin = action({
   args: beginArgs,
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{ artifactId: Id<'artifacts'>; slug: string; version: number; operation: string; deadline: number; upload: { url: string; grant: string } }> => {
+  handler: async (ctx, args): Promise<Prepared> => {
     const until = askingUntil()
     const requestHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(args)))), (b) =>
       b.toString(16).padStart(2, '0'),
@@ -451,7 +456,16 @@ export const resume = action({
     return prepared(ctx, until, r, r.files)
   },
 })
-type Prepared = { artifactId: Id<'artifacts'>; slug: string; version: number; operation: string; deadline: number; upload: { url: string; grant: string } }
+type Prepared = {
+  artifactId: Id<'artifacts'>
+  slug: string
+  version: number
+  operation: string
+  deadline: number
+  upload: { url: string; grant: string }
+  /** The places, among the files that were declared, of those that need not be uploaded. */
+  have?: number[]
+}
 async function prepared(
   ctx: ActionCtx,
   /** When its caller's steps are asked for no longer (see `askingUntil`). */
@@ -479,9 +493,10 @@ async function prepared(
       upload: { url: `${door()}/upload/`, grant: '' },
     }
 
+  let have: number[]
   try {
     // The content service is told exactly which files to expect, so the grant allows those and nothing else
-    await ctx.runAction(internal.content.stage, { prefix: r.prefix, files })
+    have = await ctx.runAction(internal.content.stage, { prefix: r.prefix, files })
   } catch (err) {
     // No room on the disk is no failure of the moment: the publish is given up, whoever began it,
     // and its share of the quota comes back at once
@@ -503,7 +518,15 @@ async function prepared(
     Math.max(1, Math.ceil((r.deadline - Date.now()) / 1000) + UPLOAD_SECONDS - PUBLICATION.budgetMs / 1000),
     until,
   )
-  return { artifactId: r.artifactId, slug: r.slug, version: r.n, operation: r.operation, deadline: r.deadline, upload: { url: `${door()}/upload/`, grant } }
+  return {
+    artifactId: r.artifactId,
+    slug: r.slug,
+    version: r.n,
+    operation: r.operation,
+    deadline: r.deadline,
+    upload: { url: `${door()}/upload/`, grant },
+    have,
+  }
 }
 
 function ownerMatches(a: Doc<'artifacts'>, expected: { machineId: Id<'machines'>; session: { harness: string; id: string } }): boolean {
@@ -691,6 +714,8 @@ export const _finish = internalMutation({
         : {}),
       ...(moves ? { machineId: ver.by!.machineId, session: ver.by!.session, agent: ver.by!.agent ?? a.agent } : {}),
     })
+    // Its picture is drawn anew
+    await lookChanged(ctx, a._id, version)
     // Clicks already waiting on the page go where the page went, and a call the conversation it had before made for it ends
     if (moves) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: a._id })
     if (moves) await endCallOn(ctx, a._id, 'handed')

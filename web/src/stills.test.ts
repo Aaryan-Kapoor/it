@@ -1,13 +1,15 @@
 // The still copy the site frames to draw a page's picture (stills.tsx): taken away, with its
 // channel and everything it was heard by, as soon as it is no longer wanted or has had its time,
 // and nothing it says is taken from then on.
-import { PICTURE } from '@it/protocol'
+import { PICTURE, TAKES } from '@it/protocol'
 import { ConvexProvider } from 'convex/react'
-import { Activity, act, createElement, type FunctionComponent, type ReactNode } from 'react'
+import { getFunctionName } from 'convex/server'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode, useContext } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { learnTakes, navigate } from './lib'
 import { StillFiles } from './still-files'
-import { drawnNow, drawStill, pick, StillPicture, StillsContext, useStillMaker } from './stills'
+import { drawnNow, drawStill, pick, StillPicture, StillsContext, StillsProvider, useStillMaker } from './stills'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -109,6 +111,290 @@ describe('the picture of the page that is open', () => {
     line.inflightMutations = 0
     await later(300)
     expect(asked).toEqual([0])
+    await act(async () => root.unmount())
+  })
+})
+
+describe('what is asked of the pictures of every page', () => {
+  /** The backend, stood in for: what it answers to each question, by name, and which are being asked. */
+  function backend(answers: Record<string, unknown>) {
+    const asked = new Map<string, Set<() => void>>()
+    const copies: string[] = []
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true, inflightMutations: 0 }),
+      watchQuery: (f: never) => {
+        const name = getFunctionName(f)
+        return {
+          onUpdate: (hear: () => void) => {
+            const hears = asked.get(name) ?? new Set()
+            asked.set(name, hears.add(hear))
+            return () => void (hears.delete(hear) && hears.size === 0 && asked.delete(name))
+          },
+          localQueryResult: () => {
+            if (answers[name] instanceof Error) throw answers[name]
+            return answers[name]
+          },
+          journal: () => undefined,
+        }
+      },
+      action: async (f: never) => {
+        copies.push(getFunctionName(f))
+        throw new Error('none here')
+      },
+    }
+    const say = (name: string, answer: unknown) =>
+      act(async () => {
+        answers[name] = answer
+        for (const hear of asked.get(name) ?? []) hear()
+      })
+    return { client: client as never, asks: () => [...asked.keys()].sort(), say, copies }
+  }
+  const one = [{ artifactId: 'p1', scheme: 'dark', file: 'f1', type: 'image/webp', current: true }]
+  afterEach(() => {
+    learnTakes([])
+    navigate('/')
+  })
+
+  test('is asked while cards are shown and not while a page has the window, and the cards keep what was known; a display that is locked holds none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    learnTakes([TAKES.stills, TAKES.stillsOlder, TAKES.picturesOfPage])
+    const b = backend({ 'displays:mine': { lockedTo: null }, 'pictures:index': one })
+    let held: any
+    const Card = () => {
+      held = useContext(StillsContext)
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(ConvexProvider, { client: b.client }, createElement(StillsProvider, null, createElement(Card)))))
+    const now = () => [b.asks().includes('pictures:index'), held.mode, held.index.size]
+    expect(now()).toEqual([true, 'on', 1])
+    for (const at of ['/p/plan', '/w/w-1']) {
+      await act(async () => navigate(at))
+      expect(now()).toEqual([false, 'loading', 1])
+      // Back at the cards, which have their pictures: a page opened from them soon after is not held up by the list
+      await act(async () => navigate('/'))
+      await later(1500)
+      expect(now()).toEqual([false, 'loading', 1])
+      await act(async () => navigate('/p/other'))
+      await later(5000)
+      expect(now()).toEqual([false, 'loading', 1])
+      await act(async () => navigate('/'))
+      await later(2000)
+      expect(now()).toEqual([true, 'on', 1])
+    }
+    // An address that ends so is no page's, and shows the cards
+    await act(async () => navigate('/p/plan/'))
+    expect(now()).toEqual([true, 'on', 1])
+    // Locked to the page: what it held is let go of at once, with no answer to wait for
+    await act(async () => navigate('/p/plan'))
+    await b.say('displays:mine', { lockedTo: { slug: 'plan' } })
+    expect(now()).toEqual([false, 'off', 0])
+    // A backend that cannot say what is kept of one page is asked of every page, a page open or not
+    await b.say('displays:mine', { lockedTo: null })
+    expect(now()).toEqual([false, 'loading', 0])
+    // Back at the cards with no picture known, the list is asked for at once, and goes on being asked for once it has come
+    await act(async () => navigate('/'))
+    expect(now()).toEqual([true, 'on', 1])
+    await later(5000)
+    expect(now()).toEqual([true, 'on', 1])
+    await act(async () => navigate('/p/plan'))
+    expect(now()).toEqual([false, 'loading', 1])
+    await act(async () => learnTakes([TAKES.stills, TAKES.stillsOlder]))
+    await later(2000)
+    expect(now()).toEqual([true, 'on', 1])
+    await act(async () => root.unmount())
+    expect(b.asks()).toEqual([])
+  })
+
+  test('is nothing where each card asks of its own page, while it is near the screen: it keeps what it was told, and a display that is locked keeps none', async () => {
+    type Heard = { target: Element; isIntersecting: boolean; boundingClientRect?: object; rootBounds?: object }
+    let seen: { el: Element; hear: (entries: Heard[]) => void }[] = []
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private hear: (entries: Heard[]) => void) {}
+        observe(el: Element) {
+          seen.push({ el, hear: this.hear })
+        }
+        unobserve(el: Element) {
+          seen = seen.filter((s) => s.hear !== this.hear || s.el !== el)
+        }
+        disconnect() {
+          seen = seen.filter((s) => s.hear !== this.hear)
+        }
+      },
+    )
+    const all = [TAKES.stills, TAKES.stillsOlder, TAKES.gridStills, TAKES.picturesOfPage, TAKES.picturesOfCards]
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    learnTakes(all)
+    const answers: Record<string, unknown> = { 'displays:mine': { lockedTo: null }, 'pictures:index': one }
+    const asked = new Map<string, Set<() => void>>()
+    type Asked = { artifactId?: string; artifactIds?: string[] }
+    const nameOf = (f: never, args: Asked) => [getFunctionName(f), args.artifactId ?? args.artifactIds?.join('+')].filter(Boolean).join(' ')
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true, inflightMutations: 0 }),
+      query: async (_: never, args: { files: string[] }) => {
+        fetched.push(...args.files)
+        return []
+      },
+      watchQuery: (f: never, args: Asked) => {
+        const name = nameOf(f, args)
+        return {
+          onUpdate: (hear: () => void) => {
+            const hears = asked.get(name) ?? new Set()
+            asked.set(name, hears.add(hear))
+            let stopped = false
+            return () => {
+              // As the client does, which takes this once only
+              if (stopped) throw new TypeError('stopped twice')
+              stopped = true
+              if (hears.delete(hear) && hears.size === 0) asked.delete(name)
+            }
+          },
+          localQueryResult: () => {
+            if (answers[name] instanceof Error) throw answers[name]
+            return answers[name]
+          },
+          journal: () => undefined,
+        }
+      },
+    }
+    const say = (name: string, answer: unknown) =>
+      act(async () => {
+        answers[name] = answer
+        for (const hear of [...(asked.get(name) ?? [])]) hear()
+      })
+    const fetched: string[] = []
+    const asks = () => [...asked.keys()].filter((n) => n.startsWith('pictures:')).sort()
+    const host = document.body.appendChild(document.createElement('ul'))
+    const root = createRoot(host)
+    const cards = ['p1', 'p2'].map((id) => createElement('li', { key: id, className: 'page-card', id }, createElement(StillPicture, { artifactId: id })))
+    await act(async () => root.render(createElement(ConvexProvider, { client: client as never }, createElement(StillsProvider, null, cards))))
+    const near = (id: string, on: boolean, where = {}) =>
+      act(async () => {
+        for (const s of [...seen]) if (id.split(' ').includes(s.el.id)) s.hear([{ target: s.el, isIntersecting: on, ...where }])
+      })
+    const shown = () => ['p1', 'p2'].map((id) => host.querySelector(`#${id} canvas`) !== null)
+    // The first cards ask as they are drawn, before the browser has said where they are, and no more once it says that they are far off
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [false, false]])
+    await say('pictures:ofCards p1+p2', one)
+    expect(fetched).toEqual(['f1'])
+    await near('p1 p2', false)
+    expect(asks()).toEqual([])
+    // One that comes to within a few screens and not to within one asks a moment later, after those at hand
+    delete answers['pictures:ofCards p1+p2']
+    const panel = { top: -2400, bottom: 3200, height: 5600 }
+    const ofCards = () => asks().filter((n) => n.startsWith('pictures:ofCards'))
+    await near('p2', true, { rootBounds: panel, boundingClientRect: { top: 2000, bottom: 2200 } })
+    expect(ofCards()).toEqual([])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(400)))
+    expect(ofCards()).toEqual(['pictures:ofCards p2'])
+    await near('p2', false)
+    // Whether the page is left to a grid to draw is asked only once it is known that there is no picture of it
+    await near('p1', true)
+    expect(asks()).toEqual(['pictures:ofCards p1'])
+    await say('pictures:ofCards p1', [])
+    await near('p1', true)
+    expect(asks()).toEqual(['pictures:ofCards p1', 'pictures:wanted p1'])
+    await say('pictures:ofCards p1', one)
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1'], [true, false]])
+    // Away from the screen it asks no more, and shows what it was told once it is back, before it is told anything
+    await near('p1', false)
+    delete answers['pictures:ofCards p1']
+    expect([asks(), shown()]).toEqual([[], [true, false]])
+    await near('p1', true)
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1'], [true, false]])
+    // Those that come near together ask together, and a question goes on for as long as any of them is near
+    await near('p1', false)
+    await near('p1 p2', true)
+    expect(ofCards()).toEqual(['pictures:ofCards p1+p2'])
+    await say('pictures:ofCards p1+p2', [...one, { ...one[0], artifactId: 'p2', file: 'f2' }])
+    await near('p2', false)
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [true, true]])
+    // It could not be answered: the cards keep their pictures, and it is asked anew a little later
+    await say('pictures:ofCards p1+p2', new Error('Function execution timed out'))
+    expect([asks(), shown()]).toEqual([[], [true, true]])
+    answers['pictures:ofCards p1+p2'] = one
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [true, false]])
+    // Where it fails again, it is asked anew later than the last time
+    await say('pictures:ofCards p1+p2', new Error('Function execution timed out'))
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual([])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual([])
+    answers['pictures:ofCards p1+p2'] = one
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual(['pictures:ofCards p1+p2'])
+    // Its cards leave the screen before it is asked anew: it is not, until they are back
+    await say('pictures:ofCards p1+p2', new Error('Function execution timed out'))
+    await near('p1 p2', false)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual([])
+    answers['pictures:ofCards p1+p2'] = one
+    await near('p1 p2', true)
+    expect([ofCards(), shown()]).toEqual([['pictures:ofCards p1+p2'], [true, false]])
+    // Locked: nothing is asked, and nothing is held for when it is locked no more
+    await say('displays:mine', { lockedTo: { slug: 'plan' } })
+    expect([asks(), shown()]).toEqual([[], [false, false]])
+    delete answers['pictures:ofCards p1+p2']
+    await say('displays:mine', { lockedTo: null })
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [false, false]])
+    // A backend that does not take it is asked of every page, as before
+    await act(async () => learnTakes(all.filter((t) => t !== TAKES.picturesOfCards)))
+    expect([asks().includes('pictures:index'), shown()]).toEqual([true, [true, false]])
+    await act(async () => root.unmount())
+    expect(asks()).toEqual([])
+    host.remove()
+    vi.unstubAllGlobals()
+  })
+
+  test('is not needed by an open page, which is drawn where none kept of it is at its version and the revision of its state, and never on a locked display', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    learnTakes([TAKES.stills, TAKES.picturesOfPage])
+    const b = backend({ 'pictures:ofPage': [{ scheme: 'dark', version: 1, revision: 4 }] })
+    let revision = 4
+    const hears = new Set<() => void>()
+    const live = {
+      revision: () => revision,
+      whole: () => ({ ...STATE, revision }),
+      listen: (hear: () => void) => {
+        hears.add(hear)
+        return () => void hears.delete(hear)
+      },
+    }
+    const Maker = () => {
+      useStillMaker({ artifactId: 'p1' as never, version: 1, mountId: 'mount1', pagesAt: 'about:blank', live: live as never, active: true })
+      return null
+    }
+    const changes = (to: number) =>
+      act(async () => {
+        revision = to
+        for (const hear of hears) hear()
+      })
+    const quiet = () => act(async () => void (await vi.advanceTimersByTimeAsync(PICTURE.quietMs + PICTURE.everyMs + 1000)))
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(ConvexProvider, { client: b.client }, createElement(Maker))))
+    await quiet()
+    expect([b.asks(), b.copies]).toEqual([['pictures:ofPage'], []])
+    // The state changes: the picture is of the page as it was, and one is drawn
+    await changes(5)
+    await quiet()
+    expect(b.copies).toEqual(['pictures:still'])
+    // It is kept, by whoever drew it, and no other is drawn. Nor is one on a display that is locked
+    await b.say('pictures:ofPage', [{ scheme: 'dark', version: 1, revision: 5 }])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)))
+    expect(b.copies).toHaveLength(1)
+    await b.say('pictures:ofPage', null)
+    await changes(6)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)))
+    expect(b.copies).toHaveLength(1)
+    // A backend that fails to say it, as one gone back to an earlier version does, takes nothing down and has none drawn
+    await b.say('pictures:ofPage', new Error('Could not find public function'))
+    await changes(7)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)))
+    expect(b.copies).toHaveLength(1)
     await act(async () => root.unmount())
   })
 })

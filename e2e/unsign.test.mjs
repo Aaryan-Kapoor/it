@@ -10,6 +10,7 @@
 // where that Bun or either runtime is not on the machine these are skipped, and that is said
 // in a line.
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -235,10 +236,16 @@ describe.skipIf(Boolean(why))('the signatures on the programs Bun builds for a M
     const covered = silicon.length - said.size
     expect(said.pages).toBe(Math.ceil(covered / 4096))
     // The last page is a short one, which Bun hashes as it is, as Apple's codesign does
-    expect(covered % 4096).toBeGreaterThan(0)
-    expect(said.padded).toBe(false)
+    const last = covered % 4096
+    expect(last).toBeGreaterThan(0)
+    // Hashed with zeros after it, as Bun did before 1.4, it is one that macOS calls changed, and is counted as wrong
+    const sha256 = (bytes) => createHash('sha256').update(bytes).digest()
+    const short = silicon.subarray(covered - last, covered)
+    const padded = Buffer.from(silicon)
+    sha256(Buffer.concat([short, Buffer.alloc(4096 - last)])).copy(padded, silicon.lastIndexOf(sha256(short)))
+    expect(signature(padded)).toMatchObject({ wrong: 1, uncovered: 0 })
     // Apple's own way is read as well: the runtime this program was built from was signed with codesign
-    expect(signature(readFileSync(RUNTIMES.arm64))).toMatchObject({ name: 'bun', adhoc: false, wrong: 0, uncovered: 0, padded: false })
+    expect(signature(readFileSync(RUNTIMES.arm64))).toMatchObject({ name: 'bun', adhoc: false, wrong: 0, uncovered: 0 })
   })
 
   // On a sound program nothing is found, so nothing else would show if the reading stopped being able to find anything

@@ -3,7 +3,7 @@
 // With a tag, the release is refused unless the tag is the version the source says it is.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { signature, unsign } from '../../scripts/unsign.mjs'
@@ -95,17 +95,23 @@ for (const target of TARGETS) {
   // an error names the file of the source and the line it was thrown at: that is what the log
   // says of an error nothing caught, and what is counted of one. The source's files are named
   // from the folder Bun is run in, so it is run at the top of the repository, where they are
-  // `packages/cli/src/...`. Bun also writes the map to a file beside the program, which is
-  // looked at for that and then removed: it is no part of a release.
+  // `packages/cli/src/...`. Bun also writes the maps to files beside the program, which are
+  // looked at for that and then removed: they are no part of a release.
+  //
+  // `--splitting` keeps what the source loads later (`import()`) in parts of their own inside the
+  // program, each with a map of its own. Without it the program is one text, and a hook, which
+  // needs little of it and which an agent waits for after every tool, has to read all of it first.
   execFileSync(
     'bun',
     [
       'build',
-      'packages/cli/src/main.ts',
+      'packages/cli/src/entry.ts',
       '--compile',
       '--no-compile-autoload-dotenv',
       '--no-compile-autoload-bunfig',
       '--minify',
+      '--splitting',
+      '--format=esm',
       '--sourcemap=linked',
       `--target=bun-${target}`,
       '--outfile',
@@ -113,16 +119,14 @@ for (const target of TARGETS) {
     ],
     { cwd: top, stdio: ['ignore', 'ignore', 'inherit'] },
   )
-  const map = path.join(out, `${name}.map`)
-  let named
-  try {
-    named = JSON.parse(readFileSync(map, 'utf8')).sources
-  } catch {}
-  if (!Array.isArray(named) || !named.includes('packages/cli/src/main.ts')) {
+  const maps = readdirSync(out).filter((file) => file.endsWith('.map'))
+  const named = maps.flatMap((map) => JSON.parse(readFileSync(path.join(out, map), 'utf8')).sources ?? [])
+  // The entry, and a file of a part that is loaded later
+  if (!['packages/cli/src/entry.ts', 'packages/cli/src/main.ts'].every((file) => named.includes(file))) {
     console.error(`${name} would not name the files of its source as they are in the repository, so an error in it could not be found there`)
     process.exit(1)
   }
-  rmSync(map, { force: true })
+  for (const map of maps) rmSync(path.join(out, map))
   // Bun leaves on the program for an Intel Mac the signature that its own runtime for that
   // system came with, although it has written the bundle into bytes the signature holds hashes
   // of, and a Mac can be expected to end a program whose signature is not its own as it starts.

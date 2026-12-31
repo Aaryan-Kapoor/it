@@ -3,6 +3,7 @@
 // offered their words to copy. It is never put into a page that is opened afresh. A document that
 // takes an open one's place, as a new version does, is given what that one was carrying by other
 // means (live.ts), and goes on telling from there.
+import { hear } from './hear'
 import { type Field, fieldsOf, itemOf, NOT_CARRIED, rowOf, secret, words } from './live'
 
 interface TypedField {
@@ -49,25 +50,51 @@ const radios = (el: Field): HTMLInputElement[] =>
     ? (Array.from(el.ownerDocument.getElementsByName(el.name)) as HTMLInputElement[]).filter((r) => r.type === 'radio' && r.form === el.form)
     : [el as HTMLInputElement]
 
-/** The words a field has of its own. */
-const own = (el: Field): string => (ticks(el) ? itemOf(el) : Array.from(el.labels ?? [], words).join(' ') || el.getAttribute('aria-label') || '')
 /**
  * How the fields of a document as it is now are told apart: gives the words one is known by, or null
  * where nothing says what it is. A page that draws itself again has the same words by the same field.
  */
-function known(fields: Iterable<Field>): (el: Field) => string | null {
+function known(doc: Document, fields: Iterable<Field>): (el: Field) => string | null {
+  // Asked for the labels of one field, a browser looks through the whole document, and again for the
+  // next once anything in it has changed: so the labels are gone through once, for all the fields
+  let labels: Map<Element, Element[]> | undefined
+  const labelsOf = (el: Field): Element[] => {
+    if (!labels) {
+      labels = new Map()
+      for (const label of doc.querySelectorAll('label')) {
+        const of = label.control
+        if (of) labels.set(of, [...(labels.get(of) ?? []), label])
+      }
+    }
+    return labels.get(el) ?? []
+  }
+  const found = new Map<Node, string>()
+  const read = (within: Node | null | undefined): string => {
+    if (!within) return ''
+    const had = found.get(within)
+    if (had !== undefined) return had
+    const said = words(within)
+    found.set(within, said)
+    return said
+  }
+  /** The words a field has of its own. */
+  const own = (el: Field): string => (ticks(el) ? itemOf(el, labelsOf(el), read) : labelsOf(el).map(read).join(' ') || el.getAttribute('aria-label') || '')
   let heads: Element[] | undefined
   let owned: Map<string, number> | undefined
   return (el) => {
     const mine = own(el)
     if (!owned) {
       owned = new Map()
-      for (const each of fields) if (each.type !== 'radio') owned.set(own(each), (owned.get(own(each)) ?? 0) + 1)
+      for (const each of fields) {
+        if (each.type === 'radio') continue
+        const its = own(each)
+        owned.set(its, (owned.get(its) ?? 0) + 1)
+      }
     }
     // With no words of its own, or with those of another too, as each row's "Quantity" is, it is
     // told by the words before it, as a question is over its choices
     const alone = mine !== '' && (owned.get(mine) ?? 0) < 2
-    const led = el.type === 'radio' ? before(radios(el)[0] ?? el) : alone ? '' : before(el.labels?.[0] ?? el)
+    const led = el.type === 'radio' ? before(radios(el)[0] ?? el) : alone ? '' : before(labelsOf(el)[0] ?? el)
     if (!mine && !led) return null
     const beside = alone || el.nextSibling?.nodeType !== 3 ? '' : words(el.nextSibling)
     heads ??= Array.from(el.ownerDocument.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')).reverse()
@@ -146,42 +173,41 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
     const field = el.closest('label')?.control ?? el
     return taken(field) ? field : null
   }
-  for (const kind of ['focusin', 'pointerdown', 'keydown', 'beforeinput'])
-    win.addEventListener(
-      kind,
-      (e) => {
-        const el = fieldOf(e.target)
-        if (el) come(el)
-      },
-      true,
-    )
-  for (const kind of ['input', 'change'])
-    win.addEventListener(
-      kind,
-      (e) => {
-        const el = e.target as Element | null
-        if (el?.nodeType !== 1 || !taken(el)) return
-        const m = made.get(el) ?? { was: el.type === 'checkbox' ? String(!(el as HTMLInputElement).checked) : null, now: null, used: false }
-        // The end of a change that was heard of as it was made
-        if (kind === 'change' && m.now === shows(el)) return
-        // Changed again after it was sent or saved: a change from that
-        if (m.used) m.was = m.now
-        made.set(el, Object.assign(m, { now: shows(el), used: false, fresh: true }))
-        typing = true
-      },
-      true,
-    )
+  hear(
+    win,
+    ['focusin', 'pointerdown', 'keydown', 'beforeinput'],
+    (e) => {
+      const el = fieldOf(e.target)
+      if (el) come(el)
+    },
+    true,
+  )
+  hear(
+    win,
+    ['input', 'change'],
+    (e) => {
+      const el = e.target as Element | null
+      if (el?.nodeType !== 1 || !taken(el)) return
+      const m = made.get(el) ?? { was: el.type === 'checkbox' ? String(!(el as HTMLInputElement).checked) : null, now: null, used: false }
+      // The end of a change that was heard of as it was made
+      if (e.type === 'change' && m.now === shows(el)) return
+      // Changed again after it was sent or saved: a change from that
+      if (m.used) m.was = m.now
+      made.set(el, Object.assign(m, { now: shows(el), used: false, fresh: true }))
+      typing = true
+    },
+    true,
+  )
   // What a script does as it is told of these is seen once it has, and what it does a moment later soon after
-  for (const kind of ['click', 'keydown', 'submit', 'reset', 'input', 'change']) {
-    win.addEventListener(kind, () => soon(), true)
-    win.addEventListener(kind, () => check())
-  }
+  const kinds = ['click', 'keydown', 'submit', 'reset', 'input', 'change']
+  hear(win, kinds, () => soon(), true)
+  hear(win, kinds, () => check())
 
   const nowOf = (el: Field) => `${made.get(el)?.used}\n${shut(el)}\n${shows(el)}`
   /** What stands of what the person made. */
   function standing(): Typed {
     const { fields } = fieldsOf(doc)
-    const at = known(fields.values())
+    const at = known(doc, fields.values())
     told = new Map()
     const out = new Map<string, TypedField>()
     for (const [name, el] of fields) {

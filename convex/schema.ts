@@ -52,10 +52,19 @@ const tabReport = v.object({
   version: v.optional(v.number()),
 })
 
-/** What a machine offers to choose for one way of starting: its models, each as the app's command takes it and as a person reads it, and its efforts. */
+/**
+ * What a machine offers to choose for one way of starting (`StartModelOffer`): its models, each as
+ * the app's command takes it and as a person reads it, and its efforts, and where the list is not
+ * what the app says now, why. `why` is a word and not a list of words, so that a connector newer
+ * than this backend is not refused for one it does not know: `startModelsOf` leaves that out.
+ */
 export const startModelOffer = v.object({
-  models: v.array(v.object({ id: v.string(), label: v.string(), efforts: v.optional(v.array(v.string())) })),
+  models: v.array(
+    v.object({ id: v.string(), label: v.string(), efforts: v.optional(v.array(v.string())), full: v.optional(v.string()), from: v.optional(v.string()) }),
+  ),
   efforts: v.array(v.string()),
+  why: v.optional(v.string()),
+  more: v.optional(v.number()),
 })
 
 export default defineSchema({
@@ -344,9 +353,8 @@ export default defineSchema({
     /** The folders its conversations have run in, newest first, as its connector last said: what the composer offers for this machine. */
     folders: v.optional(v.array(v.object({ path: v.string(), name: v.string(), at: v.number() }))),
     /**
-     * The models and the efforts a start may choose, by the route of each way of starting, as its
-     * connector last said (`StartModels`, kept as `startModelsOf` cleans it). A start chooses a
-     * model or an effort only where this offers it for its route.
+     * What `machineModels` holds for this machine, as a site from before that table reads it
+     * (`startModelsBefore`): a tab that has been open since then goes by this.
      */
     startModels: v.optional(v.record(v.string(), startModelOffer)),
     /** The conversations this machine is running now because It reopened them, each since when, and whether someone has asked for it to be stopped. */
@@ -786,6 +794,23 @@ export default defineSchema({
     // read that begins after the empty id never comes to it
     .index('by_machine_workspace', ['machineId', 'delivery', 'workspaceId', 'madeAt']),
 
+  /**
+   * The models and the efforts a start on a machine may choose, by the route of each way of
+   * starting, as its connector last said (`StartModels`, kept as `startModelsOf` cleans it): one
+   * record for each machine. A start chooses a model or an effort only where this offers it for its
+   * route. It is apart from the machine's own record, which is written with every report and sent to
+   * every open tab, since an app that reaches everybody's models lists several hundred.
+   */
+  machineModels: defineTable({
+    userId: v.id('users'),
+    machineId: v.id('machines'),
+    startModels: v.record(v.string(), startModelOffer),
+    /** Whether the machine's connector asks the apps. One from before it did names Claude Code's models by a list of its own. */
+    asked: v.optional(v.boolean()),
+  })
+    .index('by_user', ['userId'])
+    .index('by_machine', ['machineId']),
+
   // An agent the person started from It's site: one conversation, begun on a machine, in a
   // folder, by one agent app, and the pages that conversation makes. What it is sent travels as
   // actions on a record of its own (`page`). What changes as its agent works, its words and
@@ -1144,7 +1169,7 @@ export default defineSchema({
   // Machine proofs already used, so one cannot be used twice inside its minute.
   spentProofs: defineTable({ key: v.string(), expiresAt: v.number() }).index('by_key', ['key']).index('by_expiry', ['expiresAt']),
 
-  // Token buckets for rate limits.
+  // Token buckets for rate limits. A limit that much counts against at once has several, which are its parts (lib/limits.ts).
   rateLimits: defineTable({
     key: v.string(),
     /** Whom or what the bucket counts against, by its id, so that it can go when that record is erased. A line said only so often counts against nobody. */

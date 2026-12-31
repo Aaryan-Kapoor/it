@@ -185,15 +185,10 @@ export const unsign = within((program) => {
  *   adhoc      whether it is signed by no one, which is how Bun signs
  *   size       how many bytes of the file the signature takes
  *   pages      how many pages it holds a hash of
- *   wrong      how many of those pages do not have the hash it holds for them
+ *   wrong      how many of those pages do not have the hash it holds for them. The last page is
+ *              seldom a whole one, and its hash is of the bytes there are, as macOS takes it
  *   uncovered  how many bytes before the signature it holds no hash of, which is none where
  *              the signature was made for this file
- *   padded     whether the last page, where it is a short one, was hashed with zeros after it
- *
- * The last page of what a signature covers is seldom a whole one. Apple's codesign hashes the
- * bytes there are, as Bun 1.4.5 does where it signs a program itself, and an older Bun hashed
- * them with zeros after them to the length of a page. Both are a hash of every byte of the page, and neither is counted
- * as wrong. A program signed in Bun's way is one that a Mac with Apple silicon is seen to run.
  */
 export const signature = within((program) => {
   const signed = named(program, read(program).commands)
@@ -216,16 +211,13 @@ export const signature = within((program) => {
   const page = 2 ** program[at + 39]
   if (covers > from) throw new Error('the signature says it covers more of the file than comes before it')
   if (pages !== Math.ceil(covers / page) || hashes + 32 * pages > end) throw new Error('the signature does not hold one hash for each page of what it covers')
-  const hash = (...of) => of.reduce((made, one) => made.update(one), createHash('sha256')).digest()
+  const hash = (of) => createHash('sha256').update(of).digest()
   let wrong = 0
-  let padded = false
   for (let i = 0; i < pages; i++) {
     const held = program.subarray(hashes + 32 * i, hashes + 32 * (i + 1))
     const of = program.subarray(i * page, Math.min((i + 1) * page, covers))
-    if (hash(of).equals(held)) continue
-    if (of.length < page && hash(of, Buffer.alloc(page - of.length)).equals(held)) padded = true
-    else wrong++
+    if (!hash(of).equals(held)) wrong++
   }
   const name = program.toString('latin1', text, Math.max(text, program.indexOf(0, text)))
-  return { name, adhoc: Boolean(flags & 2), size: length, pages, wrong, uncovered: from - covers, padded }
+  return { name, adhoc: Boolean(flags & 2), size: length, pages, wrong, uncovered: from - covers }
 })

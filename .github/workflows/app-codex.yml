@@ -127,13 +127,23 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: |
-          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
+          bun build packages/cli/src/entry.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --splitting --format=esm --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       # The Python that runs Codex's terminal, named by its path, since the run gives Codex a PATH of its own
       - if: runner.os == 'Windows'
         run: |
           python -m pip install pywinpty==3.1.2
           echo "IT_E2E_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+      # Chromium on Windows has the system draw the port of each connection by lot, and one drawn
+      # as 65535, about one in 16,000, fails with ERR_NO_BUFFER_SPACE. So that port is left out.
+      # This can go once Playwright's Chromium has https://issues.chromium.org/issues/572515601 mended.
+      - name: Leave out the port that Chromium on Windows fails at
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          for ip in ipv4 ipv6; do
+            netsh int $ip set dynamicport tcp start=49152 num=16383 || echo "::warning::The range of ports could not be set for $ip, so a request of the browser may fail with ERR_NO_BUFFER_SPACE"
+            netsh int $ip show dynamicport tcp
+          done
       - name: Install Playwright's Chromium
         # The browser without a window, which is all this run starts and which a runner has everything for
         run: for n in 1 2 3; do npx playwright install chromium --only-shell && exit 0; sleep 20; done; exit 1
@@ -177,7 +187,9 @@ jobs:
         env:
           IT_PORT: '5700'
           IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs
-        run: node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+        # Git's bash starts what it runs on Windows with Ctrl-C switched off, and It's database stops on
+        # that alone: it is switched on again first, as it is for a person
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
       # The same again for a person whose account's folder has a space in its name, as a Windows
       # account named "Ana Lee" has: the run's home and It's folder are in C:\Users\Ana Lee. Codex
       # runs a hook in PowerShell, which does not run a program whose path is in quotes, so It
@@ -193,7 +205,7 @@ jobs:
         run: |
           fsutil 8dot3name query C: || true
           fsutil 8dot3name set C: 0
-          node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
       # Each of these tests is skipped where no Codex is found, so the run
       # fails here if any of them was
       - name: Codex's flags, and what codex execpolicy makes of It's rules
@@ -201,7 +213,7 @@ jobs:
         if: ${{ !cancelled() && env.IT_E2E_CODEX != '' && runner.os != 'Windows' }}
         run: |
           export PATH="$(dirname "$IT_E2E_CODEX"):$PATH"
-          npx vitest run packages/cli/codex-rules.test.ts e2e/apps/codex/flags.test.mjs --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/codex-tests.json"
+          npx vitest run packages/cli/codex-rules.test.ts e2e/apps/codex/flags.test.mjs --reporter=default --reporter=github-actions --reporter=json --outputFile="$RUNNER_TEMP/codex-tests.json"
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
             console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests + r.numTodoTests} skipped`)

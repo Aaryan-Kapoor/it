@@ -17,6 +17,7 @@ import {
   outcomeOf,
   pagesOpen,
   pendingMessages,
+  readyForClicks,
   recoverLeftovers,
   refusedLately,
   type Sent,
@@ -712,15 +713,43 @@ describe('the outbox', () => {
   })
 
   test('not being paired at that moment, or the backend being in trouble, removes nothing', async () => {
-    keep('alice', 'click-0010')
-    keep('alice', 'click-0011')
-    await drain(backend([refuse('unauthenticated'), refuse('unauthenticated')]).client, 'alice')
-    await drain(backend([new Error('Server Error'), new Error('Server Error')]).client, 'alice')
+    // Made at one moment: where the second is made later, it stands behind the first, as in the next test
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at)
+    // Refused each time it is tried, however often that is
+    const both = (why: Error) => byId({ 'click-0010': why, 'click-0011': why })
+    await drain(both(refuse('unauthenticated')), 'alice')
+    expect(stored().length).toBe(2)
+    await drain(both(new Error('Server Error')), 'alice')
     expect(stored().length).toBe(2)
     // A week on, nobody wants them any more
     keep('alice', 'click-0010', Date.now() - 8 * 86_400_000)
     keep('alice', 'click-0011', Date.now() - 8 * 86_400_000)
     await drain(backend([]).client, 'alice')
+    expect(stored()).toEqual([])
+  })
+
+  test('a click that is refused for now is tried again and removed only once it is taken, and one made after it on the page is not sent before', async () => {
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at + 1)
+    const tried: { id: string; left: number }[] = []
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true }),
+      mutation: vi.fn((fn: unknown, args: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+        tried.push({ id: args.envelope.clientActionId, left: stored().length })
+        return tried.length < 3 ? Promise.reject(refuse('unauthenticated')) : Promise.resolve({ actionId: 'a1' })
+      }),
+    } as never
+    await drain(client, 'alice')
+    expect(tried).toEqual([
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0011', left: 1 },
+    ])
     expect(stored()).toEqual([])
   })
 
@@ -1823,6 +1852,55 @@ describe('what is done on one page reaches It in the order it was done', () => {
     }
   })
 
+  describe('a deadline asked for as a page comes up', () => {
+    const asks = (client: unknown) => vi.mocked((client as { mutation: Mock }).mutation).mock.calls.map(([fn]) => getFunctionName(fn as never))
+
+    test('is there for the first click, which sets out at once, and is asked for once an hour however many pages come up', async () => {
+      outboxBelongsTo('alice', 'session-ready')
+      const b = taking()
+      readyForClicks(b.client)
+      await pause(5)
+      readyForClicks(b.client)
+      expect(asks(b.client)).toEqual(['actions:replayGrant'])
+      const sent = send(b.client, 'click-ready-1')
+      // Without a wait for anything: it is on its way by the time the click’s own work is done
+      await pause(0)
+      expect(asks(b.client)).toEqual(['actions:replayGrant', 'actions:submit'])
+      await sent
+    })
+
+    test('that has not come back, or failed, holds up no click, which asks for its own', async () => {
+      for (const [session, comes] of [
+        ['session-late', () => new Promise(() => {})],
+        ['session-fails', () => Promise.reject(new Error('Server Error'))],
+      ] as const) {
+        outboxBelongsTo('alice', session)
+        const b = taking()
+        vi.mocked((b.client as { mutation: Mock }).mutation).mockImplementationOnce(comes)
+        readyForClicks(b.client)
+        await pause(5)
+        await send(b.client, `click-of-${session}`)
+        expect(asks(b.client)).toEqual(['actions:replayGrant', 'actions:replayGrant', 'actions:submit'])
+      }
+    })
+
+    test('under a pairing that has ended meanwhile is no click’s of the next, and nobody asks for one', async () => {
+      outboxBelongsTo('alice', 'session-before')
+      const b = taking()
+      let comes = (_: { until: number }) => {}
+      vi.mocked((b.client as { mutation: Mock }).mutation).mockImplementationOnce(() => new Promise((r) => (comes = r)))
+      readyForClicks(b.client)
+      outboxBelongsTo('alice', 'session-after')
+      comes({ until: 1 })
+      await pause(5)
+      await send(b.client, 'click-after-1')
+      expect(asks(b.client)).toEqual(['actions:replayGrant', 'actions:replayGrant', 'actions:submit'])
+      outboxBelongsTo(null)
+      readyForClicks(b.client)
+      expect(asks(b.client)).toHaveLength(3)
+    })
+  })
+
   test('a deadline this tab was given a short while ago is every click’s, and is not asked for again by each', async () => {
     outboxBelongsTo('alice', 'session-quick')
     const b = taking()
@@ -2138,6 +2216,10 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
   const keptOn = (page: string, id: string) =>
     JSON.parse(localStorage.getItem(`it.outbox.alice.${page}.${id}`) ?? 'null') as { replayUntil?: number; envelope: Sent } | null
   const kept = (id: string) => keptOn('page1', id)
+  /** Until a click with files is kept, which waits for the browser to make their checksums, in time of its own. */
+  const isKept = async (id: string) => {
+    for (let i = 0; i < 500 && !kept(id); i++) await settle()
+  }
   /** The deadlines a stand-in for the backend has given, in the order it gave them. */
   const granted = (client: never) => {
     const { mock } = (client as { mutation: ReturnType<typeof vi.fn> }).mutation
@@ -2490,6 +2572,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const b = backend(['never', 'never'])
       judged(b.client, 'click-files-0002', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
       judged(b.client, 'click-large-0002', { payload: '"'.repeat(31 * 1024) })
+      await isKept('click-files-0002')
       await settle()
       // Both are kept, and the deadline for both came back while they were judged, and neither went as the tab closed
       expect(stored().sort()).toEqual(['it.outbox.alice.page1.click-files-0002', 'it.outbox.alice.page1.click-large-0002'])
@@ -2562,6 +2645,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const b = strict()
       const files = judged(b.client, 'click-files-0003', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
       const large = judged(b.client, 'click-large-0003', { payload: '"'.repeat(31 * 1024) })
+      await isKept('click-files-0003')
       await settle()
       const asked = [...b.given]
       expect(asked).toHaveLength(1)

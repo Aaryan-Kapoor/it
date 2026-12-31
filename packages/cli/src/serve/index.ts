@@ -5,7 +5,7 @@ import { existsSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { contentPort } from '@it/protocol'
-import { connectorHeld, runConnector } from '../connector'
+import { connectorGone, connectorHeld, runConnector } from '../connector'
 import { eraseDeliveryRecovery } from '../delivery-recovery'
 import { beginRun, endRun, serviceCrashed, serviceNow, step, systemCodeOf } from '../failing'
 import { direct, elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, stallsSaid, tookSaid, why, writePrivate } from '../lib'
@@ -29,15 +29,18 @@ import {
   thisProgram,
   triesBand,
 } from '../usage'
-import { asAdmin, type Backend, endOf, removeCopies, startBackend } from './backend'
+import { asAdmin, type Backend, endOf, hearAsAdmin, removeCopies, startBackend } from './backend'
 import { backendFolder, noteNetwork, readConfig, type ServiceConfig } from './config'
 import { makeContent, startDoor } from './door'
 import { KEEP_MS, keepItsFolder } from './kept'
-import { onTheInternet, reachable } from './network'
+import { networkCards, onTheInternet, reachable } from './network'
 import { startOffline } from './offline'
 import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
 import { watchTask } from './task'
+
+/** How often the file by which the service is asked to stop is looked for, which costs next to nothing. */
+const STOP_LOOK_MS = 100
 
 /**
  * Runs the service until it is asked to stop. A backend that ends by itself, and a newer It
@@ -66,10 +69,13 @@ export async function serve(say: (line: string) => void = (line) => void process
   rmSync(stopFile(), { force: true })
   const asking = setInterval(() => {
     if (!existsSync(stopFile())) return
-    rmSync(stopFile(), { force: true })
-    say('asked to stop')
+    // Another program may have it open for a moment, as one that looks into every new file does. The service stops all the same
+    try {
+      rmSync(stopFile(), { force: true })
+    } catch {}
+    if (!asked.signal.aborted) say('asked to stop')
     hear('SIGTERM')
-  }, 500)
+  }, STOP_LOOK_MS)
   // On Windows, where Task Scheduler told to stop It's task ends only the console the launcher
   // runs in, the service stops by itself once that has gone, as it does when it is asked to, and
   // ends well, which ends its launcher with it: see `./task`
@@ -340,6 +346,40 @@ export async function reopening<T>(open: () => Promise<T>, ms: number, stopped: 
 const COLLECT_MS = 20_000
 /** How long the backend is given to say whether something was asked of the network on the site. It is asked again a second later. */
 const ASKED_MS = 5_000
+/** How far the clock has to have gone on between two looks, which are a second apart, for the computer to have slept in between, or to have had its clock set on. */
+const SLEPT_MS = 5_000
+/** How often the backend is asked to go on after that, a second apart, where it cannot be asked. */
+const SLEPT_TRIES = 30
+
+/**
+ * To be called at every look: notices that the computer slept since the last one, or that its
+ * clock was set on, and asks for `goOn`. The backend program does not notice by itself, and runs
+ * nothing it is given to run later until long after (see `convex/jobs.ts`). A computer too busy
+ * for a look looks the same from here, and asking for it then does no harm.
+ */
+export function afterSleep(goOn: () => Promise<unknown>, clock: () => number = Date.now): () => Promise<void> {
+  let last = clock()
+  /** How many more times it may be asked for. */
+  let left = 0
+  let asking = false
+  return async () => {
+    const now = clock()
+    if (now - last > SLEPT_MS) left = SLEPT_TRIES
+    last = now
+    if (asking || left === 0) return
+    asking = true
+    const then = --left
+    try {
+      await goOn()
+      // Asked for before the computer slept once more, it may have been done before that too
+      if (left === then) left = 0
+    } catch {
+      // Asked for again at the next look
+    } finally {
+      asking = false
+    }
+  }
+}
 
 /**
  * What the service says to the backend of how it stands, under the names the backend's
@@ -358,7 +398,9 @@ export const standsAs = (
   port: number,
   named: () => string | undefined = tailnetName,
 ) => {
-  const onTailnet = tailnetAddresses().length > 0
+  const cards = networkCards()
+  const onTailnet = tailnetAddresses(cards).length > 0
+  const exposed = onTheInternet(cards)?.why
   const internet = door.network && door.tailnet !== true && door.internet === true
   // Nothing is said of a Funnel until Tailscale has first been heard
   const funnel = funnelNow([port, contentPort(port)])
@@ -368,7 +410,7 @@ export const standsAs = (
     ...(funnel ? { funnel } : {}),
     on: door.network,
     wanted,
-    addresses: door.network ? reachable(port, undefined, door.tailnet === true, tailnetName, internet) : [],
+    addresses: door.network ? reachable(port, cards, door.tailnet === true, tailnetName, internet) : [],
     background: startsByItself(),
     usage: counting(),
     // What the site needs to offer the network as a switch: whether the door answers the tailnet
@@ -377,7 +419,7 @@ export const standsAs = (
     tailnet: door.network && door.tailnet === true,
     canTailnet: onTailnet,
     ...(internet ? { internet: true } : {}),
-    ...(onTheInternet() ? { exposed: onTheInternet()!.why } : {}),
+    ...(exposed ? { exposed } : {}),
     ...(name ? { tailnetName: name } : {}),
     ...(door.https ? { https: door.https } : {}),
   }
@@ -625,6 +667,8 @@ async function keptDoor(
    * is waited for a moment before that is taken as the answer.
    */
   const open = async (network: boolean, tailnet: boolean, internet: boolean, again = false) => {
+    // What is said of a door that was just opened goes by the addresses the machine has at that moment
+    networkCards(0)
     const only = network && tailnet
     const wide = network && !only && internet
     const secure = https === undefined ? { https: undefined } : { https }
@@ -830,7 +874,12 @@ async function keptDoor(
     await content.close().catch(() => {})
     return null
   }
-  const timer = setInterval(() => void look(), LOOK_MS)
+  // A backend that serves the functions of an earlier It cannot be asked to go on after a sleep, and does so later by itself
+  const slept = backend.behind === undefined ? afterSleep(() => asAdmin(backend, 'jobs:goOn', {}, ASKED_MS)) : undefined
+  const timer = setInterval(() => {
+    void slept?.()
+    void look()
+  }, LOOK_MS)
   // What happened between a screen and the backend is noted there, and taken from it here a few
   // times a minute, where what is sent is sent from (see `convex/lib/counted.ts`). Once a day
   // the backend is also asked how much this It holds, which is counted in bands. A backend that
@@ -882,6 +931,7 @@ async function keptDoor(
   const offline = startOffline({
     read: (prefix, file, most) => content.read(prefix, file, most),
     ask: (name, args) => asAdmin(backend, name, args, ASKED_MS),
+    hear: (name, told, refused) => hearAsAdmin(backend, name, told, refused),
     say,
   })
   return {
@@ -900,8 +950,23 @@ async function keptDoor(
   }
 }
 
-/** How long a service the launcher started waits before it looks again at whether another connector still holds this folder: longer each time, up to the last. */
-const HELD_WAITS = [30_000, 60_000, 120_000, 300_000] as const
+/**
+ * How often the service looks for this machine's identity while there is none. A first setup
+ * starts the service, then has the identity made, and then waits for the connector, which starts
+ * only once it is there: so for the first minute the service looks ten times a second. After that
+ * the machine is one that was never enrolled, or is not any more, and a second is soon enough.
+ */
+const UNENROLLED = { soonMs: 100, looks: 600, everyMs: 1000 } as const
+/**
+ * How often a service the launcher started looks at whether another connector still holds this
+ * folder. Most often the other is one that is stopping, as when an update started both, and It
+ * runs again only once this one has seen it go: so for the first two minutes it looks every
+ * second, by what costs nothing (`connectorGone`), and at every thirtieth look in full.
+ */
+const HELD_SOON = { everyMs: 1000, looks: 120, inFull: 30 } as const
+/** And after that, for an other that stays: longer each time, up to the last. */
+const HELD_WAITS = [60_000, 120_000, 300_000] as const
+const heldWait = (looks: number) => (looks <= HELD_SOON.looks ? HELD_SOON.everyMs : HELD_WAITS[Math.min(looks - HELD_SOON.looks, HELD_WAITS.length) - 1]!)
 /** And how often it says in its log that it is still waiting. */
 const HELD_SAID_MS = 30 * 60_000
 
@@ -914,17 +979,18 @@ const HELD_SAID_MS = 30 * 60_000
  *
  * `relaunchWhenFree` is for a service that is the connector alone and was started by the
  * Windows launcher. Where another connector already holds this folder, as one started by hand
- * or a launcher that a replaced task left running (#353) does, it waits, and looks again at
- * longer and longer intervals up to HELD_WAITS's last, saying so in its log when it begins and
- * then only every HELD_SAID_MS. The other has gone when the connector's lock is held by no
- * running process (`connectorHeld`): the note a connector writes of where it listens is missing
- * while one is starting and stopping, and names an old process where one was left behind, so
- * it says nothing either way. Once the other has gone it does not take the connector itself:
- * it ends with RESTART_CODE, and its launcher starts the program that is installed now. A
- * service that had waited for days would otherwise take over as the program it was started as,
- * which after an update from the site is the one the update moved aside. It never ends well
- * for this, which would end its launcher too: a service that cannot tell whether the other is
- * an orphan or a person's would be left with nothing to start it again until the next logon.
+ * or a launcher that a replaced task left running (#353) does, it waits, and looks again every
+ * second at first and then at longer and longer intervals up to HELD_WAITS's last, saying so in
+ * its log when it begins and then only every HELD_SAID_MS. The other has gone when the
+ * connector's lock is held by no running process (`connectorHeld`): the note a connector writes
+ * of where it listens is missing while one is starting and stopping, and names an old process
+ * where one was left behind, so it says nothing either way. Once the other has gone it does not
+ * take the connector itself: it ends with RESTART_CODE, and its launcher starts the program that
+ * is installed now. A service that had waited for days would otherwise take over as the program
+ * it was started as, which after an update from the site is the one the update moved aside. It
+ * never ends well for this, which would end its launcher too: a service that cannot tell whether
+ * the other is an orphan or a person's would be left with nothing to start it again until the
+ * next logon.
  *
  * `alone` is for a service that is the connector alone, on a machine that joined an It on
  * another. Its connector stops by itself once that It no longer knows the machine, which was
@@ -960,7 +1026,9 @@ export async function connector(
     })
   /** The identity the connector last ran as, and stopped by itself as. */
   let ended: string | undefined
-  /** How many times in a row another connector was found holding this folder, and when that was last said. */
+  /** How many times it was looked for this machine's identity and there was none. */
+  let unenrolled = 0
+  /** How many times in a row it was looked whether another connector holds this folder, and when that one does was last said. */
   let heldTimes = 0
   let heldSaidAt = 0
   /** How many times in a row the connector could not start, or ended with an error. */
@@ -977,11 +1045,12 @@ export async function connector(
     }
     const id = readJson<Machine>(machineFile())?.id
     if (!id || id === ended) {
-      await pause(1000)
+      await pause(!id && ++unenrolled <= UNENROLLED.looks ? UNENROLLED.soonMs : UNENROLLED.everyMs)
       continue
     }
     if (heldTimes > 0) {
-      if (!connectorHeld()) {
+      const soon = heldTimes <= HELD_SOON.looks && heldTimes % HELD_SOON.inFull !== 0
+      if ((!soon || connectorGone()) && !connectorHeld()) {
         say('the connector that held this folder has stopped; this service ends to be started again as the program installed now')
         process.exitCode = RESTART_CODE
         return true
@@ -991,7 +1060,7 @@ export async function connector(
         say('another It still runs the connector for this folder; this service goes on waiting for it to stop')
       }
       heldTimes++
-      await pause(HELD_WAITS[Math.min(heldTimes, HELD_WAITS.length) - 1]!)
+      await pause(heldWait(heldTimes))
       continue
     }
     // The connector listens for a signal only once it has started. One that came before then
@@ -1016,7 +1085,7 @@ export async function connector(
         say('another It already runs the connector for this folder; this service waits for it to stop, and then starts again')
         heldTimes = 1
         heldSaidAt = Date.now()
-        await pause(HELD_WAITS[0])
+        await pause(heldWait(heldTimes))
         continue
       }
       // Counted as a failure of the service at the step it is at, which is the connector's start

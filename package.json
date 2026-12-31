@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "generate": "node packages/runtime/build.mjs && npm run -s build -w web && node packages/cli/build.mjs",
-    "typecheck": "node node_modules/typescript-7/bin/tsc -b packages/protocol packages/runtime packages/cli packages/content && node node_modules/typescript-7/bin/tsc -p convex --noEmit && node node_modules/typescript-7/bin/tsc -p web --noEmit",
+    "typecheck": "node scripts/typecheck.mjs",
     "test": "vitest run",
     "test:hermes": "cd addons/hermes && python3 -m unittest discover -p \"test_*.py\"",
     "check": "biome check .",
@@ -17,6 +17,7 @@
     "check:secrets": "node scripts/secrets.mjs",
     "check:history": "node scripts/secrets.mjs --history",
     "check:version": "node scripts/version.mjs",
+    "check:schema": "node scripts/schema.mjs",
     "notices": "node scripts/notices.mjs",
     "check:notices": "node scripts/notices.mjs --check",
     "format": "biome check --write ."
@@ -36,5 +37,10 @@
     "typescript": "^5.9.0",
     "typescript-7": "npm:typescript@^7.1.2",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "convex": {
+      "ws": "^8.23.4"
+    }
   }
 }

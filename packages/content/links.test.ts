@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { type Browser, type BrowserType, chromium, firefox, type Page } from 'playwright'
+import { type Browser, type BrowserType, chromium, firefox, type Page, webkit } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { RUNTIME } from './src/runtime.generated'
 
@@ -21,6 +21,8 @@ const here = (type: BrowserType): boolean => {
 const BROWSERS = [
   ['Chromium', chromium],
   ['Firefox', firefox],
+  // The engine Safari is built on, where CI has installed it with all it needs to start
+  ...(process.env.IT_TEST_WEBKIT ? ([['WebKit', webkit]] as const) : []),
 ] as const
 for (const [name, type] of BROWSERS) {
   const why = 'Bun' in globalThis ? 'Playwright, which runs the browser, does not run under Bun' : `Playwright has no ${name} installed on this machine`
@@ -163,6 +165,49 @@ describe.each(BROWSERS)('a link or a form a page follows, in %s', (_name, type) 
        </script>`,
       )
       expect(said).toEqual({ opener: false, url: `${home}/file.html` })
+    },
+  )
+
+  test.skipIf(!here(type))(
+    'a link to another site is left to the page’s frame where the `<base target>` the browser goes by names it, and only there',
+    async () => {
+      pages.set('/base.html', page('<div id="old"></div><iframe name="inside"></iframe>'))
+      const context = await browser.newContext()
+      try {
+        const tab = await context.newPage()
+        await tab.goto(`${home}/base.html`)
+        const said = await tab.evaluate(async (away) => {
+          const old = document.getElementById('old')!
+          const base = (ns = 'http://www.w3.org/1999/xhtml') => {
+            const el = document.createElementNS(ns, 'base')
+            el.setAttribute('target', 'inside')
+            return el
+          }
+          const said: [string, string | null][] = []
+          /** The target of a link put in now, once the script has seen it. */
+          const link = async (when: string) => {
+            old.insertAdjacentHTML('beforeend', `<a href="${away}/x">out</a>`)
+            await new Promise((done) => setTimeout(done))
+            said.push([when, old.lastElementChild!.getAttribute('target')])
+          }
+          const svg = 'http://www.w3.org/2000/svg'
+          old.appendChild(document.createElementNS(svg, 'svg')).append(base(svg))
+          await link('one that is drawn')
+          const late = base()
+          old.append(late)
+          await link('one come late')
+          late.remove()
+          await link('that one taken away')
+          return said
+        }, away)
+        expect(said).toEqual([
+          ['one that is drawn', '_blank'],
+          ['one come late', null],
+          ['that one taken away', '_blank'],
+        ])
+      } finally {
+        await context.close()
+      }
     },
   )
 
@@ -361,7 +406,8 @@ describe.each(BROWSERS)('a link or a form a page follows, in %s', (_name, type) 
     },
   )
 
-  test.skipIf(!here(type))(
+  // WebKit opens no window at all for this one, so there is none that could hold the page
+  test.skipIf(!here(type) || type === webkit)(
     'a form in an open root written into a document of its own, brought into the page and sent at once, opens with no hold',
     async () => {
       const said = await opened(

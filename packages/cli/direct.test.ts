@@ -19,7 +19,7 @@ import { anyApi } from 'convex/server'
 import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { ask, bodyOf, direct, headIn, live, type Problem, token } from './src/lib'
+import { ask, awaited, bodyOf, direct, headIn, live, type Problem, token } from './src/lib'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -131,6 +131,32 @@ async function standIn(answer: (asked: Asked, socket: net.Socket) => void, host?
 }
 
 // ---------- reading an answer ----------
+
+describe('how much was asked of a place and is not answered yet', () => {
+  test('is counted for that place alone until each is answered, fails, is called off, or cannot be sent at all', async () => {
+    const sockets: net.Socket[] = []
+    const there = net.createServer((socket) => void sockets.push(socket.on('error', () => {})))
+    await new Promise<void>((resolve) => there.listen(0, '127.0.0.1', resolve))
+    const at = `http://127.0.0.1:${(there.address() as net.AddressInfo).port}`
+    try {
+      const off = new AbortController()
+      const [first, second, third] = [direct(`${at}/one`), failure(direct(`${at}/two`)), failure(direct(`${at}/three`, { signal: off.signal }))]
+      expect(awaited(`${at}/whatever`)).toBe(3)
+      expect(awaited('http://127.0.0.1:9')).toBe(0)
+      expect(await until(() => sockets.length === 3)).toBe(true)
+      sockets[0]!.end('HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok')
+      sockets[1]!.destroy()
+      off.abort()
+      await Promise.allSettled([first, second, third])
+      expect(awaited(at)).toBe(0)
+      expect((await failure(direct(at, { method: 'NOT ONE' }))).name).not.toBe('answered')
+      expect(awaited(at)).toBe(0)
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      there.close()
+    }
+  })
+})
 
 describe('an answer, read from the bytes that have arrived', () => {
   const bytes = (text: string) => Buffer.from(text, 'latin1')

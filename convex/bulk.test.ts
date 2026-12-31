@@ -3,13 +3,13 @@
 // holds one function to limits that the stand-in backend of the other tests does not have: it
 // may read the database in 4,096 places, and looking a record up by its name, changing it and
 // removing it are each one of them; it may write 16,000 records and 16 MiB; and it may run for
-// a second of its own time. A page keeps up to 5,000 values in a state of up to 512 KB, and a
+// five seconds. A page keeps up to 5,000 values in a state of up to 512 KB, and a
 // change that It accepts must then be made, whole, in one function. So these start the program
 // itself, in a folder and on ports of their own, and change everything a page may keep at
 // once, by every way there is to change it: `it patch`, `it set`, `it patch --replace`, and the
 // page's own writes.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -65,6 +65,14 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
     IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
     IT_HARNESSES: 'none',
   })
+  /** Each command that has not ended yet, with what it has said so far. */
+  const atWork = new Map<ChildProcess, () => string>()
+  /** How far It has come to be set up: which files are there, by name alone, and the note of what is loaded into the database, which holds no key. */
+  const setUp = () => {
+    const at = (name: string) => path.join(folder, 'it', name)
+    const there = ['', 'backend'].flatMap((dir) => (existsSync(at(dir)) ? readdirSync(at(dir)).map((name) => path.join(dir, name)) : []))
+    return `made by then: ${there.sort().join(', ') || 'nothing'}; loaded: ${existsSync(at('backend/data.json')) ? readFileSync(at('backend/data.json'), 'utf8').replace(/\s+/g, ' ') : 'nothing'}`
+  }
   /** Runs the program to its end: how it ended, and what it printed, read as JSON where it is JSON. */
   const ran = (args: string[]) =>
     new Promise<{ code: number | null; said: any }>((resolve) => {
@@ -73,7 +81,9 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
       let err = ''
       child.stdout!.on('data', (piece: Buffer) => (out += piece))
       child.stderr!.on('data', (piece: Buffer) => (err += piece))
+      atWork.set(child, () => `it ${args.join(' ')}, having said: ${`${err}${out}`.trim().slice(-2000) || 'nothing'}`)
       child.once('exit', (code) => {
+        atWork.delete(child)
         let said: unknown = (out || err).trim()
         try {
           said = JSON.parse(String(said))
@@ -118,6 +128,13 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
   afterAll(async () => {
     let left: number | undefined
     let stuck: string | undefined
+    // One is only there where the time of what ran it was over. It is ended first: it may have
+    // a backend program of its own, as `it setup` does, which is then no service's
+    const unfinished = [...atWork].map(([child, said]) => {
+      const come = `${said()}; ${setUp()}`
+      child.kill('SIGKILL')
+      return come
+    })
     try {
       if (service && service.exitCode === null && service.signalCode === null) {
         const gone = new Promise<true>((resolve) => service!.once('exit', () => resolve(true)))
@@ -154,6 +171,7 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
       }
       await ports.release()
     }
+    expect(unfinished, 'every command had ended before the time for it was over; of one that had not, what it had said and how far it had come').toEqual([])
     expect(left, 'the service left its backend running').toBeUndefined()
     expect(stuck, 'the service had not stopped 45 seconds after it was asked to').toBeUndefined()
   }, 60_000)
@@ -210,6 +228,8 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
 
   test('a page fills what it may keep itself, its agent changes all of that at once, and the page goes on changing it', async () => {
     await made('own')
+    // What the test before this one left to be removed is gone before anything is counted, also where that test failed
+    await until(async () => (await records('leftBehind')) === 0, 120_000)
     const before = await records()
     // A browser paired as the owner's, which is what a page's own writes are made as
     const code = new URL(((await ran(['site', '--no-open', '--json'])).said as { url: string }).url).hash.slice(1)

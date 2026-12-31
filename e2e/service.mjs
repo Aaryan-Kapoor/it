@@ -29,7 +29,8 @@ if (!process.env.CI && process.env.IT_E2E_SERVICE !== '1') {
   process.exit(2)
 }
 const windows = process.platform === 'win32'
-const home = mkdtempSync(path.join(os.tmpdir(), 'it-service-'))
+// On Windows a person's folder is named after their account, often with a space or an accent
+const home = mkdtempSync(path.join(os.tmpdir(), windows ? 'it service José-' : 'it-service-'))
 const heldPorts = await holdBase(Number(process.env.IT_PORT ?? 27_000), process.env.IT_PORT ? 1 : 20)
 const port = heldPorts.base
 const env = { ...process.env, IT_HOME: home, IT_PORT: String(port), IT_TELEMETRY_ENABLED: 'false' }
@@ -42,8 +43,8 @@ const check = (name, ok, detail = '') => {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Runs the program with some words and gives how it ended, what it printed as JSON where it is JSON, and everything it said. */
-const it = (words, forMs = 600_000) => {
-  const ran = spawnSync(program, words, { env, encoding: 'utf8', timeout: forMs, windowsHide: true })
+const it = (words, forMs = 600_000, as = env) => {
+  const ran = spawnSync(program, words, { env: as, encoding: 'utf8', timeout: forMs, windowsHide: true })
   const said = `${ran.stdout ?? ''}${ran.stderr ?? ''}`
   let json
   try {
@@ -211,6 +212,31 @@ try {
       `${started.stderr ?? ''}\n${running.join('\n')}`,
     )
     if (!back || launchers !== 1 || services !== 1) why('after the task was started again from Task Scheduler')
+
+    // The running service was told of its task by Windows, and `it service status` goes by that
+    // while nothing has changed the task. Where no PowerShell is to be found, which it asks
+    // Windows through, that answer is all it has: so it is seen whether it is gone by
+    const nowhere = { ...Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH')), PATH: home }
+    const told = () => it(['service', 'status', '--json'], 60_000, nowhere).json ?? {}
+    /** What Windows says of the task, and what the command says that may ask it. */
+    const both = () => ({ windows: (ps(`(${task}).State.ToString()`).stdout ?? '').trim(), said: stands() })
+    const same = ({ windows: state, said }) => state !== '' && said.registered && said.running && said.state === state
+    const handed = await until(() => told().registered === true && told(), 60_000)
+    check('`it service status` says how the task stands without asking Windows again', handed?.state === 'Running', JSON.stringify(handed ?? told()))
+    const off = ps(`${task} | Disable-ScheduledTask`)
+    try {
+      const after = told()
+      const asked = both()
+      check(
+        'switched off in Task Scheduler, what the service was told is gone by no more, and Windows is asked',
+        off.status === 0 && after.registered === false && after.state === 'unknown' && same(asked),
+        `${off.stderr ?? ''}\n${JSON.stringify({ after, asked })}`,
+      )
+    } finally {
+      const on = ps(`${task} | Enable-ScheduledTask`)
+      const asked = both()
+      check('switched on again, it is said as Windows says it', on.status === 0 && same(asked), `${on.stderr ?? ''}\n${JSON.stringify(asked)}`)
+    }
   }
 
   // ---------- a second setup, which is what an update runs ----------
@@ -256,6 +282,16 @@ try {
       retried.code === 0 && recovered && !existsSync(path.join(home, 'startup.json')),
       retried.said.slice(-600),
     )
+    // Where pictures are asked for, their pages are published above, and one more would be counted among them
+    if (!process.env.IT_E2E_PICTURES) {
+      const made = it(['create', 'Hello', '--id', 'hello', '--html', '<!doctype html><p>Hello', '--json'], 60_000)
+      const read = it(['read', 'hello'], 60_000)
+      check(
+        'a page can be published, and is live',
+        made.code === 0 && read.json?.versions?.[0]?.status === 'live',
+        `${made.said.slice(-400)}\n${read.said.slice(-400)}`,
+      )
+    }
   } else check('the service stops before a permanent startup failure is tested', false, beforeFailure.said.slice(-600))
 
   const macDefinition = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'LaunchAgents', 'dev.it.plist') : null
@@ -278,9 +314,27 @@ try {
     `${off.said.slice(-600)}\nnow: ${JSON.stringify(stands())}`,
   )
 
-  // The stopped service's folder again, with the service run by hand: on a Mac to draw with the
-  // system's own WebKit, and everywhere with no browser to draw with, so that only the browser
-  // showing the grid can draw
+  // The Mac's own WebKit draws where there is no other browser, and it is launchd that starts what
+  // it draws in. No setting of a person's names the browser, so it is put in the definition here
+  if (gone && macDefinition && process.env.IT_E2E_PICTURES) {
+    const name = 'with no other browser, the Mac’s own WebKit draws both in the service that launchd runs'
+    const from = tail(Infinity).length
+    writeFileSync(
+      macDefinition,
+      savedDefinition.replace(/<key>EnvironmentVariables<\/key>\s*<dict>/, '$&<key>IT_OFFLINE_BROWSER</key><string>/usr/bin/osascript</string>'),
+    )
+    registered = true
+    const loaded = spawnSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, macDefinition], { encoding: 'utf8', timeout: 30_000 })
+    if (await until(answers, 60_000)) await drawn(name, { by: 'service', name: 'webkit-' }, () => tail(Infinity).slice(from))
+    else check(name, false, `the service did not start: ${loaded.stderr}\n${tail()}`)
+    const removed = it(['service', 'uninstall', '--json'], 180_000)
+    registered = removed.code !== 0
+    const quiet = await until(async () => !stands().running && !(await answers()), 60_000, 1000)
+    check('and that service is taken away again, and nothing of it runs', !registered && Boolean(quiet), removed.said.slice(-600))
+  }
+
+  // The stopped service's folder again, with the service run by hand and no browser to draw
+  // with, so that only the browser showing the grid can draw
   const byHand = async (name, more, how) => {
     const child = spawn(program, ['serve'], { env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'] })
     // Run by hand, what it writes down is on its own output and in no log
@@ -296,8 +350,6 @@ try {
     }
   }
   if (gone && process.env.IT_E2E_PICTURES) {
-    if (macDefinition)
-      await byHand('with no other browser, the Mac’s own WebKit draws both', { IT_OFFLINE_BROWSER: '/usr/bin/osascript' }, { by: 'service', name: 'webkit-' })
     await byHand(
       'with no browser on the machine, a phone-sized grid draws the page its markup makes and runs the scripts of neither',
       { IT_OFFLINE_BROWSER: path.join(home, 'absent') },
@@ -323,16 +375,31 @@ process.once('SIGTERM', () => {
 `,
     )
     const xml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    writeFileSync(
-      macDefinition,
-      savedDefinition.replace(
-        /<key>ProgramArguments<\/key>\s*<array>[\s\S]*?<\/array>/,
-        `<key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(slow)}</string><string>--log</string><string>${xml(path.join(home, 'logs', 'it.log'))}</string></array>`,
-      ),
+    const runSlow = async () => {
+      for (const file of [ready, stopped]) rmSync(file, { force: true })
+      writeFileSync(
+        macDefinition,
+        savedDefinition.replace(
+          /<key>ProgramArguments<\/key>\s*<array>[\s\S]*?<\/array>/,
+          `<key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(slow)}</string><string>--log</string><string>${xml(path.join(home, 'logs', 'it.log'))}</string></array>`,
+        ),
+      )
+      registered = true
+      execFileSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, macDefinition], { timeout: 30_000 })
+      return until(() => existsSync(ready), 20_000, 100)
+    }
+    const ran = await runSlow()
+    const taken = it(['service', 'uninstall', '--json'], 180_000)
+    const still = spawnSync('launchctl', ['print', `gui/${process.getuid()}/dev.it`], { encoding: 'utf8', timeout: 30_000 })
+    check(
+      'taken away while it is slow to stop, the service has stopped before that is said, and launchd has it no more',
+      ran && taken.code === 0 && existsSync(stopped) && still.status === 113 && !existsSync(macDefinition),
+      `${taken.said.slice(-600)}\nlaunchctl print ended with ${still.status}`,
     )
-    registered = true
-    execFileSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, macDefinition], { timeout: 30_000 })
-    const started = await until(() => existsSync(ready), 20_000, 100)
+    // One that was not taken away is still loaded, and would be refused a second time
+    if (still.status !== 113) spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/dev.it`], { timeout: 60_000 })
+    await until(() => spawnSync('launchctl', ['print', `gui/${process.getuid()}/dev.it`], { timeout: 30_000 }).status === 113, 30_000, 200)
+    const started = await runSlow()
     const began = Date.now()
     const replacement = it(['service', 'install', '--json'])
     const took = Date.now() - began

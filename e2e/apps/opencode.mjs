@@ -47,8 +47,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { modelsInMenu } from '../lib.mjs'
 import { afterTool, newestUser, standInModel, textOf } from './opencode/model.mjs'
-import { homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
+import { goneByItself, homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -441,8 +442,12 @@ function cleanUp(signal) {
     await model?.close().catch(() => {})
     if (!ocStopped) check('OpenCode stopped when it was asked to', false)
     if (!itStopped) check('It stopped when it was asked to', false)
-    const left = leftRunning()
-    check('nothing the run started is left running', left.length === 0, left.join('\n'))
+    const left = await goneByItself(leftRunning)
+    for (const { pid } of left)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    check('nothing the run started is left running', left.length === 0, left.map(({ pid, command }) => `${pid} ${command}`).join('\n'))
     if (results.some((r) => !r.ok)) {
       console.log('\nThe end of OpenCode’s log:')
       console.log(
@@ -647,19 +652,12 @@ try {
 
 /**
  * Programs still running whose environment names the run's home folder: started by OpenCode or
- * by It on the run's behalf, such as a background service of OpenCode's. Each is ended, by its
- * own process id, and named. Linux alone can be asked this way.
+ * by It on the run's behalf, such as a background service of OpenCode's. Linux alone can be asked
+ * this way.
  */
 function leftRunning() {
-  // On Windows, by the run's folder: in the program's path or its command line
-  if (windows)
-    return (processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]).map(({ pid, command }) => {
-      try {
-        process.kill(pid, 'SIGKILL')
-      } catch {}
-      return `${pid} ${command}`
-    })
-  if (process.platform !== 'linux') return []
+  // On Windows and on a Mac, by the run's folder: in the program's path or its command line
+  if (process.platform !== 'linux') return processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]
   const left = []
   let pids = []
   try {
@@ -680,10 +678,7 @@ function leftRunning() {
     try {
       cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim()
     } catch {}
-    left.push(`${pid} ${cmd}`)
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {}
+    left.push({ pid, command: cmd })
   }
   return left
 }
@@ -753,6 +748,9 @@ async function part2() {
   const paired = await until(() => tab.locator('header.bar').isVisible(), 20_000)
   check('a browser is paired with It as a person pairs one', paired)
   if (!paired) throw new Error('the browser was not paired')
+  const stands = (names) => names.includes('Stand-in model')
+  const listed = await modelsInMenu(tab, 'OpenCode', stands, { ms: 150_000 })
+  check('the composer lists the model OpenCode itself says it has, by OpenCode’s own name for it', stands(listed.names), JSON.stringify(listed))
 
   // The first turn, sent as a person sends one: `opencode run`, against the OpenCode that is
   // running, which holds the conversation after the run has ended

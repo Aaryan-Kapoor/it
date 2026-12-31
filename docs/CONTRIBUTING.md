@@ -29,6 +29,8 @@ The program carries the other parts inside it. `npm run generate` builds the scr
 
 The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.4.5 that the third-party notices describe, and refuses any other.
 
+Those programs start in `packages/cli/src/entry.ts`. A hook of an agent app runs after every tool its agent uses, and the agent waits for it, so there it goes straight to `hooks.ts` and hears and asks with Bun's own means (`hook-quick.ts`). Every other command, and a hook that anything is unusual about, goes to `main.ts`, which is also where the program for Node starts. `packages/cli/entry.test.ts` fails when a hook starts to load more than its own code.
+
 ## Running It from a checkout
 
 No `it` command is on your PATH in a checkout: the program is `node packages/cli/dist/it.mjs`. Give it a folder and a port of its own first, so that it never touches an It you use.
@@ -72,7 +74,7 @@ The types are checked by TypeScript 7, installed as `typescript-7`. The package 
 
 The end-to-end suite runs everything together in a real browser. `node e2e/stack.mjs` starts It in a folder of its own, `node e2e/ready.mjs` waits for it, `node e2e/run.mjs --quick` runs the suite in about five minutes, and `node e2e/stop.mjs` stops the stack. CI runs all of this on every pull request, and `.github/workflows/it.yml` is what it runs.
 
-On a Mac, `node e2e/safari.mjs` runs Safari itself against a running stack, which Playwright cannot drive. It pairs Safari with the stack, opens a page, presses the page's button through safaridriver, and checks that It holds the action. It needs `sudo safaridriver --enable` once and `safaridriver -p 4444` listening. With `--simulator <udid>` it runs in the Safari of a booted iOS Simulator, where a pass shows that the page renders and that its action reaches It, but not always that a real tap made it: WebDriver's click and taps there often do not reach the page, so the button may be pressed from a script instead, and the run then says so in a warning. `.github/workflows/safari.yml` runs both on one of GitHub's Macs every night and when asked, and it blocks no pull request.
+On a Mac, `node e2e/safari.mjs` runs Safari itself against a running stack, which Playwright cannot drive. It pairs Safari with the stack, opens a page, checks that Safari draws it, presses the page's button through safaridriver, checks that It holds the action, and types on in the page while a new version of it comes. It needs `sudo safaridriver --enable` once and `safaridriver -p 4444` listening. With `--simulator <udid>` it runs in the Safari of a booted iOS Simulator, where nothing is typed, and where a pass shows that the page is drawn and that its action reaches It, but not that a tap can press its button: no click or tap of WebDriver's was heard there on any of nine nights in December 2026, so the button is then pressed from a script, and the run says so in a warning. `.github/workflows/safari.yml` runs both on one of GitHub's Macs every night and when asked, and it blocks no pull request.
 
 ## What makes a change easy to accept
 

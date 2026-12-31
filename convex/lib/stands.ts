@@ -5,6 +5,7 @@ import { isWorkspaceId, START, START_FAILURES, STARTS_AT_ONCE, type StartFailure
 import type { Doc } from '../_generated/dataModel'
 import type { QueryCtx } from '../_generated/server'
 import { turnOf } from '../turns'
+import { heardFrom } from './heard'
 import { nowOf, UNBOUND, workspaceByKey, workspaceOf } from './workspace'
 
 /** The conversation a workspace's runs are noted under on its machine: its own, or its id until It knows that. */
@@ -55,8 +56,12 @@ export async function factsOf(
     machine: {
       // Said only while it decides anything (`workspaceStatus`, `heldBy`): its start waits for the
       // machine, or a run or a turn of it is not over. It changes twice a minute, and with it said of
-      // one at rest the whole list of workspaces would be sent again to every open tab each time
-      seenAt: machine && machine.connectorVersion !== undefined && (start?.delivery === 'pending' || run || turn?.endedAt === null) ? machine.lastSeenAt : null,
+      // one at rest the whole list of workspaces would be sent again to every open tab each time. Nor
+      // is it looked up for one at rest, so that the list is not read again each time either
+      seenAt:
+        machine && machine.connectorVersion !== undefined && (start?.delivery === 'pending' || run || turn?.endedAt === null)
+          ? await heardFrom(ctx, machine)
+          : null,
       off: machine?.offAt !== undefined,
       revoked: !machine || machine.revoked,
     },

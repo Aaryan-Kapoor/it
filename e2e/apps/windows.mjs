@@ -88,10 +88,19 @@ export function gitFolder() {
 
 /**
  * The processes whose program is in `folder`, or whose command line names it: on Windows, which
- * shows no other process's environment, how a run finds what it started that is still running.
- * The listing itself is left out. Null where the processes could not be listed.
+ * shows no other process's environment, and on a Mac, how a run finds what it started that is still
+ * running. The listing itself is left out. Null where the processes could not be listed.
  */
 export function processesIn(folder) {
+  if (!windows) {
+    const listing = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    if (listing.status !== 0) return null
+    return listing.stdout
+      .split('\n')
+      .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+      .filter((m) => m && Number(m[1]) !== process.pid && m[2].includes(folder))
+      .map((m) => ({ pid: Number(m[1]), command: m[2] }))
+  }
   const listing = spawnSync(
     'powershell.exe',
     [
@@ -120,6 +129,51 @@ export function processesIn(folder) {
           .includes(at),
     )
     .map((p) => ({ pid: p.ProcessId, command: p.CommandLine ?? p.ExecutablePath ?? '' }))
+}
+
+/**
+ * The numbers of a process and of all that it started, and those started in turn, from Windows's list
+ * of what runs (`ProcessId`, `ParentProcessId`, and `Started`, a time as a number). Windows gives a
+ * number that has come free to another process, and goes on naming it as the parent of those the
+ * first one started, its own `winlogon.exe` among them: so one older than its parent is no child of it.
+ */
+export function startedFrom(all, pid) {
+  const startedAt = new Map(all.map((p) => [p.ProcessId, p.Started]))
+  const found = new Set([pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const p of all)
+      if (!found.has(p.ProcessId) && found.has(p.ParentProcessId) && !(p.Started < startedAt.get(p.ParentProcessId))) {
+        found.add(p.ProcessId)
+        grew = true
+      }
+  }
+  return found
+}
+
+/**
+ * What is still running, once it has had up to `ms` to go by itself. A program that has been stopped
+ * can leave helpers that end a moment after it, as the browser that draws It's pictures does. `look`
+ * gives what runs now, each as `{ pid, command }`. Where that took longer than a second, one line
+ * says what was waited for and how long, so that one that gets slower is seen.
+ */
+export async function goneByItself(look, { ms = 10_000, every = 250, say = console.log } = {}) {
+  const first = look()
+  if (!first.length) return first
+  const from = Date.now()
+  let left = first
+  do {
+    await new Promise((r) => setTimeout(r, every))
+    left = look()
+  } while (left.length && Date.now() - from < ms)
+  const took = Date.now() - from
+  if (took > 1000) {
+    const words = first.map(({ pid, command }) => `${pid} ${[command].flat().join(' ').slice(0, 200)}`).join('; ')
+    say(
+      `waited ${(took / 1000).toFixed(1)} s for what was still running to go by itself, and ${left.length ? `${left.length} stayed` : 'all of it went'}: ${words}`,
+    )
+  }
+  return left
 }
 
 /**

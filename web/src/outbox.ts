@@ -13,13 +13,14 @@
 // whole: only then is the click itself sent, naming them. Each of those steps may be done
 // again, after a dropped connection, a closed tab or from another tab, and carries on from
 // where it stopped, so the click is still sent once.
-import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
+import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD, uploadBudgetMs } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { aMoment, backendFailed } from './backend'
 import { kept as kept_ } from './kept'
 import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
+import { listsWait } from './quietly'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
 
@@ -493,8 +494,23 @@ function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): vo
  */
 let lastGrant: { session: string | null; until: number; asked: ClockReading } | null = null
 /** Notes a deadline this tab asked for and was given for a click made under the session it has now, as the last where it is. */
-function noteGrant(e: Entry, { until, asked }: Grant): void {
+function noteGrant(e: Pick<Entry, 'session'>, { until, asked }: Grant): void {
   if (asked && session === e.session && (lastGrant?.session !== session || lastGrant.asked.mono <= asked.mono)) lastGrant = { session, until, asked }
+}
+/**
+ * Asks for a deadline as a page comes up, before anything is done on it. A click that finds none
+ * asked for a short while ago waits for one to be asked for and to come back, which is a trip to It
+ * and back before the click sets out: so did the first in every tab, and the only one of most tabs
+ * that a link opens. One that is pressed before this has come back asks for its own, as ever.
+ */
+export function readyForClicks(convex: ConvexReactClient): void {
+  if (session === null || (lastGrant?.session === session && askedLately(lastGrant))) return
+  const under = { session }
+  const asked = readClocks()
+  convex.mutation(api.actions.replayGrant, {}).then(
+    ({ until }) => noteGrant(under, { until, asked }),
+    () => {},
+  )
 }
 /**
  * The deadline asked for while a click's page judges it: the asking, which the sending after waits
@@ -690,8 +706,9 @@ if (typeof window !== 'undefined') {
  * Has It take the files of a click, and answers by what It keeps them under once every one of
  * them has arrived whole. It asks, uploads what It says it does not have yet, and asks again,
  * which finds them there: a file that arrived before a connection dropped is not sent again.
- * An upload that is cut off is sent again from its start. Trouble on the way (no connection, It
- * not answering) is waited out while `waiting` says so, a little longer each time.
+ * An upload that is cut off is sent again: one that went whole from its start, and one that goes in
+ * parts from the part it had reached. Trouble on the way (no connection, It not answering) is
+ * waited out while `waiting` says so, a little longer each time.
  */
 async function attach(
   convex: ConvexReactClient,
@@ -714,7 +731,9 @@ async function attach(
   // is over, so that every round still uploads: an upload cut off by a dropped connection is no
   // round, and does not use up what a round more is waited for
   let rounds = 0
+  const nth = ++clicksBegun
   for (let tries = 0; ; tries++) {
+    const came = cameThrough
     try {
       const taken = await convex.action(api.files.prepare, {
         ...to,
@@ -727,7 +746,8 @@ async function attach(
         return taken.id
       }
       if (!mine()) throw new Error('This browser’s pairing has ended.')
-      const bytes = inHand.get(key) ?? (await kept_().get(key))
+      const here = inHand.get(key)
+      const bytes = here ?? (await kept_().get(key))
       if (!bytes || bytes.length !== files.length)
         throw new ConvexError({ code: 'invalid', message: 'The files of this action are not kept in this browser any more, so it cannot be sent.' })
       // Only those It does not have whole yet
@@ -738,7 +758,7 @@ async function attach(
         const total = files.reduce((t, f) => t + f.size, 0)
         // How far a message's files have got is shown under it while they go; a page's click shows its own
         const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard)) === 'again') break
+        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard, !here, nth, mine)) === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -746,52 +766,191 @@ async function attach(
       if (!mine() || settled(err) || notNow(err)) throw err
       if (!waiting() || tries >= 1000)
         throw new ConvexError({ code: 'unavailable', message: 'The files could not be sent just now. They are kept, and sent again in a moment.' })
+      // A line that breaks again and again, and brings some of it through each time, is not waited for ever longer
+      if (cameThrough !== came) tries = 0
       await sleep(Math.min(1000 * 2 ** Math.min(tries, 5), 30_000))
     }
   }
 }
 
 /**
- * Sends one file to the door, under the grant It gave for exactly its bytes: whole, where one
- * request carries it, and otherwise in parts. 'again' where the grant has run out and another
- * is to be asked for.
+ * How much of a file this tab sends in one request: as much as goes in some seconds. What is cut
+ * off counts for nothing, so on a line that breaks every half a minute a file sent in more than
+ * goes in that time never arrives; and each request waits once for the door's answer, so on a
+ * line that holds they are to be few. It begins with what most photos fit in, and the next is as
+ * much as goes in `holdsMs` at the pace of the one before. After one that was cut off the next is
+ * half as much, and for some minutes no more than goes in `breaksMs`, and than twice the one before.
+ *
+ * A line can also end without a word, as a phone's does between two networks, and a browser may
+ * then wait for the answer without end. So one is given up on after `longestMs`, and the next is
+ * the least there is, which even a line that has only become very slow brings through in that time.
+ * The first, sent before anything is known of the line, is given as long as the door gives it.
  */
-export async function upload(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
-  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant, onSent)
+const PART = {
+  first: 4 * 1024 * 1024,
+  least: 64 * 1024,
+  most: UPLOAD.partBytes,
+  holdsMs: 8000,
+  breaksMs: 3000,
+  brokeForMs: 300_000,
+  longestMs: 90_000,
+} as const
+let partNow: number = PART.first
+/** The largest there may be: less than what something in front of It, as a proxy, has turned away for its size. */
+let mostNow: number = PART.most
+/** How many requests with a file, or a part of one, the door has taken from this tab. */
+let cameThrough = 0
+/** When one this tab sent was last cut off. */
+let cutAt = Number.NEGATIVE_INFINITY
+/** Learns from a request that carried so many bytes and was answered, having begun then, how much is to go in the next. */
+function wentThrough(bytes: number, began: number): void {
+  cameThrough++
+  const now = performance.now()
+  const breaks = now - cutAt < PART.brokeForMs
+  const goes = Math.floor((bytes / Math.max(1, now - began)) * (breaks ? PART.breaksMs : PART.holdsMs))
+  // Where less went than was to, as with the last of a file, it says only that as much goes and more
+  if (bytes < partNow && goes < partNow) return
+  partNow = Math.max(PART.least, Math.min(goes, breaks ? partNow * 2 : mostNow, mostNow))
+}
+/** How long one that carries so many bytes is waited for. */
+const within = (bytes: number): number => (cameThrough ? PART.longestMs : uploadBudgetMs(bytes))
+/** And from one that was cut off, or given up on. */
+function wasCutOff(began: number): void {
+  cutAt = performance.now()
+  partNow = cutAt - began >= uploadBudgetMs(0) ? PART.least : Math.max(PART.least, Math.floor(partNow / 2))
+}
+
+/**
+ * How many files this tab sends at the same time. A browser has only some connections to one
+ * address, and lets the rest wait: the time one waits there would count as time it takes, and it
+ * would be given up on before it had begun. So they wait here, with none of them read yet, and
+ * some connections are left for the pages. The turn goes to the click made first, by its `nth`,
+ * whichever It answered first, since each is to reach the agent before those made after it. A
+ * turn is over once as much has gone as the largest part, and what is left of a film takes
+ * another behind all that wait, so that a few films do not hold up a photo given after them.
+ */
+const FILES_AT_ONCE = 4
+let underWay = 0
+const waitForTurn: { nth: number; go: () => void }[] = []
+/** How many clicks with files this tab has begun to send. */
+let clicksBegun = 0
+async function takeTurn(nth: number): Promise<void> {
+  if (underWay < FILES_AT_ONCE) underWay++
+  else await new Promise<void>((go) => waitForTurn.push({ nth, go }))
+}
+function endTurn(): void {
+  const next = waitForTurn.sort((a, b) => a.nth - b.nth).shift()
+  if (next) next.go()
+  else underWay--
+}
+
+/**
+ * Sends one file to the door, under the grant It gave for exactly its bytes: whole, where that is
+ * no more than goes at once and none of it has arrived, and otherwise in parts. 'again' where the
+ * grant has run out and another is to be asked for. `left` says that another tab may have sent
+ * some of it, or this one before it was loaded again.
+ */
+export async function upload(
+  n: number,
+  file: Blob,
+  what: Carried,
+  grant: string,
+  onSent?: (bytes: number) => void,
+  left = false,
+  nth = ++clicksBegun,
+  mine: () => boolean = () => true,
+): Promise<'done' | 'again'> {
+  await takeTurn(nth)
+  try {
+    return await uploadNow(n, file, what, grant, onSent, left, mine)
+  } finally {
+    endTurn()
+  }
+}
+async function uploadNow(
+  n: number,
+  file: Blob,
+  what: Carried,
+  grant: string,
+  onSent: ((bytes: number) => void) | undefined,
+  left: boolean,
+  mine: () => boolean,
+): Promise<'done' | 'again'> {
+  if (file.size > (left ? PART.least : partNow) || reached.has(`${what.sha256}:${n}`)) return inParts(n, file, what, grant, onSent, left, mine)
+  if (!mine()) throw new Error('This browser’s pairing has ended.')
+  const began = performance.now()
   let answered: Response
   try {
     answered = await putBytes(`/upload/${n}`, { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256 }, file, onSent)
   } catch {
+    wasCutOff(began)
     throw cannotSend()
   }
-  if (answered.ok) return 'done'
-  return refused(answered)
+  if (answered.ok) {
+    wentThrough(file.size, began)
+    return 'done'
+  }
+  return refused(answered, file.size, began)
 }
 
 /**
  * Sends a file in parts, one after another, each saying where in the file it begins, and going
  * on from wherever the door says the next is to begin. A file whose grant runs out part of the
  * way goes on, under the next, from where it had got to.
+ *
+ * How far one had got that was `left` is not known in this tab, and one begun from its start is
+ * begun afresh, with what had arrived of it gone. So its last byte alone is offered first: the
+ * door says which part comes next, and that is hardly ever this one. Where it is, the file is
+ * whole.
  */
-async function inParts(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
+async function inParts(
+  n: number,
+  file: Blob,
+  what: Carried,
+  grant: string,
+  onSent: ((bytes: number) => void) | undefined,
+  left: boolean,
+  mine: () => boolean,
+): Promise<'done' | 'again'> {
   const which = `${what.sha256}:${n}`
+  let asks = left && !reached.has(which)
   // Told to go on from somewhere else, as where a part's answer was lost: so many times in a row and no more
   let elsewhere = 0
+  let thisTurn = 0
   try {
-    for (let offset = reached.get(which) ?? 0; offset < file.size; ) {
-      const length = Math.min(UPLOAD.partBytes, file.size - offset)
+    for (let offset = reached.get(which) ?? (asks ? file.size - 1 : 0); offset < file.size; ) {
+      if (thisTurn >= PART.most && waitForTurn.length > 0) {
+        endTurn()
+        await takeTurn(++clicksBegun)
+        thisTurn = 0
+      }
+      // It may have waited for its turn for minutes, and a film takes minutes itself: nothing more of it goes once the person has signed out
+      if (!mine()) throw new Error('This browser’s pairing has ended.')
+      const length = Math.min(partNow, file.size - offset)
+      // Read first, and what was read is sent, not the part of the file: WebKit as it is built for
+      // Windows sends as many bytes as such a part has, but from the file's beginning. As a blob, since
+      // bytes by themselves hold the site still as they go. A file that cannot be read is no cut line
+      const read = await readSoon(file.slice(offset, offset + length)).catch(() => {
+        throw cannotSend()
+      })
+      const part = new Blob([read])
+      const began = performance.now()
       let answered: Response
       try {
         const from = offset
         answered = await putBytes(
           `/upload/${n}`,
           { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256, 'x-it-offset': String(offset) },
-          file.slice(offset, offset + length),
-          onSent && ((sent) => onSent(from + sent)),
+          part,
+          // The last byte alone says nothing of how much has gone
+          asks ? undefined : onSent && ((sent) => onSent(from + sent)),
         )
       } catch {
+        wasCutOff(began)
         throw cannotSend()
       }
+      if (answered.ok) wentThrough(length, began)
+      thisTurn += length
       const said = (await answered
         .clone()
         .json()
@@ -799,35 +958,57 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string, onSe
       const next = Number.isSafeInteger(said.next) && (said.next as number) >= 0 && (said.next as number) <= file.size ? (said.next as number) : undefined
       // Not the part that comes next: the door says which does
       if (!answered.ok && !(answered.status === 409 && next !== undefined)) {
-        const outcome = await refused(answered)
+        const outcome = await refused(answered, length, began)
         if (outcome === 'again') return 'again'
       }
+      // This is the part that comes next, and it is not taken: another is still arriving, as the
+      // door believes of one whose connection died without a word, for a minute. It is sent again
+      // a moment later, and not at once, over and over
+      if (!answered.ok && next === offset) throw notJustNow()
       if (next === offset + length || (next === undefined && offset + length === file.size)) elsewhere = 0
-      else if (++elsewhere > 5) throw new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now.' })
+      else if (++elsewhere > 5) throw notJustNow()
       offset = next ?? offset + length
       reached.set(which, offset)
+      asks = false
     }
     reached.delete(which)
     return 'done'
   } catch (err) {
-    reached.delete(which)
+    // Cut off, or refused for now, it goes on from there when it is sent again. To begin anew would have the door let go of all that had arrived
+    if (settled(err)) reached.delete(which)
     throw err
   }
 }
-/** How far each file that is being sent in parts has got, by its checksum and number, while it is being sent from this tab. */
+/** Reads a part of a file, for no longer than one may take to go: a drive that is away may never answer, and its turn is wanted by others. */
+function readSoon(part: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error('The file could not be read in time.')), PART.longestMs)
+    void part
+      .arrayBuffer()
+      .then(resolve, reject)
+      .finally(() => clearTimeout(late))
+  })
+}
+/**
+ * How far each file that is being sent in parts has got, by its checksum and number, for as long
+ * as this tab is there. It is only where to begin asking: the door knows what it holds, and says
+ * where to go on where that is somewhere else, as after it was started again and holds nothing.
+ */
 const reached = new Map<string, number>()
 
 /**
  * Sends bytes to the door. Where something is to hear how far they have got, they go by a request
  * that says so as they go, which the browser's `fetch` does not; otherwise by `fetch`. Either way
- * what comes back is read as a response.
+ * what comes back is read as a response, and is waited for no longer than `within` says.
  */
 function putBytes(url: string, headers: Record<string, string>, body: Blob, onSent?: (bytes: number) => void): Promise<Response> {
-  if (!onSent || typeof XMLHttpRequest === 'undefined') return fetch(url, { method: 'PUT', headers, body, cache: 'no-store', credentials: 'omit' })
+  if (!onSent || typeof XMLHttpRequest === 'undefined')
+    return fetch(url, { method: 'PUT', headers, body, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(within(body.size)) })
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest()
     x.open('PUT', url)
     x.withCredentials = false
+    x.timeout = within(body.size)
     for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v)
     x.upload.onprogress = (e) => onSent(e.loaded)
     x.onload = () => {
@@ -835,7 +1016,7 @@ function putBytes(url: string, headers: Record<string, string>, body: Blob, onSe
       resolve(new Response(x.responseText || null, { status: x.status < 200 ? 500 : x.status }))
     }
     x.onerror = () => reject(new Error('The upload could not be sent.'))
-    x.onabort = () => reject(new Error('The upload was cut off.'))
+    x.onabort = x.ontimeout = () => reject(new Error('The upload was cut off.'))
     x.send(body)
   })
 }
@@ -860,8 +1041,9 @@ export function sendingProgress(user: string, artifactId: string, clientActionId
 
 const cannotSend = () =>
   new ConvexError({ code: 'unavailable', message: 'The file could not be sent. Check the connection: it is kept, and sent again when it can be.' })
-/** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
-async function refused(answered: Response): Promise<'again'> {
+const notJustNow = () => new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now.' })
+/** What an upload of so many bytes that the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
+async function refused(answered: Response, bytes: number, began: number): Promise<'again'> {
   if (answered.status === 401) return 'again'
   if (answered.status === 429) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 2000 })
   if (answered.status === 507) {
@@ -871,7 +1053,19 @@ async function refused(answered: Response): Promise<'again'> {
       message: `The disk It keeps its files on has too little room left for these${typeof keepFree === 'number' ? `: It always leaves ${sizeSaid(keepFree)} of it free` : ''}. Make room on that disk, or delete some pages.`,
     })
   }
-  if (answered.status >= 500 || answered.status === 408) throw new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now.' })
+  // It takes a request of any size sent here, so this is something in front of It that takes none so large: they are to be smaller
+  if (answered.status === 413 && bytes > PART.least) {
+    // Of several on their way, one that comes back late says nothing new of what is too large
+    mostNow = Math.max(PART.least, Math.min(mostNow, Math.floor(bytes / 4)))
+    partNow = Math.min(partNow, mostNow)
+    throw notJustNow()
+  }
+  if (answered.status >= 500 || answered.status === 408) {
+    // As one that was cut off. Not all of it was there in the time the door gives it, which for a small part is less than the site
+    // waits; or something in front of It failed, as some do that take none so large
+    wasCutOff(began)
+    throw notJustNow()
+  }
   // Not what It took, or nowhere to put it any more: its page was deleted, say
   throw new ConvexError({ code: 'invalid', message: 'This file could not be sent as it was taken.' })
 }
@@ -1717,6 +1911,9 @@ async function sendNow(
     else admitting.delete(admitted)
   }
   const release = holdPending(user)
+  // Only now that it is kept: the site draws itself anew for this. What a notification asked is answered
+  // wherever the person is, on Pages too, which goes by the lists
+  const listsMayGo = operation?.kind === 'answer' ? () => {} : listsWait()
   let keep = false
   // The hold is kept up for as long as this tab is sending the click, so that the tab beside it
   // leaves it alone however long that takes
@@ -1894,6 +2091,7 @@ async function sendNow(
   } finally {
     turn.leave()
     release()
+    listsMayGo()
     clearInterval(holding)
     sending.delete(key)
     progress.delete(key)

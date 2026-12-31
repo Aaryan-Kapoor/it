@@ -6,7 +6,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { accessSync, constants, existsSync, linkSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { PORTS, STORAGE, sizeSaid, storageBytes } from '@it/protocol'
-import { asPort, dropName, home, inHome, Problem, portAsked, readJson, settingsFile, writeFlushed, writePrivate as writeWhole } from '../lib'
+import { asPort, beside, dropName, home, inHome, Problem, portAsked, readJson, settingsFile, writeFlushed, writePrivate as writeWhole } from '../lib'
 
 // How a record is written lives with everything else that writes into It's folder, and is
 // given on from here under the names the service knows it by
@@ -245,7 +245,7 @@ export function makeConfig(): ServiceConfig {
   }
   const file = settingsFile()
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-  const whole = `${file}.${process.pid}.tmp`
+  const whole = beside(file, process.pid)
   writeFlushed(whole, JSON.stringify(config, null, 1))
   if (makeOnce(whole, file)) return readConfig() ?? config
   // Another program made them first, and those are the settings

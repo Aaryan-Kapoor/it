@@ -35,7 +35,7 @@ import type { Ffi } from '../win32'
 import type { Backend } from './backend'
 import { doorKey, type ServiceConfig, storageAsked } from './config'
 import { recordExports } from './export'
-import { isPrivate, listenAt } from './network'
+import { isPrivate, listenAt, networkCards } from './network'
 import { createPush, type Push } from './push'
 import { answerSite, BUILT, hostOf, type Site, spelled } from './site'
 import { inTailnet, isLoopback, tailnetName } from './tailnet'
@@ -1966,7 +1966,7 @@ export async function startDoor(config: ServiceConfig, backend: Backend, say: (l
     },
     async refresh() {
       if (!near || closed) return
-      const wanted = new Set(listenAt())
+      const wanted = new Set(listenAt(networkCards(0)))
       for (const [address, here] of [...spots])
         if (!wanted.has(address)) {
           spots.delete(address)

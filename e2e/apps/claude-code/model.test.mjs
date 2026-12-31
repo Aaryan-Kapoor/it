@@ -36,6 +36,22 @@ describe('a turn, as the stand-in for the model reads it', () => {
     expect(turn.text).toContain('and something else')
   })
 
+  test('takes out what a command typed before the message left beside it, as /reload-plugins does', () => {
+    const turn = readTurn(
+      asUser([
+        { type: 'text', text: '<local-command-caveat>Caveat: not for you.</local-command-caveat>' },
+        {
+          type: 'text',
+          text: '<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>\n<command-args></command-args>',
+        },
+        { type: 'text', text: '<local-command-stdout>Reloaded: 1 plugin</local-command-stdout>' },
+        { type: 'text', text: 'Make a page.' },
+      ]),
+      {},
+    )
+    expect(turn.text).toBe('Make a page.')
+  })
+
   test('reads a message given as a string, and its tool results apart from its text', () => {
     expect(readTurn(asUser('Make a page.'), {}).text).toBe('Make a page.')
     const turn = readTurn(asUser([{ type: 'tool_result', tool_use_id: 't', content: 'done' }]), {})

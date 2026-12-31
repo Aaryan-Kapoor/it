@@ -183,7 +183,7 @@ async function listeningRows(
   // made, in the index itself: what was made before it is outside what is read, so no number of
   // older clicks can take the places of one that came after. A click kept before It kept when
   // clicks were made has no such time until `dateOld` gives it the time it arrived, which it
-  // does within a minute, and is outside what is read until then.
+  // does as soon as these functions are loaded, and is outside what is read until then.
   for (const s of listening.slice(0, LISTENING_MOST)) {
     // This machine's own, and those with no machine, are each read by themselves: read
     // together with everything else waiting for the conversation, a few clicks that are
@@ -1658,8 +1658,8 @@ export const reap = internalMutation({
  * Gives a waiting click that was kept before It kept when clicks were made the time it arrived
  * as that time, which is the time it went by until then, a batch at a time. A harness's queue
  * and a closed conversation are offered clicks by when they were made, and a click with no such
- * time would be outside what is read for them. Run every minute: once every waiting click has
- * one, it reads nothing.
+ * time would be outside what is read for them. Run once these functions are loaded, and every
+ * hour: once every waiting click has one, it reads nothing.
  */
 export const dateOld = internalMutation({
   args: {},

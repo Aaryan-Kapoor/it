@@ -289,7 +289,9 @@ function arrivesAsIs(f: Facts): Arrives {
     )
   const { harness } = f.session
   const app = harness in KNOWN ? KNOWN[harness as keyof typeof KNOWN].label : 'this agent app'
-  // An app the person has not connected here is handed nothing by the connector, through its add-on or a thread of T3 Code alike
+  // An app the person has not chosen here is handed nothing by the connector, through its add-on or a thread of T3 Code alike.
+  // One whose add-on is turned off is still handed what is done on its pages through its thread, which asks nothing of the add-on
+  if (!f.route.connected && f.route.chosen && f.route.thread === 'held') return end('t3')
   if (!f.route.connected) return not(`It’s add-on for ${app} is not connected on this machine, so nothing the person does arrives here by itself.`)
   if (f.route.listening) {
     // Hermes lets its add-on speak only in some of the places it runs, and the add-on cannot say which this is

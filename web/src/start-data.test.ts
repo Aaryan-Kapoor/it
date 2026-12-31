@@ -219,6 +219,9 @@ describe('what a start may be offered', () => {
     expect(modelsOffered(m, 'hermes', null)).toBeNull()
     expect(modelsOffered(machine(), 'claude-code', null)).toBeNull()
     expect(modelsOffered(null, 'claude-code', null)).toBeNull()
+    // That an app did not say which it has is something to say, with no model beside it
+    const late = { models: [], efforts: [], why: 'late' as const }
+    expect(modelsOffered(machine({ startModels: { pi: late } }), 'pi', null)).toEqual(late)
     // What is not in the shape the backend gives is left out
     expect(
       modelsOffered(machine({ startModels: { codex: { models: [{ id: 1 }, { id: 'a', label: 'A' }], efforts: ['high', 2] } } as never }), 'codex', null),
@@ -227,8 +230,10 @@ describe('what a start may be offered', () => {
       efforts: ['high'],
     })
     expect(['low', 'xhigh', 'max', 'turbo'].map(effortLabel)).toEqual(['Low', 'Extra high', 'Max', 'Turbo'])
-    expect(modelShort('Claude Opus 5.5')).toBe('Opus 5.5')
-    expect(modelShort('GPT-6.2-Sol')).toBe('GPT-6.2-Sol')
+    expect(modelShort('Claude Opus 5.5', 'claude-code')).toBe('Opus 5.5')
+    expect(modelShort('GPT-6.2-Sol', 'codex')).toBe('GPT-6.2-Sol')
+    // An app that has everybody's models says whose each is
+    expect(modelShort('Claude Opus 5.5', 'opencode')).toBe('Claude Opus 5.5')
   })
 
   test('a folder is said by its last part and the rest made short', () => {

@@ -15,6 +15,7 @@ import path from 'node:path'
 import { STORAGE } from '@it/protocol'
 import { cutShort } from './child'
 import { home, inHome, itFirst, PROFILE_VARS, psQuote, readJson, rename, writeFlushed } from './lib'
+import { ownSid } from './owner'
 import { holderRuns } from './serve/backend'
 import { storageAsked } from './serve/config'
 import { failure } from './serve/ended'
@@ -704,11 +705,45 @@ export class LaunchdRefused extends Error {
   }
 }
 
+/**
+ * A load that could not be tried, because the person has no login at the Mac's own screen. It is
+ * no refusal: the definition waits for the next login there, which starts It unless the label is
+ * switched off.
+ */
+class LaunchdWaits extends Error {}
+/** What is said where there is no login at the Mac's own screen. A definition no login could load is said to be that, as where launchd refused it. */
+function noLogin(): Error {
+  const wrong = notAList()
+  if (wrong) return wrong
+  const now = 'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not.'
+  return new LaunchdWaits(
+    launchdOff(launchdOwnDomain()) === true
+      ? `${now} It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run \`it setup\` again.`
+      : `${now} Its definition is kept, so It starts by itself when you next log in there.`,
+  )
+}
+
+/** What is said of a definition that is not a property list. Nothing where it is one, or where that could not be asked. */
+function notAList(): LaunchdRefused | undefined {
+  // `plutil -lint` ends well and says OK of a property list, and otherwise says what is wrong with it after the file's name
+  const lint = run('plutil', ['-lint', plistPath()], ASKED_MS)
+  if (lint.status !== 1 || !lint.out) return undefined
+  const wrong = lint.out
+    .split('\n')[0]!
+    .replace(plistPath(), '')
+    .replace(/^:\s*/, '')
+    .replace(/^\((.*)\)$/, '$1')
+    .trim()
+  return new LaunchdRefused(
+    `launchd would not load its definition, ${plistPath()}, which is not a valid property list${wrong ? ` (${wrong})` : ''}. \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
+    'invalid',
+  )
+}
+
 /** Why launchd would not load the definition it was just given, asked of launchd and of the file. */
 function launchdRefusal(loading: Ran): Error {
   const printed = `loading the agent failed: ${loading.out || loading.why}`
-  // No login at the screen is no refusal: nothing could be loaded, and the definition waits for one
-  if (noDomain(loading)) return new Error(printed)
+  if (noDomain(loading)) return noLogin()
   // Only a label that launchd plainly says is switched off is said to be: anything else it answers goes on to the file, and then to what `launchctl` printed
   if (launchdOff() === true)
     return new LaunchdRefused(
@@ -723,21 +758,7 @@ function launchdRefusal(loading: Ran): Error {
       'unreadable',
     )
   }
-  // `plutil -lint` ends well and says OK of a property list, and otherwise says what is wrong with it after the file's name
-  const lint = run('plutil', ['-lint', plistPath()], ASKED_MS)
-  if (lint.status === 1 && lint.out) {
-    const wrong = lint.out
-      .split('\n')[0]!
-      .replace(plistPath(), '')
-      .replace(/^:\s*/, '')
-      .replace(/^\((.*)\)$/, '$1')
-      .trim()
-    return new LaunchdRefused(
-      `launchd would not load its definition, ${plistPath()}, which is not a valid property list${wrong ? ` (${wrong})` : ''}. \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
-      'invalid',
-    )
-  }
-  return new LaunchdRefused(printed, 'unknown')
+  return notAList() ?? new LaunchdRefused(printed, 'unknown')
 }
 
 /** A failed question is not proof of absence. launchctl returns 113 when the job is gone. */
@@ -748,6 +769,8 @@ export function waitForLaunchdUnload(forMs = STOP_MS): void {
     if (left <= 0) throw new Error('The earlier agent is still unloading. Its definition was kept. Run `it service install` once it has stopped.')
     const seen = run('launchctl', ['print', `${launchdDomain()}/${LABEL}`], Math.min(ASKED_MS, left))
     if (!seen.ok && seen.status === 113) return
+    // With no login at the screen there is no earlier agent to wait for, and no asking again that would help
+    if (noDomain(seen)) throw noLogin()
     if (!seen.ok) throw new Error('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
     sleep(Math.min(200, Math.max(0, until - Date.now())))
   }
@@ -937,13 +960,18 @@ let enabledWhen: { file: string; at: number; enabled: boolean } | undefined
  *
  * On Windows only the task can say, and asking it starts a PowerShell. Nothing registers or
  * removes the task there without first asking this folder's service to stop, so there it is
- * asked once and the answer is kept for as long as the service runs.
+ * asked once and the answer is kept for as long as the service runs. `it status` goes by that
+ * answer as well, where nothing has changed the task since (`toldBefore`).
  */
 export function startsByItself(): boolean {
   if (process.platform === 'win32') {
-    // An answer is kept. A question that failed is not one, and is asked again next time
-    registeredOnWindows ??= installedHereOr(undefined)
-    return registeredOnWindows ?? false
+    // An answer is kept. A question that failed is not one, says why in its note, and is asked again next time
+    if (!onWindows) {
+      const files = taskFiles()
+      const said = windowsStatus()
+      if (said.note === undefined) onWindows = toHandOn(said, files)
+    }
+    return onWindows?.said.registered ?? false
   }
   if (!definedHere()) return false
   if (process.platform !== 'linux' && process.platform !== 'darwin') return true
@@ -959,7 +987,58 @@ export function startsByItself(): boolean {
     enabledWhen = { file, at: Date.now(), enabled: linux ? enabled() : launchdStarts() }
   return enabledWhen.enabled
 }
-let registeredOnWindows: boolean | undefined
+/** What Windows said of this folder's task, and the files it keeps such tasks in as they were just before (`taskFiles`), where that could be told. */
+interface OnWindows {
+  said: ServiceStatus
+  files?: string
+}
+let onWindows: OnWindows | undefined
+/**
+ * What is kept of an answer, with the files where a command may go by it. Whether a task runs is
+ * in no file. Of a service that the task runs it is known all the same: that ends with its task
+ * (see `serve/task.ts`). One that was started by hand beside a task does not see the task
+ * started, so a command then asks Windows itself.
+ */
+export const toHandOn = (said: ServiceStatus, files: string | undefined, byTask = supervised()): OnWindows => ({
+  said,
+  ...(files !== undefined && (byTask || !said.registered) ? { files } : {}),
+})
+/** That, for a command that asks this service how it stands: starting PowerShell again to be told the same is most of what `it status` would take. Nothing where it has not been asked, or not away from Windows. */
+export const askedOfWindows = (): OnWindows | undefined => onWindows
+
+/**
+ * Which file Windows keeps the account's own task in, and which a task of the name an earlier It
+ * gave it, each by what changes when it does: a task that is made, changed, switched off or taken
+ * away, by whatever program, is another file or none. Undefined where that cannot be told, as
+ * where this account may not look.
+ */
+export function taskFiles(sid = ownSid(), folder = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'Tasks')): string | undefined {
+  if (!sid) return undefined
+  try {
+    // Without the folder, that a file is not in it would say nothing
+    if (!statSync(folder).isDirectory()) return undefined
+    return [`it-${sid}`, 'it']
+      .map((name) => {
+        const seen = statSync(path.join(folder, name), { bigint: true, throwIfNoEntry: false })
+        return seen ? `${seen.ino}:${seen.size}:${seen.mtimeNs}` : 'none'
+      })
+      .join(' ')
+  } catch {
+    return undefined
+  }
+}
+/**
+ * What the running service was told of this folder's task (`askedOfWindows`), where it holds yet:
+ * the files are as they were then, and there is one of the account's own task just where it was
+ * told of a task. Undefined otherwise, and Windows is then asked.
+ */
+export function toldBefore(told: unknown, files: string | undefined = taskFiles()): ServiceStatus | undefined {
+  const { said, files: then } = (told ?? {}) as { said?: Partial<ServiceStatus>; files?: unknown }
+  if (files === undefined || then !== files) return undefined
+  if (typeof said?.registered !== 'boolean' || typeof said.state !== 'string' || typeof said.where !== 'string') return undefined
+  if ((said.state === 'not registered') !== files.startsWith('none ')) return undefined
+  return { registered: said.registered, state: said.state, where: said.where }
+}
 
 /**
  * Whether systemd's services for this person can be reached from here. They cannot in a
@@ -1122,11 +1201,12 @@ export function install(): ServiceStatus {
       if (!loading.ok) throw launchdRefusal(loading)
     } catch (err) {
       // A failed replacement gives the earlier definition back to launchd. Where no agent
-      // was loaded, as over SSH, the definition is only kept for the next login. One that
+      // was loaded, the definition is only put back. One that
       // launchd refused is kept too, where there was none before it: with its label switched
       // off, it is what the person turns on again, and `installedHere` asks launchd, so that
-      // the file alone never passes for a registration.
-      if (before !== null) {
+      // the file alone never passes for a registration. With no login at the screen launchd
+      // refused nothing, so the new one is what stays for the next login, whatever was there.
+      if (before !== null && !(err instanceof LaunchdWaits)) {
         try {
           writeDefinition(plistPath(), before)
           if (unloaded && absent) must('launchctl', ['bootstrap', launchdDomain(), plistPath()], 'restoring the earlier agent')
@@ -1158,9 +1238,12 @@ export function install(): ServiceStatus {
 /**
  * Takes the service away from the system. On Windows the service that is running is asked to
  * stop first and waited for, for as long as `patience` says: while it has not stopped, its
- * task is neither ended nor taken away, and that is said.
+ * task is neither ended nor taken away, and that is said. On macOS launchd asks it, and says
+ * so at once while the service is still stopping: it is waited for as long, and its definition
+ * is kept until launchd holds it no more. Where that takes more than a few seconds, `slow` is
+ * called once, for a person who would otherwise see nothing happen.
  */
-export function uninstall(patience = STOP_MS): void {
+export function uninstall(patience = STOP_MS, slow: () => void = () => {}): void {
   if (process.platform === 'linux') {
     // Where there is a definition, the service is stopped before the definition goes. Where
     // it could not be stopped, or could not be asked, the definition stays and that is said:
@@ -1181,10 +1264,26 @@ export function uninstall(patience = STOP_MS): void {
       rmSync(lingerNote(), { force: true })
     }
   } else if (process.platform === 'darwin') {
-    const out = run('launchctl', ['bootout', `${launchdDomain()}/${LABEL}`])
-    // Still loaded after being asked to go: its definition stays, and that is said
-    if (!out.ok && run('launchctl', ['print', `${launchdDomain()}/${LABEL}`]).ok)
-      throw new Error(`the background service could not be stopped${out.out ? ` (${out.out.split('\n')[0]})` : ''}, so its definition was left where it is`)
+    const defined = existsSync(plistPath())
+    const out = run('launchctl', ['bootout', launchdTarget()])
+    // Asked to stop, or stopping already (36, "Operation now in progress"), it is waited for.
+    // Any other refusal is one that waiting does not change, and is looked at again only for a moment
+    const stopping = out.ok || out.status === 36
+    const most = stopping ? patience : Math.min(patience, 3000)
+    let said = false
+    for (const began = Date.now(); (defined || !out.ok) && run('launchctl', ['print', launchdTarget()]).ok; sleep(200)) {
+      const waited = Date.now() - began
+      // Still loaded once it has been waited for: its definition stays, and that is said
+      if (waited >= most)
+        throw new Error(
+          stopping
+            ? 'the background service was asked to stop and is still stopping, so its definition was left where it is. Run this again once it has stopped'
+            : `the background service could not be stopped${out.out ? ` (${out.out.split('\n')[0]})` : ''}, so its definition was left where it is`,
+        )
+      if (said || waited < 3000) continue
+      said = true
+      slow()
+    }
     rmSync(plistPath(), { force: true })
   } else if (process.platform === 'win32') {
     // The service is asked to stop and waited for first, as before its task is replaced
@@ -1210,10 +1309,11 @@ export function uninstall(patience = STOP_MS): void {
  * where launchd holds it still and it runs, or where there is no login for it to be loaded in:
  * `state` then says `disabled`, which is why. Where what launchd answered is not known, the
  * definition's file is the registration, and `state` says `not loaded` unless launchd holds
- * the agent.
+ * the agent. `told` is what a running service of this folder was told by Windows, which is gone
+ * by where it holds yet (`toldBefore`).
  */
-export function status(): ServiceStatus {
-  const system = systemStatus()
+export function status(told?: unknown): ServiceStatus {
+  const system = systemStatus(told)
   const startup = startupStatus()
   // Inside WSL, what Windows does with the Linux It runs in is said beside a service that starts
   // by itself, and not beside one whose starting was stopped after it failed: opening a window
@@ -1222,7 +1322,7 @@ export function status(): ServiceStatus {
   return { ...system, ...wsl, ...(startup ? { startup } : {}) }
 }
 
-function systemStatus(): ServiceStatus {
+function systemStatus(told: unknown): ServiceStatus {
   // A machine has one definition. Where it is another folder's, the service it speaks of runs
   // that folder's It: of this one, nothing is registered, however that other stands. On Windows
   // an account may have two tasks, and each is asked which folder it is started in
@@ -1237,7 +1337,7 @@ function systemStatus(): ServiceStatus {
     const { has, state } = launchdHas()
     return { registered: existsSync(plistPath()) && launchdStarts(has), state: state ?? (has === 'disabled' ? 'disabled' : 'not loaded'), where: plistPath() }
   }
-  if (process.platform === 'win32') return windowsStatus()
+  if (process.platform === 'win32') return (told ? toldBefore(told) : undefined) ?? windowsStatus()
   return { registered: false, state: 'unsupported', where: home() }
 }
 

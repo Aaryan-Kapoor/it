@@ -65,6 +65,8 @@ export class ClaudeDiscovery {
   private children = new Map<ChildProcess, { cancel: () => void; exited: Promise<void> }>()
   /** What the last look at Windows' Claude processes found, when, and for which notes. */
   private windowsSeen?: { at: number; starts: ReadonlyMap<number, number>; for: Set<string> }
+  /** When each process a note names began, as `ps` said it, and when it was asked: by note, as for `windowsStarts`. */
+  private psSeen = new Map<string, { at: number; began: number }>()
 
   get stopped(): boolean {
     return this.ended
@@ -113,6 +115,26 @@ export class ClaudeDiscovery {
     for (const note of notes) this.windowsSeen?.for.delete(note)
   }
 
+  /**
+   * When the process a note names began, as `ps` says it, by an answer that is up to `keptMs`
+   * old. What is kept here, what it cannot see, and that a failed look is not kept, is as for
+   * `windowsStarts`; `ps` is asked for each process by itself, so each has a look of its own.
+   */
+  async psStart(pid: number, startedAt: number, keptMs: number): Promise<number | undefined> {
+    const note = `${pid}:${startedAt}`
+    const seen = this.psSeen.get(note)
+    if (seen && performance.now() - seen.at < keptMs) return seen.began
+    const began = await beganAt(pid, this)
+    if (began === undefined) this.psSeen.delete(note)
+    else this.psSeen.set(note, { at: performance.now(), began })
+    return began
+  }
+
+  /** Every other note's answer is let go: its Claude Code has ended, or taken its note away, and a process given the number later is asked about afresh. */
+  psKeepOnly(notes: readonly string[]): void {
+    for (const note of this.psSeen.keys()) if (!notes.includes(note)) this.psSeen.delete(note)
+  }
+
   output(file: string, args: string[], timeout: number): Promise<string | undefined> {
     if (this.ended) return Promise.resolve(undefined)
     return new Promise((resolve) => {
@@ -155,7 +177,8 @@ const SLACK_MS = 5_000
  * How long one look at Windows' Claude processes is gone by, while the notes it was taken for
  * are all that is open, for what decides where a click goes: a click is never held back for long
  * by a process number that has been given to another program since. One look is half a second of
- * a core, so a click that waits for /reload-plugins costs one every this often.
+ * a core, so a click that waits for /reload-plugins costs one every this often. On a Mac a look
+ * is a `ps` for each note, and is gone by for as long.
  */
 export const KEPT_FOR_CLICKS_MS = 30_000
 /**
@@ -197,11 +220,12 @@ export async function sameProcess(
   note: { procStart?: unknown; startedAt: number },
   windows?: ReadonlyMap<number, number>,
   discovery = new ClaudeDiscovery(),
+  keptMs = KEPT_FOR_CLICKS_MS,
 ): Promise<boolean> {
   if (discovery.stopped) return false
   if (process.platform === 'linux' && typeof note.procStart === 'string') return startOf(pid) === note.procStart
   if (process.platform === 'linux' || process.platform === 'darwin') {
-    const began = await beganAt(pid, discovery)
+    const began = await discovery.psStart(pid, note.startedAt, keptMs)
     return began !== undefined && began <= note.startedAt + SLACK_MS
   }
   if (process.platform === 'win32') {
@@ -217,7 +241,7 @@ export async function sameProcess(
  * itself to reopen a conversation, has no prompt for a person to type `/reload-plugins` at, and
  * neither has a Claude Code that T3 Code runs, whose clicks reach it through T3 Code's own thread.
  * On Windows a look at the processes that `discovery` keeps is taken for one that is up to
- * `keptMs` old (`ClaudeDiscovery.windowsStarts`).
+ * `keptMs` old (`ClaudeDiscovery.windowsStarts`), and so is what `ps` said on a Mac (`psStart`).
  */
 export async function openClaude(
   folders: readonly string[],
@@ -258,6 +282,7 @@ export async function openClaude(
   }
   const windows = same === sameProcess && process.platform === 'win32'
   if (windows) discovery.windowsGone(gone)
+  discovery.psKeepOnly(live.map((note) => `${note.pid}:${note.startedAt}`))
   const starts =
     windows && live.length
       ? await discovery.windowsStarts(
@@ -270,7 +295,7 @@ export async function openClaude(
     try {
       const ok =
         same === sameProcess
-          ? await sameProcess(note.pid, note, starts, discovery)
+          ? await sameProcess(note.pid, note, starts, discovery, keptMs)
           : await same(note.pid, { procStart: note.procStart, startedAt: note.startedAt })
       if (!ok) continue
     } catch {

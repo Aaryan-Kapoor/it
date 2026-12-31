@@ -23,7 +23,8 @@ import { ask, backendAt, Problem, VERSION } from './src/lib'
 import { asAdmin, endOf, fetchProgram, type Running, startBackend } from './src/serve/backend'
 import { cannotRunHere, doorKey, instanceName, makeConfig, noteLoaded, programFile, RELEASE, readConfig, type ServiceConfig } from './src/serve/config'
 import { startDoor } from './src/serve/door'
-import { erasing, opensAnew, reopening, standsAs, taker, teller, unless } from './src/serve/index'
+import { afterSleep, erasing, opensAnew, reopening, standsAs, taker, teller, unless } from './src/serve/index'
+import { networkCards } from './src/serve/network'
 import { environment, launchdPlist, logFile, systemdUnit } from './src/service'
 import * as usage from './src/usage'
 import { bases } from './test-ports'
@@ -251,6 +252,39 @@ describe('what the service tells the backend of how it stands', () => {
     expect(standsAs({ network: false, tailnet: true }, false, 21000).tailnet).toBe(false)
   })
 
+  test('it lists this machine’s interfaces once in five seconds and not at every look, and says within that time what has changed', () => {
+    let clock = 1_000_000
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const card = (address: string) => ({ address, family: 'IPv4' as const, internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:01', cidr: null })
+    const home = { eth0: [card('192.168.1.20')] }
+    const away = { eth0: [card('203.0.113.9')], tailscale0: [card('100.101.42.17')] }
+    const listed = vi.spyOn(os, 'networkInterfaces').mockReturnValue(home)
+    /** What is said of this machine's networks at a look, as the service makes one each second. */
+    const look = (network = false) => {
+      clock += 1000
+      const { canTailnet, exposed, addresses } = standsAs({ network, internet: true }, network, 21000, () => undefined)
+      return [canTailnet, exposed?.startsWith('has a public address') === true, addresses]
+    }
+    try {
+      networkCards(0)
+      listed.mockClear()
+      for (let n = 0; n < 40; n++) expect(look()).toEqual([false, false, []])
+      expect(listed).toHaveBeenCalledTimes(8)
+      // Tailscale comes on and the internet reaches the machine, a moment after a reading: the fifth look says so
+      listed.mockReturnValue(away)
+      expect(Array.from({ length: 5 }, () => look().slice(0, 2))).toEqual([...Array(4).fill([false, false]), [true, true]])
+      // And with the network on, where another device reaches it, as soon as anything has read the list anew
+      expect(look(true)[2]).toEqual(['http://203.0.113.9:21000', 'http://100.101.42.17:21000'])
+      listed.mockReturnValue(home)
+      networkCards(0)
+      expect(look(true)).toEqual([false, false, ['http://192.168.1.20:21000']])
+    } finally {
+      listed.mockRestore()
+      now.mockRestore()
+      networkCards(0)
+    }
+  })
+
   test('it says the machine’s name on the tailnet only where the door answers to it, and asks Tailscale for it nowhere else', () => {
     const named = vi.fn(() => 'studio.tail1234.ts.net')
     // Shut, the door answers to no name of the tailnet's, and Tailscale is not asked
@@ -414,6 +448,80 @@ describe('what the service tells the backend of how it stands', () => {
     // One that answers in time is heard, and one that cannot be asked is nothing, and neither fails the look
     expect(await unless(Promise.resolve('waiting'), new Promise(() => {}))).toBe('waiting')
     expect(await unless(Promise.reject(new Error('refused')), new Promise(() => {}))).toBeUndefined()
+  })
+
+  describe('after the computer slept', () => {
+    /** Looks a second apart by a clock of the test's own, and how often the backend was asked. */
+    const looking = (answer: () => Promise<unknown> = async () => null) => {
+      let clock = 1_000_000
+      const asked = { times: 0 }
+      const look = afterSleep(
+        () => {
+          asked.times++
+          return answer()
+        },
+        () => clock,
+      )
+      return {
+        asked,
+        look: (after = 1000) => {
+          clock += after
+          return look()
+        },
+      }
+    }
+
+    test('the backend is asked once to go on, and never while looks come as they should', async () => {
+      const { asked, look } = looking()
+      for (let n = 0; n < 5; n++) await look()
+      // A look that comes a little late, and a clock that was set back, are no sleep
+      await look(4000)
+      await look(-60_000)
+      expect(asked.times).toBe(0)
+      for (const slept of [8 * 3_600_000, 10_000]) {
+        await look(slept)
+        for (let n = 0; n < 5; n++) await look()
+      }
+      expect(asked.times).toBe(2)
+    })
+
+    test('a backend that cannot be asked yet is asked again at the next looks, and is let be after half a minute', async () => {
+      let away = true
+      const { asked, look } = looking(async () => {
+        if (away) throw new Error('not yet')
+      })
+      await look(3_600_000)
+      await look()
+      away = false
+      for (let n = 0; n < 5; n++) await look()
+      expect(asked.times).toBe(3)
+      away = true
+      await look(3_600_000)
+      for (let n = 0; n < 60; n++) await look()
+      expect(asked.times).toBe(33)
+      // And once more after the next sleep
+      away = false
+      await look(3_600_000)
+      await look()
+      expect(asked.times).toBe(34)
+    })
+
+    test('while the backend has not answered, no look asks it a second time, and it is asked once more where the computer slept meanwhile', async () => {
+      const answers: (() => void)[] = []
+      const { asked, look } = looking(() => new Promise<void>((resolve) => answers.push(resolve)))
+      const first = look(3_600_000)
+      void look()
+      void look(3_600_000)
+      expect(asked.times).toBe(1)
+      answers[0]!()
+      await first
+      const second = look()
+      expect(asked.times).toBe(2)
+      answers[1]!()
+      await second
+      await look()
+      expect(asked.times).toBe(2)
+    })
   })
 
   test('it is said once, and again only when something of it has changed', async () => {
@@ -833,6 +941,10 @@ describe('fetching the backend program', () => {
       if (req.url === '/archive.zip') return res.writeHead(200, { 'content-type': 'application/zip' }).end(archive)
       if (req.url === '/other.zip') return res.writeHead(200, { 'content-type': 'application/zip' }).end(other)
       if (req.url === '/moved.zip') return res.writeHead(302, { location: '/archive.zip' }).end()
+      if (req.url === '/busy.zip') return res.writeHead(503).end('busy')
+      // One whose connection is broken part of the way through
+      if (req.url === '/cut.zip')
+        return res.writeHead(200, { 'content-length': archive.length }).write(archive.subarray(0, 100), () => setTimeout(() => res.destroy(), 50))
       res.writeHead(404).end('not here')
     })
     await new Promise<void>((resolve) => release.listen(0, '127.0.0.1', resolve))
@@ -866,6 +978,40 @@ describe('fetching the backend program', () => {
     const file = path.join(folder, 'backend', 'bin', 'a-release', name)
     expect(await refusal(fetchProgram({ url: `${at}/missing.zip`, sha256: sum(archive) }, file))).toBe('offline')
     expect(await refusal(fetchProgram({ url: 'http://127.0.0.1:9/archive.zip', sha256: sum(archive) }, file))).toBe('offline')
+    expect(existsSync(path.join(folder, 'backend'))).toBe(false)
+  })
+
+  test('what kept it from being fetched is said with it: the status that was answered, or the code of what became of the connection', async () => {
+    const file = path.join(folder, 'backend', 'bin', 'a-release', name)
+    const said = (url: string, plain?: boolean) =>
+      fetchProgram({ url, sha256: sum(archive), plain }, file).then(
+        () => undefined,
+        (err: Problem) => ({ code: err.code, message: err.message, online: err.hint?.includes('Check that this machine is online') }),
+      )
+    // A port that something listened at until now
+    const gone = http.createServer()
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
+    const nothingThere = `http://127.0.0.1:${(gone.address() as net.AddressInfo).port}/archive.zip`
+    await closed(gone)
+    for (const plain of [false, true]) {
+      expect(await said(`${at}/busy.zip`, plain)).toEqual({
+        code: 'offline',
+        message: 'The backend program could not be fetched: the answer was HTTP 503.',
+        // A machine that was answered is online, and is not told to see whether it is
+        online: false,
+      })
+      expect(await said(nothingThere, plain)).toEqual({
+        code: 'offline',
+        // Bun has a name of its own for it
+        message: expect.stringMatching(/^The backend program could not be fetched \((ECONNREFUSED|ConnectionRefused)\)\.$/),
+        online: true,
+      })
+      expect(await said(`${at}/cut.zip`, plain)).toEqual({
+        code: 'offline',
+        message: expect.stringMatching(/^The backend program could not be fetched \([A-Za-z][A-Za-z0-9_]+\)\.$/),
+        online: true,
+      })
+    }
     expect(existsSync(path.join(folder, 'backend'))).toBe(false)
   })
 })

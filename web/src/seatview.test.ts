@@ -39,6 +39,20 @@ vi.mock('convex/react', () => ({
     return undefined
   },
 }))
+/** How often a message of the open seat was drawn: each drawing makes its one element anew. */
+let rowsDrawn = 0
+const counted = (real: Record<string, unknown>, name: string) => ({
+  ...real,
+  [name]: (type: unknown, props: { className?: string }, ...rest: unknown[]) => {
+    if (type === 'div' && /^ws-m-(you|agent)$/.test(props?.className ?? '')) rowsDrawn++
+    return (real[name] as (...a: unknown[]) => unknown)(type, props, ...rest)
+  },
+})
+vi.mock('react/jsx-runtime', async (real) => {
+  const runtime = (await real()) as Record<string, unknown>
+  return { ...counted(runtime, 'jsx'), jsxs: counted(runtime, 'jsxs').jsxs }
+})
+vi.mock('react/jsx-dev-runtime', async (real) => counted((await real()) as Record<string, unknown>, 'jsxDEV'))
 vi.mock('./recording', () => ({ MediaBar: () => null, MediaAllowed: () => null }))
 /** How many of the things pressed were given to what says that they wait, where It cannot be reached. */
 let toldToWait = 0
@@ -988,6 +1002,112 @@ describe('the conversation in the open seat', () => {
     laid(2600)
     await open([...said(5), { id: 'mine', who: 'person', text: 'And the June file', at: NOW + 9 }])
     expect(body().scrollTop).toBe(2600)
+  })
+
+  describe('as its clock goes on', () => {
+    // At ten in the morning, by the clock of whoever looks
+    const MORNING = new Date(2026, 11, 15, 10, 0).getTime()
+    /** What each message shows, without the name of who said it, which is for whoever does not see its side. */
+    const rows = () =>
+      [...host.querySelectorAll('.ws-m-you, .ws-m-agent')].map((r) => {
+        const shown = r.cloneNode(true) as HTMLElement
+        shown.querySelector('.sr-only')!.remove()
+        return shown.textContent
+      })
+    /** What is said of the messages is made anew each time the seat's clock goes on, as `conversationOf` makes it. */
+    const at = (now: number, messages: object[], over: Record<string, unknown> = {}) => {
+      vi.setSystemTime(now)
+      return seat({
+        ...over,
+        open: true,
+        line: { kind: 'idle', text: 'Done' },
+        w: { ...W, call: null, waitsOn: null },
+        now,
+        conversation: messages.map((m) => ({ ...m })),
+      })
+    }
+    const files = [{ name: 'q4.csv', type: 'text/csv', size: 2000 }]
+    const three = [
+      { id: 'm0', who: 'person', text: 'Clean the rows', at: MORNING - 9000, files, delivery: { is: 'sent' } },
+      { id: 'm1', who: 'agent', text: 'They are clean', at: MORNING - 6000 },
+      { id: 'm2', who: 'person', text: 'And June', at: MORNING - 3000, delivery: { is: 'sent' } },
+    ]
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }))
+    afterEach(() => void vi.useRealTimers())
+
+    test('no message is drawn again as a second passes, nor any but the one of which something changed', async () => {
+      await at(MORNING, three)
+      expect(rows()).toHaveLength(3)
+      rowsDrawn = 0
+      for (let s = 1; s <= 30; s++) await at(MORNING + s * 1000, three)
+      expect(rowsDrawn).toBe(0)
+      // Where one has got to, which is another by its words alone in the second of these
+      await at(MORNING + 31_000, [three[0]!, three[1]!, { ...three[2]!, delivery: { is: 'with' } }])
+      expect(rowsDrawn).toBe(1)
+      expect(rows()[2]).toMatch(/With Claude Code$/)
+      await at(MORNING + 32_000, [three[0]!, three[1]!, { ...three[2]!, delivery: { is: 'refused', why: 'It is archived.' } }])
+      await at(MORNING + 33_000, [three[0]!, three[1]!, { ...three[2]!, delivery: { is: 'refused', why: 'It is gone.' } }])
+      expect(rowsDrawn).toBe(3)
+      expect(rows()[2]).toMatch(/Not sent: It is gone$/)
+      // And what the agent says next is drawn by itself
+      await at(MORNING + 34_000, [
+        three[0]!,
+        three[1]!,
+        { ...three[2]!, delivery: { is: 'refused', why: 'It is gone.' } },
+        { id: 'm3', who: 'agent', text: 'June too', at: MORNING },
+      ])
+      expect(rowsDrawn).toBe(4)
+      expect(rows()[3]).toMatch(/^June too/)
+    })
+
+    test('a message that can be sent again is not drawn each second either, and sends by what the view does at the time', async () => {
+      const again = [{ id: 'm0', who: 'person', text: 'Prices in pounds', at: MORNING - 3000, delivery: { is: 'dropped' }, again: true }]
+      const button = () => host.querySelector<HTMLButtonElement>('.ws-m-you button')
+      await at(MORNING, again)
+      rowsDrawn = 0
+      // What sends is made anew each time the view is drawn, and may do another thing each time
+      const by: string[] = []
+      for (let s = 1; s <= 5; s++) await at(MORNING + s * 1000, again, { onSend: async (text: string) => by.push(`${text}, as of second ${s}`) > 0 })
+      expect(rowsDrawn).toBe(0)
+      await act(async () => button()!.click())
+      expect(by).toEqual(['Prices in pounds, as of second 5'])
+      // Once it was sent again, the button goes, and with it one drawing of this message
+      await at(MORNING + 6000, [{ ...again[0]!, again: undefined }])
+      expect([button(), rowsDrawn]).toEqual([null, 1])
+    })
+
+    test('midnight has what was sent before it said to be of yesterday, and the next one of its day', async () => {
+      const { timeOf } = await import('./workspace-seat')
+      const late = [{ id: 'm0', who: 'agent', text: 'Done', at: new Date(2026, 11, 15, 23, 58).getTime() }]
+      const midnight = new Date(2026, 11, 16).getTime()
+      await at(midnight - 1000, late)
+      expect(rows()[0]).not.toMatch(/yesterday/)
+      await at(midnight, late)
+      expect(rows()[0]).toMatch(/^Doneyesterday, /)
+      await at(new Date(2026, 11, 17).getTime(), late)
+      expect(rows()[0]).toBe(`Done${timeOf(late[0]!.at)}`)
+      expect(rows()[0]).not.toMatch(/yesterday/)
+    })
+
+    test('a device taken to another time zone says the times of that one within seconds', async () => {
+      const zone = process.env.TZ
+      try {
+        process.env.TZ = 'UTC'
+        const noon = Date.UTC(2026, 11, 15, 12, 0)
+        const one = [{ id: 'm0', who: 'agent', text: 'Done', at: noon - 60_000 }]
+        const said = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+        await at(noon, one)
+        const before = said(noon - 60_000)
+        expect(rows()[0]).toBe(`Done${before}`)
+        process.env.TZ = 'Asia/Kolkata'
+        await at(noon + 10_000, one)
+        expect(said(noon - 60_000)).not.toBe(before)
+        expect(rows()[0]).toBe(`Done${said(noon - 60_000)}`)
+      } finally {
+        if (zone === undefined) delete process.env.TZ
+        else process.env.TZ = zone
+      }
+    })
   })
 })
 

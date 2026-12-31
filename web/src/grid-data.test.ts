@@ -528,21 +528,22 @@ describe('what came of a card since it was last opened', () => {
   })
 
   test('a browser begins to keep what was opened when the grid is first drawn in it, so that nothing from before is marked', () => {
+    localStorage.setItem('it.person', 'ann')
     const held = new Map<string, string>()
     const store = { getItem: (k: string) => held.get(k) ?? null, setItem: (k: string, v: string) => void held.set(k, v) }
-    const first = seenKept(NOW, store)
+    const first = seenKept(NOW, 'ann', store)
     expect(first).toEqual({ since: NOW, at: {} })
     // Kept: asked again later, it is still since then
-    expect(seenKept(NOW + HOUR, store).since).toBe(NOW)
+    expect(seenKept(NOW + HOUR, 'ann', store).since).toBe(NOW)
     expect(seenAt(first, 'p:x')).toBe(NOW)
-    const noted = noteSeen('p:x', NOW + MIN, store)
+    const noted = noteSeen('p:x', NOW + MIN, 'ann', store)
     expect(seenAt(noted, 'p:x')).toBe(NOW + MIN)
-    expect(seenAt(seenKept(NOW + HOUR, store), 'p:x')).toBe(NOW + MIN)
+    expect(seenAt(seenKept(NOW + HOUR, 'ann', store), 'p:x')).toBe(NOW + MIN)
     // An earlier moment noted later moves nothing back
-    expect(seenAt(noteSeen('p:x', NOW, store), 'p:x')).toBe(NOW + MIN)
+    expect(seenAt(noteSeen('p:x', NOW, 'ann', store), 'p:x')).toBe(NOW + MIN)
     // A browser that keeps nothing marks nothing, and does not fail
-    expect(seenKept(NOW, null)).toEqual({ since: NOW, at: {} })
-    expect(() => noteSeen('p:y', NOW, null)).not.toThrow()
+    expect(seenKept(NOW, 'ann', null)).toEqual({ since: NOW, at: {} })
+    expect(() => noteSeen('p:y', NOW, 'ann', null)).not.toThrow()
   })
 })
 

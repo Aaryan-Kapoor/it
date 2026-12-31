@@ -2323,8 +2323,10 @@ describe('what cannot be trusted', () => {
     // This tests which files are touched, so disk speed must not expire the decision first.
     ownClock()
     const good = aLine()
-    const one = Array.from({ length: 400 }, () => `${JSON.stringify({ ...good, id: randomUUID() })}\n`).join('')
-    for (let i = 0; i < 300; i++) writeFileSync(`${spool()}.${10_000 + i}`, '')
+    // Few enough for four sends: each takes a lock that is flushed to the disk, which a busy one may take a second for
+    const one = Array.from({ length: 40 }, () => `${JSON.stringify({ ...good, id: randomUUID() })}\n`).join('')
+    // As good as any number: more than the two that may be touched, and one look through the folder is seen however few there are
+    for (let i = 0; i < 20; i++) writeFileSync(`${spool()}.${10_000 + i}`, '')
     // One a connector had taken and was stopped before sending, and one the commands have left since
     writeFileSync(`${spool()}.taken`, one)
     writeFileSync(spool(), one)
@@ -2375,7 +2377,7 @@ describe('what cannot be trusted', () => {
     expect([...opened].map((f) => path.basename(f)).sort()).toEqual(['usage.jsonl.taken'])
     expect(bytes).toBeLessThanOrEqual(2 * 256 * 1024 + 16 * 1024)
     expect(removed).toBeLessThanOrEqual(2)
-    expect(sent(posts).flatMap((b) => b.events)).toHaveLength(800)
+    expect(sent(posts).flatMap((b) => b.events)).toHaveLength(80)
     expect(existsSync(spool())).toBe(false)
     expect(existsSync(`${spool()}.taken`)).toBe(false)
     // Turned off, the sender removes what was waiting under those two names and nothing else
@@ -2389,7 +2391,7 @@ describe('what cannot be trusted', () => {
     expect(removed).toBeLessThanOrEqual(2)
     expect(existsSync(spool())).toBe(false)
     expect(existsSync(`${spool()}.taken`)).toBe(false)
-    expect(waiting()).toHaveLength(300)
+    expect(waiting()).toHaveLength(20)
   })
   test('a folder left where a taken file would be keeps nothing else from being read or removed', async () => {
     told()

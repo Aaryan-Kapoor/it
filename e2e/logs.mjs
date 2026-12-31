@@ -73,14 +73,28 @@ export function redact(text, extra = {}) {
   return withoutCredentials(out, LOG)
 }
 
+/** A text cut to a length by its middle: a log says why at its end, and an error at its start. */
+export const ends = (text, length) =>
+  text.length <= length ? text : `${text.slice(0, Math.ceil(length / 2))} [...] ${text.slice(text.length - Math.floor(length / 2))}`
+
+/** A line that GitHub shows on the run's own page, and gives through its API, as what failed there. */
+const annotation = (name, detail) => {
+  const escaped = (text) => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+  return `::error title=${escaped(name).replaceAll(':', '%3A').replaceAll(',', '%2C')}::${escaped(detail || name)}`
+}
+
 /**
  * One check's line as it is printed: whether it passed, its name, and for one that failed, what
  * was found. All of it is cleaned, the name too: a name may quote what an error said, and what
  * an error says may quote a credential. What was found is cleaned before it is cut short, so
- * that no part of a credential is left by the cut.
+ * that no part of a credential is left by the cut. On GitHub, one that failed is said once more
+ * as an annotation.
  */
-export function verdict(name, ok, detail = '', length = 400) {
-  return `${ok ? '  ok  ' : '  FAIL'} ${redact(name)}${ok || !detail ? '' : `\n         ${redact(String(detail)).slice(0, length)}`}`
+export function verdict(name, ok, detail = '', length = 900) {
+  const said = redact(name)
+  if (ok) return `  ok   ${said}`
+  const found = detail ? ends(redact(String(detail)), length) : ''
+  return `  FAIL ${said}${found && `\n         ${found}`}${process.env.GITHUB_ACTIONS ? `\n${annotation(said, ends(found, 900))}` : ''}`
 }
 
 /**

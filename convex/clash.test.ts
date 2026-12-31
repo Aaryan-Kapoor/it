@@ -102,15 +102,18 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
         }),
         signal,
       })
-      const result = (await response.json()) as { status: string; value: { isDone: boolean; page: { state?: { kind: string } }[] } }
+      const result = (await response.json()) as { status: string; value: { isDone: boolean; page: { state?: { kind: string }; scheduledTime?: number }[] } }
       if (result.status !== 'success' || !result.value.isDone) throw new Error('the background work could not be read in full')
       return result.value.page
     }
     // Seeing an empty job table alone is not enough: the action deleting its job can still
-    // be running. Wait for both while the door and backend can still answer each other.
+    // be running. Wait for both while the door and backend can still answer each other. What is
+    // asked for at a later time, as the looks for what an earlier It left are, is not of the sign-outs.
     return await until(async () => {
       if ((await rows('contentJobs')).length) return false
-      return (await rows('_scheduled_functions')).every((row) => row.state?.kind !== 'pending' && row.state?.kind !== 'inProgress')
+      return (await rows('_scheduled_functions')).every(
+        (row) => (row.state?.kind !== 'pending' || row.scheduledTime! > Date.now()) && row.state?.kind !== 'inProgress',
+      )
     }, 10_000)
   }
   afterAll(async () => {
@@ -457,8 +460,8 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
    * are not there, and the ones that have the time a range that begins above every record
    * without it. Such records are written as a backup would bring them back, by the backend
    * program's own way of adding records, since no function of It's writes one any more. Last,
-   * a machine that keeps such a stop is seen to by the step that runs every minute, which finds
-   * it by a field it does not have.
+   * a machine that keeps such a stop is seen to by the step that runs as the functions are loaded,
+   * which finds it by a field it does not have.
    */
   test('a step of a stop that has a place drops the clicks that have none, and a step of a stop that has none leaves alone the clicks that have one and comes to its own, by when each was made, past a hundred made since', async () => {
     const { adminKey } = JSON.parse(readFileSync(path.join(folder, 'it/service.json'), 'utf8')) as { adminKey: string }
@@ -555,7 +558,7 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
     await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: placed, at: 0, sequence: 10 })
     // A step of a stop from before stops had a place, made at this moment by the clock and asked from the page
     await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: unplaced, at: now, artifactId: page._id })
-    // The step that sees to the stops from before stops had a place, as it runs every minute: it gives that machine's stop a step of its own
+    // The step that sees to the stops from before stops had a place, as it runs once the functions are loaded: it gives that machine's stop a step of its own
     await asAdmin('mutation', 'artifacts:clearOldStops', {})
     const clicks = async () => new Map((await rows('actions')).filter((x) => x.clientActionId.startsWith('ordering-')).map((x) => [x.clientActionId, x]))
     expect(await until(async () => (await clicks()).get('ordering-seen-held')?.route === 'stopped', 20_000)).toBe(true)

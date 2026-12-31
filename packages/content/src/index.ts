@@ -23,6 +23,7 @@
 // grants, control messages) is signed, and checked here against the backend's public keys.
 import { createHash, randomBytes } from 'node:crypto'
 import { statfs } from 'node:fs/promises'
+import { gzipSync } from 'node:zlib'
 import {
   ATTENTION,
   AUDIENCE,
@@ -857,6 +858,44 @@ async function advance(
   return { moved: true, styles }
 }
 
+/** Whether a caller says that it takes gzip: by its name or by `*`, and not with a weight of nothing. */
+const takesGzip = (said: string | null): boolean => {
+  const weights = new Map(
+    (said ?? '')
+      .split(',')
+      .map((one) => one.toLowerCase().split(';'))
+      .map(([name, weight]) => [name!.trim(), weight]),
+  )
+  const weight = weights.has('gzip') ? weights.get('gzip') : weights.has('*') ? weights.get('*') : 'q=0'
+  return !/^\s*q\s*=\s*0(\.0*)?\s*$/.test(weight ?? '')
+}
+
+/**
+ * One of It's own scripts, as it is answered. It is the same for every page, and named after what
+ * is in it: the one answer a browser may keep. A browser keeps nothing for a sandboxed page all
+ * the same, and asks for it again with every page that is opened. So it goes out packed, two fifths
+ * of its size, to whoever takes that. It is packed once, as it is first asked for. Nothing of a
+ * page or a person is in it, so its length tells nobody anything.
+ */
+const ownScript = (text: string) => {
+  let packed: Uint8Array<ArrayBuffer> | undefined
+  return (request: Request, says: Record<string, string>): Response => {
+    const headers: Record<string, string> = {
+      ...says,
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=31536000, immutable',
+      vary: 'accept-encoding',
+    }
+    const gzip = takesGzip(request.headers.get('accept-encoding'))
+    if (gzip) headers['content-encoding'] = 'gzip'
+    if (request.method === 'HEAD') return new Response(null, { headers })
+    if (gzip) packed ??= new Uint8Array(gzipSync(text))
+    return new Response(gzip ? packed : text, { headers })
+  }
+}
+const runtimeScript = ownScript(RUNTIME)
+const stillScript = ownScript(STILL)
+
 async function showing(it: Service, request: Request, asked: Asked, bare: Bare, says: Record<string, string>, site: string | null): Promise<Response> {
   // A page is told where the site is, from the name the request was sent to. What is no host
   // name is written nowhere, so a request without one is answered with nothing.
@@ -866,16 +905,9 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
   const path = new URL(request.url).pathname
   const reads = method !== 'OPTIONS'
 
-  if (reads && path === `/__it/runtime.${RUNTIME_VERSION}.js`) {
-    // The same for every page, and named after what is in it: the one answer a browser may keep
-    const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
-    return new Response(method === 'HEAD' ? null : RUNTIME, { headers })
-  }
-  if (reads && path === `/__it/still.${STILL_VERSION}.js`) {
-    // The script of a still copy's document, kept as the script It puts in a page is
-    const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
-    return new Response(method === 'HEAD' ? null : STILL, { headers })
-  }
+  if (reads && path === `/__it/runtime.${RUNTIME_VERSION}.js`) return runtimeScript(request, says)
+  // The script of a still copy's document, kept as the script It puts in a page is
+  if (reads && path === `/__it/still.${STILL_VERSION}.js`) return stillScript(request, says)
 
   const ticket = method === 'GET' ? path.match(/^\/open\/([^/]+)$/)?.[1] : undefined
   if (ticket) return open(it, ticket, bare)
@@ -959,6 +991,9 @@ async function room(it: Service, bytes: number): Promise<boolean> {
     return true
   }
 }
+/** Whether there is, once what waits here for the rest of some other file has made way where there is not. */
+const roomFor = async (it: Service, prefix: string, bytes: number): Promise<boolean> =>
+  (await room(it, bytes)) || ((await it.files.makeRoom(prefix)) && room(it, bytes))
 /** The answer where there is not: it says how much It leaves free, for whoever asked to say so. */
 const noRoom = (it: Service, prefix: string, bytes: number) => {
   it.log.seldom('disk.full', prefix.split('/')[1] ?? '', { prefix, bytes, keepFree: it.keepFree }, 'warn')
@@ -1023,7 +1058,7 @@ async function upload(it: Service, request: Request): Promise<Response> {
   // A file may be empty, and a request for one may arrive with no body at all
   if (!request.body && declared.size !== 0) return refuse(400, 'no_body')
   // What is still to come of the file has to fit on the disk beside what It leaves free
-  if (!(await room(it, declared.size - (part?.offset ?? 0)))) return noRoom(it, prefix, declared.size - (part?.offset ?? 0))
+  if (!(await roomFor(it, prefix, declared.size - (part?.offset ?? 0)))) return noRoom(it, prefix, declared.size - (part?.offset ?? 0))
   // The bytes are checked against the size and the checksum as they arrive, and a file is put
   // in place only when it is whole and right. Bytes that are not what was declared are the
   // caller's mistake. Anything else is the disk's trouble, and the caller is told to try again.
@@ -1056,13 +1091,21 @@ async function upload(it: Service, request: Request): Promise<Response> {
   // since, whose record of that has been let go of, is gone all the same
   if (written === 'no_folder')
     return expired && (await it.files.declared(prefix)) ? refuse(401, 'grant_expired_meanwhile') : refuse(403, 'version_deleted_meanwhile')
-  if (written !== 'ok') return refuse(400, written)
+  if (written !== 'ok') return refuse(faultOf(written), written)
   if (!(await it.files.declared(prefix))) {
     await it.files.remove(prefix, file)
     return refuse(403, 'version_deleted_meanwhile')
   }
   return json(200, { ok: true })
 }
+
+/**
+ * What a sender is told of bytes that were not taken. Bytes that are not what was declared are its
+ * mistake, however often it sends them. A body that did not all arrive in the time it had, or was
+ * cut off, says nothing of the file: a line that stood still for a minute is told so by a 408, for
+ * which every sender sends it again.
+ */
+const faultOf = (why: 'bytes_differ' | 'size_differs' | 'cut_short'): number => (why === 'cut_short' ? 408 : 400)
 
 /**
  * One part of a file that is sent in parts. Each is answered with where the next is to begin; a
@@ -1094,7 +1137,7 @@ async function uploadPart(
   }
   if (written === 'no_folder')
     return at.expired() && (await it.files.declared(prefix)) ? at.refuse(401, 'grant_expired_meanwhile') : at.refuse(403, 'version_deleted_meanwhile')
-  if (written !== 'ok') return at.refuse(400, written)
+  if (written !== 'ok') return at.refuse(faultOf(written), written)
   if (!(await it.files.declared(prefix))) {
     await it.files.remove(prefix, file)
     return at.refuse(403, 'version_deleted_meanwhile')
@@ -1236,7 +1279,7 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
     // of one that is coming in parts, as it is when the same files are declared again for a fresh grant
     const there = await it.files.stored(prefix)
     const toCome = clean.reduce((n, f) => n + (there.get(nameOf(f.path)) === f.size ? 0 : f.size - it.files.nextPart(prefix, f.path, f)), 0)
-    if (!(await room(it, toCome))) return noRoom(it, prefix, toCome)
+    if (!(await roomFor(it, prefix, toCome))) return noRoom(it, prefix, toCome)
     await it.files
       .declare(prefix, clean, (move) =>
         it.records.together(() => {
@@ -1263,8 +1306,19 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
         return true
       }),
     )
-    it.log.log('control.stage', { prefix, files: clean.length, ...(left ? { left } : {}) })
-    return json(200, { ok: true })
+    // What the page's versions before this one have already need not be sent. Which of the files
+    // those are is said by their places among the ones declared
+    const have = VERSION_PREFIX.test(prefix)
+      ? await it.files.reuse(prefix, clean, (move) =>
+          it.records.together(() => {
+            if (it.records.wasDeleted(prefix)) return false
+            move()
+            return true
+          }),
+        )
+      : new Set<string>()
+    it.log.log('control.stage', { prefix, files: clean.length, ...(left ? { left } : {}), ...(have.size > 0 ? { have: have.size } : {}) })
+    return json(200, { ok: true, have: clean.flatMap((f, i) => (have.has(f.path) ? [i] : [])) })
   }
 
   if (op === 'verify') {

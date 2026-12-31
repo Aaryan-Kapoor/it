@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, rmSync } from 'node:fs'
-import { writeFlushed } from './lib'
+import { beside, writeFlushed } from './lib'
 import { makeOnce } from './serve/config'
 
 /** Identifies only an empty ordinary file older than the legacy format's recovery age. */
@@ -96,9 +96,14 @@ export function claimLeft(file: string): boolean {
  */
 export function claimLock(file: string, legacyAgeMs: number, holder: string): (() => void) | undefined {
   const owner: Owner = { pid: process.pid, holder }
-  const whole = `${file}.${holder}.tmp`
-  const make = (name: string): boolean => {
+  /** The name the record was last written under, before it was given its own. */
+  let whole = ''
+  const write = () => {
+    whole = beside(file)
     writeFlushed(whole, JSON.stringify(owner))
+  }
+  const make = (name: string): boolean => {
+    write()
     try {
       return makeOnce(whole, name)
     } catch (err) {
@@ -124,7 +129,7 @@ export function claimLock(file: string, legacyAgeMs: number, holder: string): ((
           if (make(after)) {
             try {
               if (seen ? ownerOf(file)?.holder !== seen.holder : legacyEmptyLock(file, legacyAgeMs) !== legacy) return undefined
-              writeFlushed(whole, JSON.stringify(owner))
+              write()
               renameSync(whole, file)
               held = true
               for (const old of earlier) release(old.file, old.holder)

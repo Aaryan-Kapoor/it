@@ -911,9 +911,8 @@
   place-content: start;
   text-align: start;
 }
-/* One that has only just come takes no press yet, and one that was answered takes none again.
-   Nor does one under files dragged over Pages, which are dropped on Pages and not into the call */
-.cw[data-fresh] .cw-page,
+/* One that was answered takes no press again. Nor does one under files dragged over Pages, which are
+   dropped on Pages and not into the call. One that has only just come is under the shield above */
 .cw[data-sent] .cw-page,
 .pl[data-drop] .cw-page {
   pointer-events: none;
@@ -1193,6 +1192,30 @@
 }
 .pop-star[aria-pressed="true"] .glyph {
   fill: currentColor;
+}
+/* A list of several hundred models costs a phone only what is in sight of it */
+.pop-list > .pop-mrow {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--ctl-h);
+}
+/* Whom a model is reached through, at its row's edge, gives up its room before the model's name does */
+.pop-from {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pop-list-said {
+  flex: none;
+  margin: 0;
+  padding: 10px 10px 12px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
 }
 .pop-none {
   padding: 20px 10px;

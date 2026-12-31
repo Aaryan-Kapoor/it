@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { SEAT, type SeatRect } from '@it/protocol'
-import { type Browser, type BrowserType, chromium, firefox, type Page } from 'playwright'
+import { type Browser, type BrowserType, chromium, firefox, type Page, webkit } from 'playwright'
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from 'vitest'
 import { RUNTIME } from './src/runtime.generated'
 
@@ -39,6 +39,8 @@ const here = (type: BrowserType): boolean => {
 const BROWSERS = [
   ['Chromium', chromium],
   ['Firefox', firefox],
+  // The engine Safari is built on, where CI has installed it with all it needs to start
+  ...(process.env.IT_TEST_WEBKIT ? ([['WebKit', webkit]] as const) : []),
 ] as const
 for (const [name, type] of BROWSERS) {
   const why = 'Bun' in globalThis ? 'Playwright, which runs the browser, does not run under Bun' : `Playwright has no ${name} installed on this machine`
@@ -386,8 +388,9 @@ describe.each(BROWSERS)('where a page wants the seat, in %s', (_name, type) => {
     const took = seats.at(-1)!.at - seats[0]!.at
     expect(seats.length).toBeGreaterThan(1)
     expect(seats.length).toBeLessThanOrEqual(Math.ceil(took / SEAT.everyMs) + 1)
-    // As heard at the other end of the channel, which may hold one a moment longer than the next
-    for (let i = 1; i < seats.length; i++) expect(seats[i]!.at - seats[i - 1]!.at).toBeGreaterThan(SEAT.everyMs - 30)
+    // Each by the time since the first, and not since the one before: they are heard at the other end of the channel,
+    // which may hold one a moment longer than the next
+    for (let i = 1; i < seats.length; i++) expect(seats[i]!.at - seats[0]!.at).toBeGreaterThan(i * SEAT.everyMs - 60)
   })
 
   test.skipIf(!here(type))(

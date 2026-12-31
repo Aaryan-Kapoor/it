@@ -45,6 +45,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
 import { asLeft, found, newsOf, type PageCardRow, SORTS, type Sort, screenCards, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { useMachineList } from './heard'
 import { hearFrame } from './keyboard'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import {
@@ -131,12 +132,12 @@ export interface Card {
 export { agentName }
 
 /** Both grids can draw a page from its listing without asking for its files: its picture where there is one, and the shape of a page in its own colour until there is. */
-export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; agent: string | null }) {
+export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title' | 'version'>; agent: string | null }) {
   return (
     <>
       <StandIn id={page.id} agent={agent} />
       {/* The page's still picture, where there is one of it as it is now (stills.tsx), over its cover */}
-      <StillPicture artifactId={page.id} />
+      <StillPicture artifactId={page.id} version={page.version ?? undefined} />
     </>
   )
 }
@@ -357,6 +358,7 @@ export function Grid({
             />
           )
         })}
+        <li className="grid-shield" aria-hidden="true" />
       </ul>
       {asking}
     </main>
@@ -748,7 +750,7 @@ export function BarFault({ message, agentTold }: { message: string; agentTold: b
 
 /** Said in the bar over a page or a workspace while It fails to say how that stands, as the site's bar says it of what it lists: it is shown as It last said it. */
 export const MayBeOld = () =>
-  useOld([api.artifacts.get, api.workspaces.get]) && (
+  useOld([api.artifacts.get, api.workspaces.get, api.workspaces.standing, api.workspaces.messages]) && (
     <span className="status" data-tone="wait">
       May be out of date
     </span>
@@ -2199,7 +2201,7 @@ function useStatusSaid({
   // New backends report the owning app to both roles. Older ones expose inventory only to
   // owners, so that fallback is asked only while something waits and the page names its app.
   const fallback = connection === undefined && mayWake && harness !== null && stillWaiting.length > 0
-  const machines = useKept(api.machines.list, fallback ? {} : 'skip', true) as
+  const machines = useMachineList(true, fallback) as
     | { id: string; name: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[]
     | undefined
   // Older backends give the machine's ID only with wake details. Otherwise its name must

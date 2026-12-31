@@ -863,6 +863,77 @@ describe.skipIf(process.platform === 'win32')('a reopened conversation that is s
     }
   })
 
+  /**
+   * Runs something as on a Mac whose `ps` says nothing of any process the first `silent` times it is asked when one began,
+   * and takes so many milliseconds each time. Gives how often it was asked.
+   */
+  const withSilentPs = async (silent: number, takes: number, run: () => Promise<void>) => {
+    const { platform } = process
+    const { spawnSync } = childProcess
+    let asked = 0
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' })
+      childProcess.spawnSync = new Proxy(spawnSync, {
+        apply(target, self, given: Parameters<typeof spawnSync>) {
+          if (given[0] !== '/bin/ps' || !given[1]?.includes('lstart=') || ++asked > silent) return Reflect.apply(target, self, given)
+          if (takes) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, takes)
+          return { pid: 1, status: 1, signal: null, stdout: '', stderr: '', output: [null, '', ''] }
+        },
+      })
+      syncBuiltinESMExports()
+      await run()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform })
+      childProcess.spawnSync = spawnSync
+      syncBuiltinESMExports()
+    }
+    return asked
+  }
+
+  test('an app of which the system says nothing at first is asked after again, and runs', async () => {
+    await withSilentPs(2, 0, async () => {
+      const given = path.join(scratch, 'given')
+      const known: (string | undefined)[] = []
+      const ended = await carryOn(
+        { argv: ['/bin/sh', '-c', `cat > "${given}"`], input: 'a click', app: 'Codex' },
+        scratch,
+        { harness: 'codex', session: 'x' },
+        { began: (_pid, since) => void known.push(since) },
+      )
+      expect([ended, known, readFileSync(given, 'utf8')]).toEqual([null, [expect.any(String)], 'a click'])
+    })
+  })
+
+  test.each([
+    ['is asked after five times at the most', 0, 5],
+    ['is not asked after again once a second has gone by', 600, 2],
+  ])('an app of which the system goes on saying nothing %s, and its start is said to have failed', async (_, takes, times) => {
+    let app = 0
+    try {
+      const asked = await withSilentPs(Number.POSITIVE_INFINITY, takes, async () => {
+        const ended = await carryOn(
+          { argv: ['/bin/sh', '-c', 'cat'], input: 'a click', app: 'Codex' },
+          scratch,
+          { harness: 'codex', session: 'x' },
+          {
+            began: (pid, since) => {
+              app = pid
+              if (since === undefined) throw new Error('which process it is could not be told')
+            },
+          },
+        )
+        expect(ended).toBe('Codex was started and could not be noted down, so it was ended before it was given anything to do')
+      })
+      expect(asked).toBe(times)
+    } finally {
+      // It is left running, as nothing tells which process it is
+      if (app)
+        try {
+          process.kill(-app, 'SIGKILL')
+        } catch {}
+    }
+  })
+
   test('the app is told the folder it is in, and not the one this program was started in', async () => {
     // OpenCode believes PWD over the folder it is started in. Left with this program's own, it
     // held the conversation in one folder, waited for it in another, and never ended.
@@ -924,6 +995,16 @@ describe('what a conversation is told after the person stopped it', () => {
 })
 
 describe('whether some Codex has a conversation open', () => {
+  /** Asked again a second later for as long as the system does not say: on a Mac that is busy, `lsof` is cut off after three seconds. */
+  const holder = (thread: string, codexHome: string, now?: number) => {
+    let held = codexHolder(thread, codexHome, now)
+    for (let tries = 0; held === null && process.platform === 'darwin' && tries < 5; tries++) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+      held = codexHolder(thread, codexHome, now, true)
+    }
+    return held
+  }
+
   test('says so by the file Codex keeps for each conversation that is being written, and only while a program has that file open', () => {
     const codexHome = path.join(scratch, 'codex-home')
     const locks = path.join(codexHome, 'thread-writer-locks')
@@ -937,7 +1018,7 @@ describe('whether some Codex has a conversation open', () => {
     writeFileSync(lock('thread-open'), '')
     const held = openSync(lock('thread-open'), 'r')
     try {
-      expect(codexHolder('thread-open', codexHome)).toBe(process.platform === 'win32' ? false : 'elsewhere')
+      expect(holder('thread-open', codexHome)).toBe(process.platform === 'win32' ? false : 'elsewhere')
     } finally {
       closeSync(held)
     }
@@ -945,12 +1026,12 @@ describe('whether some Codex has a conversation open', () => {
     // open, or who holds a lock on it, that is not taken for an open conversation. Elsewhere the
     // file is all there is to go by.
     writeFileSync(lock('thread-left'), '')
-    expect(codexHolder('thread-left', codexHome)).toBe(['linux', 'darwin', 'win32'].includes(process.platform) ? false : null)
+    expect(holder('thread-left', codexHome)).toBe(['linux', 'darwin', 'win32'].includes(process.platform) ? false : null)
     // What was found is good for a moment only: closed a moment later, it is found closed
     const t = Date.now()
     writeFileSync(lock('thread-then'), '')
     const then = openSync(lock('thread-then'), 'r')
-    expect(codexHolder('thread-then', codexHome, t)).toBe(process.platform === 'win32' ? false : 'elsewhere')
+    expect(holder('thread-then', codexHome, t)).toBe(process.platform === 'win32' ? false : 'elsewhere')
     closeSync(then)
     rmSync(lock('thread-then'))
     expect(codexHolder('thread-then', codexHome, t + 500)).toBe(process.platform === 'win32' ? false : 'elsewhere')
@@ -2595,7 +2676,10 @@ process.stdin.on('end', () => {
 const { spawn } = require('child_process')
 const how = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const keeper = spawn(how.file, how.args, { cwd: how.cwd, env: { ...how.env, IT_JOB_PARENT: how.parent ?? String(process.pid) }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
-keeper.on('exit', (code) => fs.writeFileSync(how.ended, String(code)))
+keeper.on('exit', (code) => {
+  fs.writeFileSync(how.ended + '.part', String(code))
+  fs.renameSync(how.ended + '.part', how.ended)
+})
 keeper.stdin.end(how.input)
 setInterval(() => {}, 1000)
 `
@@ -2719,7 +2803,8 @@ setInterval(() => {}, 1000)
     left.push(ran.left, ran.pid)
     // As a connector that started again does with what it finds noted: by a number that is nobody's, which is never signalled
     expect(await endTree(2_000_000_000, IN_JOB, { harness: 'pi', session: 's-1', run, told: SINCE_TOLD })).toBe('ended')
-    expect([alive(ran.pid), alive(ran.left)]).toEqual([false, false])
+    // Counted out of their job once nothing of them runs any more, their numbers answer for a moment longer
+    await until(() => !alive(ran.pid) && !alive(ran.left), 5_000)
     expect(await ending).toMatch(/^Stand-in exited with /)
     expect(await endTree(2_000_000_000, IN_JOB, { harness: 'pi', session: 's-1', run, told: SINCE_TOLD })).toBe('gone')
   }, 180_000)

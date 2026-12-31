@@ -327,6 +327,29 @@ describe('a service that is the connector alone and finds another connector hold
     expect(stand.ran).toBe(1)
   })
 
+  test('sees within about a second that the other has gone while it has waited for less than two minutes, and after that looks seldom', async () => {
+    const connector = await held()
+    vi.useFakeTimers()
+    const soon = waiting(connector)
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(soon.state.over).toBeUndefined()
+    await gone()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(soon.state.over).toBe(true)
+    expect(process.exitCode).toBe(RESTART_CODE)
+    // One that has waited for ten minutes is between two looks for minutes, and sees it at its next
+    process.exitCode = undefined
+    await hold()
+    stand.refused = new Problem('A connector is already running for this folder.', 'already_running')
+    const late = waiting(connector)
+    await vi.advanceTimersByTimeAsync(10.5 * 60_000)
+    await gone()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(late.state.over).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(late.state.over).toBe(true)
+  })
+
   test('a note of where the other listens that names a process long gone does not end the wait while the other holds the lock', async () => {
     const connector = await held()
     writeFileSync(path.join(folder, 'connector.json'), JSON.stringify({ pid: dead() }))
@@ -510,5 +533,48 @@ describe('a connector that stops because its machine is not one of It’s machin
     expect(stand.ran).toBe(1)
     stop.abort()
     expect(await ending).toBe(false)
+  })
+})
+
+// A first setup starts the service, which finds no identity of this machine yet, has the backend
+// make one, and then waits for the connector.
+describe('a service that is started before this machine has its identity', () => {
+  const before = process.env.IT_HOME
+  let folder = ''
+  afterEach(() => {
+    vi.useRealTimers()
+    stand.ran = 0
+    process.exitCode = undefined
+    if (before === undefined) delete process.env.IT_HOME
+    else process.env.IT_HOME = before
+    if (folder) rmSync(folder, { recursive: true, force: true })
+  })
+
+  test('starts the connector within a tenth of a second of the identity being there, and looks once a second where none comes for a minute', async () => {
+    const { connector } = await import('./src/serve')
+    for (const [after, within] of [
+      [250, 100],
+      [90_000, 1000],
+    ] as const) {
+      folder = mkdtempSync(path.join(os.tmpdir(), 'it-restart-first-'))
+      process.env.IT_HOME = folder
+      stand.ran = 0
+      vi.useFakeTimers()
+      const stop = new AbortController()
+      const ending = connector(
+        () => {},
+        stop.signal,
+        () => 'SIGTERM',
+      )
+      await vi.advanceTimersByTimeAsync(after)
+      expect(stand.ran).toBe(0)
+      writeFileSync(path.join(folder, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the laptop', token: 'x' }))
+      await vi.advanceTimersByTimeAsync(within)
+      expect([after, stand.ran]).toEqual([after, 1])
+      stop.abort()
+      expect(await ending).toBe(false)
+      vi.useRealTimers()
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 })

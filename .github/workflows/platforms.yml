@@ -1,10 +1,11 @@
 name: It on macOS and Windows
 
 # The whole product in a browser on the systems where the main workflow only starts the
-# program and runs its install script: a Mac of each kind, and Windows. It is the same suite
-# the main workflow runs on Linux against the standalone program, in its quick form, and then
-# the check over https that it runs after it. Beside that, on those three and on Linux, setup
-# registers It with the system's own service manager and the system keeps it running.
+# program, runs its install script and has the system keep it running: a Mac of each kind, and
+# Windows. It is the same suite the main workflow runs on Linux against the standalone program,
+# in its quick form, and then the check over https that it runs after it. Beside that, on those
+# three and on Linux, setup registers It with the system's own service manager and the system
+# keeps it running, and draws the pictures of its pages.
 #
 # Run on every push to master, every night, and by hand, and never by a pull request: a fault
 # that only a Mac or Windows shows is found within a commit of master, and one that comes from
@@ -105,6 +106,16 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      # Chromium on Windows has the system draw the port of each connection by lot, and one drawn
+      # as 65535, about one in 16,000, fails with ERR_NO_BUFFER_SPACE. So that port is left out.
+      # This can go once Playwright's Chromium has https://issues.chromium.org/issues/572515601 mended.
+      - name: Leave out the port that Chromium on Windows fails at
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          for ip in ipv4 ipv6; do
+            netsh int $ip set dynamicport tcp start=49152 num=16383 || echo "::warning::The range of ports could not be set for $ip, so a request of the browser may fail with ERR_NO_BUFFER_SPACE"
+            netsh int $ip show dynamicport tcp
+          done
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         # On Windows --with-deps would first add Media Foundation to the system, which takes three
@@ -114,6 +125,35 @@ jobs:
         with:
           name: it-programs
           path: ${{ runner.temp }}/it-programs
+      # Almost every person's Windows has Defender look into each file as it is used. GitHub's
+      # machines come with that off and with both drives left out of it, so whatever Windows does
+      # only beside that scan was never met here. Where it cannot be switched on the job fails and
+      # says so, so that it is not green for having tried less than it says.
+      - name: Defender's scan on, as on a person's Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+              $named = @((Get-MpPreference).$kind | Where-Object { $_ })
+              if ($named) { $these = @{ $kind = $named }; Remove-MpPreference @these }
+            }
+            for ($tried = 0; ; $tried++) {
+              $scan = Get-MpComputerStatus
+              $set = Get-MpPreference
+              $out = @(@($set.ExclusionPath) + @($set.ExclusionProcess) + @($set.ExclusionExtension) | Where-Object { $_ })
+              if ($scan.RealTimeProtectionEnabled -and $scan.OnAccessProtectionEnabled -and -not $out) { break }
+              if ($tried -ge 60) { throw "after a minute its scan is on: $($scan.RealTimeProtectionEnabled), it looks into files as they are used: $($scan.OnAccessProtectionEnabled), and left out of it are: $(if ($out) { $out -join ', ' } else { 'nothing' })" }
+              Start-Sleep -Seconds 1
+            }
+            Write-Host "Defender's scan is on, it looks into files as they are used, and nothing is left out of it."
+          } catch {
+            Write-Host "::error::Defender's scan could not be switched on on this machine of GitHub's, so nothing of It was tried here. This says nothing of It itself. Windows said: $("$($_.Exception.Message)" -replace '\s+', ' ')"
+            exit 1
+          }
       # Asked its version in a folder of its own: wherever CI is set, every command, this one
       # too, writes the file that turns usage reporting off into the folder It lives in, and the
       # stack starts It only in a folder that is still empty
@@ -133,7 +173,10 @@ jobs:
         id: stack
         run: |
           mkdir -p "$IT_STACK_LOGS"
-          nohup bash -c 'node e2e/stack.mjs & echo $! > "$RUNNER_TEMP/it-stack.pid"; wait $!; echo $? > "$RUNNER_TEMP/it-stack.ended"' > "$IT_STACK_LOGS/stack.log" 2>&1 &
+          # Whatever Git's bash starts on Windows has Ctrl-C switched off, and hands that on to what
+          # it starts. The backend program stops on Ctrl-C alone, so it is switched on again first
+          if [ "$RUNNER_OS" = Windows ]; then hears='powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1'; fi
+          HEARS="${hears:-}" nohup bash -c '$HEARS node e2e/stack.mjs & echo $! > "$RUNNER_TEMP/it-stack.pid"; wait $!; echo $? > "$RUNNER_TEMP/it-stack.ended"' > "$IT_STACK_LOGS/stack.log" 2>&1 &
           node e2e/ready.mjs 300
       - name: The whole product, in a browser
         run: node e2e/run.mjs --quick
@@ -149,6 +192,7 @@ jobs:
         env:
           # `cancelled` where a newer push ended the job, or its own time limit did
           JOB: ${{ job.status }}
+          CAME_UP: ${{ steps.stack.outcome }}
         run: |
           # Windows ends the stack together with a job that is cut off, and nothing writes down how
           # it ended. That says nothing of whether It stops when it is asked to
@@ -168,6 +212,11 @@ jobs:
           echo "set-aside=yes" >> "$GITHUB_OUTPUT"
           ended="$(cat it-stack.ended)"
           echo "the stack ended with $ended"
+          # Where It had never come up, its stopping says nothing: why it did not is in the step that starts it
+          if [ "$ended" != 0 ] && [ "${CAME_UP:-success}" != success ]; then
+            echo "::error::The stack ended with $ended, and It had not come up before that. The step that starts It says why"
+            exit 1
+          fi
           [ "$ended" = 0 ] || { echo "::error::The stack ended with $ended: It did not stop when it was asked to, or the stack had stopped by itself"; exit 1; }
       # Nothing of what was written is shown or kept unless it is first found to hold no
       # credential, as in the main workflow: what a run prints here can be read by whoever
@@ -240,6 +289,16 @@ jobs:
         with:
           name: it-programs
           path: ${{ runner.temp }}/it-programs
+      # Chromium on Windows has the system draw the port of each connection by lot, and one drawn
+      # as 65535, about one in 16,000, fails with ERR_NO_BUFFER_SPACE. So that port is left out.
+      # This can go once Playwright's Chromium has https://issues.chromium.org/issues/572515601 mended.
+      - name: Leave out the port that Chromium on Windows fails at
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          for ip in ipv4 ipv6; do
+            netsh int $ip set dynamicport tcp start=49152 num=16383 || echo "::warning::The range of ports could not be set for $ip, so a request of the browser may fail with ERR_NO_BUFFER_SPACE"
+            netsh int $ip show dynamicport tcp
+          done
       # This browser shows the grid, and draws what the service has nothing to draw with.
       - name: Prepare a browser to check the pictures
         run: |
@@ -247,6 +306,35 @@ jobs:
           npx playwright install chromium --only-shell
           echo "IT_E2E_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = macOS ]; then npx playwright install webkit; fi
+      # Almost every person's Windows has Defender look into each file as it is used. GitHub's
+      # machines come with that off and with both drives left out of it, so whatever Windows does
+      # only beside that scan was never met here. Where it cannot be switched on the job fails and
+      # says so, so that it is not green for having tried less than it says.
+      - name: Defender's scan on, as on a person's Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+              $named = @((Get-MpPreference).$kind | Where-Object { $_ })
+              if ($named) { $these = @{ $kind = $named }; Remove-MpPreference @these }
+            }
+            for ($tried = 0; ; $tried++) {
+              $scan = Get-MpComputerStatus
+              $set = Get-MpPreference
+              $out = @(@($set.ExclusionPath) + @($set.ExclusionProcess) + @($set.ExclusionExtension) | Where-Object { $_ })
+              if ($scan.RealTimeProtectionEnabled -and $scan.OnAccessProtectionEnabled -and -not $out) { break }
+              if ($tried -ge 60) { throw "after a minute its scan is on: $($scan.RealTimeProtectionEnabled), it looks into files as they are used: $($scan.OnAccessProtectionEnabled), and left out of it are: $(if ($out) { $out -join ', ' } else { 'nothing' })" }
+              Start-Sleep -Seconds 1
+            }
+            Write-Host "Defender's scan is on, it looks into files as they are used, and nothing is left out of it."
+          } catch {
+            Write-Host "::error::Defender's scan could not be switched on on this machine of GitHub's, so nothing of It was tried here. This says nothing of It itself. Windows said: $("$($_.Exception.Message)" -replace '\s+', ' ')"
+            exit 1
+          }
       - name: Set It up as a person does, and have the system keep it
         env:
           PROGRAM: ${{ matrix.program }}
@@ -254,12 +342,27 @@ jobs:
           chmod +x "$RUNNER_TEMP/it-programs/$PROGRAM"
           IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
 
-      # The unit tests run on one kind of Mac. What WebKit lets a page do is its version's, so it is tried on both
+      # What WebKit lets a page do is its version's, so it is tried on each kind of Mac. The unit
+      # tests of the main workflow try it on macos-latest
       - name: Try every way out of a Mac's own WebKit
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.os != 'macos-latest'
         run: |
           npm run -s generate
           npx vitest run packages/cli/offline.test.ts -t "own WebKit"
+
+      # Ubuntu's own AppArmor profile keeps the browser from making its sandbox inside bubblewrap, so
+      # the unit tests draw without it. Many a Linux has no such profile, and there it holds the browser.
+      - name: Draw pages inside bubblewrap, as on a Linux that lets it hold the browser
+        if: runner.os == 'Linux'
+        run: |
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' | sudo apparmor_parser -r
+          npm run -s generate
+          npx vitest run packages/cli/offline.test.ts -t "is not so here|a page drawn on this machine|the service drawing pictures" --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/drawn.log"
+          # The tests are picked by their titles, and vitest ends well where a title matches none
+          for tests in "a page drawn on this machine" "the service drawing pictures"; do
+            grep -q "✓.*$tests" "$RUNNER_TEMP/drawn.log" || { echo "::error::No test of \"$tests\" passed, so its pages were not drawn"; exit 1; }
+          done
+          if grep -q 'drawn without bubblewrap here' "$RUNNER_TEMP/drawn.log"; then echo "::error::The pages were drawn without bubblewrap"; exit 1; fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: ${{ !cancelled() }}

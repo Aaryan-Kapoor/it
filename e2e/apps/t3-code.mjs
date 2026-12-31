@@ -33,16 +33,20 @@
 // T3 Code begins a run of the thread for that message on that same conversation, and It records
 // the click as handed over by a queue, which is how the backend records T3 Code's way. With It's
 // add-on then turned off by Claude Code's own command, a second click must still reach the thread,
-// which is what It's documentation promises. What `arrives` says in that case is reported and not
-// held to, since it says otherwise today. At the end each click must be in that thread once, the
-// thread beside it must have none, and nothing the run started may be left running.
+// which is what It's documentation promises, and `it status` must say so. At the end each click must
+// be in that thread once, the thread beside it must have none, and nothing the run started may be
+// left running.
 //
 // The turn T3 Code starts for each message fails, since Claude Code has no account here; that is
 // expected, and what is checked is that T3 Code took the message for the right thread. On Windows
 // It finds T3 Code's command by the version T3 Code noted, where T3 Code's launcher keeps it, as
 // it does on a machine where T3 Code was installed from npm; the command T3 Code's desktop app
-// keeps in T3 Code's folder is not covered. A whole loop with the real Claude Code inside T3 Code
-// and a stand-in model is not attempted here.
+// keeps in T3 Code's folder is not covered.
+//
+// Last, outside Windows, T3 Code is started again as it is for a person who ran `it setup`: the
+// Claude Code it runs has It's add-on, and a stand-in for its model on this machine, reached with a
+// made-up key. A turn in a new thread makes a page, and a press on it must come back through the
+// add-on as a turn of that thread's conversation, which changes the page. No Codex thread is tried.
 //
 //   node e2e/apps/t3-code.mjs --version <version | latest | nightly>   installs that T3 Code from npm
 //
@@ -55,9 +59,10 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { COMMAND, sleep } from '../lib.mjs'
+import { COMMAND, modelsInMenu, sleep } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { launch, pairAsOwner } from '../site.mjs'
+import { runs, standInModel, words } from './claude-code/model.mjs'
 import { itsOwnT3 } from './t3-code/its-own.mjs'
 import { otherProtocol } from './t3-code/other-protocol.mjs'
 import { slowSteps, timedUp } from './windows.mjs'
@@ -149,7 +154,9 @@ const common = {
   // Claude Code fetches no newer Claude Code, and asks the internet for nothing it can do without
   DISABLE_AUTOUPDATER: '1',
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-  ...Object.fromEntries(['CI'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
+  // Where GitHub's Windows runners keep PowerShell's list of which module has which command. It names
+  // no one's own folder, and without it PowerShell reads every module each time It asks it something
+  ...Object.fromEntries(['CI', 'PSModuleAnalysisCachePath'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
 }
 // The real Claude Code, as npm installs it into the run's folder: the folder of the commands npm
 // makes for it, and its own program
@@ -290,6 +297,7 @@ let server = null
 let serve = null
 let browser = null
 let other = null
+let standIn = null
 
 /**
  * Stops one program the run started, and waits for it: asked first, and ended where it does not
@@ -321,9 +329,9 @@ const alive = (pid) => {
  * The processes running a program that lives in a folder, each with that program: only programs
  * this run installed live in its folders (T3 Code's own program, the real Claude Code, It's backend
  * program), so a process is known to be the run's own by its program and nothing else. On Linux
- * the system names each process's program; on Windows PowerShell is asked, with the folder handed
- * to it in its surroundings and not written into what it runs. Null where that could not be asked,
- * and an empty list on a system where neither is so.
+ * the system names each process's program; on a Mac `ps` does; on Windows PowerShell is asked, with
+ * the folder handed to it in its surroundings and not written into what it runs. Null where that
+ * could not be asked.
  */
 function runningFrom(folder) {
   // Windows takes a folder's name in either case
@@ -350,7 +358,17 @@ function runningFrom(folder) {
       return null
     }
   }
-  if (process.platform !== 'linux') return []
+  if (process.platform !== 'linux') {
+    try {
+      return execFileSync('/bin/ps', ['-axww', '-o', 'pid=,comm='], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => /^\s*(\d+)\s+(.+)$/.exec(line))
+        .filter((m) => m && Number(m[1]) !== process.pid && existsSync(m[2]) && within(realpathSync(m[2])))
+        .map((m) => Number(m[1]))
+    } catch {
+      return null
+    }
+  }
   const found = []
   for (const name of readdirSync('/proc')) {
     const pid = Number(name)
@@ -383,10 +401,18 @@ function cleanUp() {
   cleaning ??= (async () => {
     await browser?.close().catch(() => {})
     await other?.close().catch(() => {})
+    await standIn?.close()
     let stillUp = false
     if (serve && serve.exitCode === null && serve.signalCode === null) {
       stillUp = !(await stopProgram(serve, 90_000, { it: true }))
       check('It stops when it is asked to', !stillUp, stillUp ? `It (process ${serve.pid}) is still running on ${itHome}` : '')
+      // On Windows It's database stops on Ctrl-C alone, and is ended by force where it does not hear it
+      if (windows) {
+        const forced = readFileSync(path.join(logs, 'serve.log'), 'utf8').match(
+          /^.* backend: (?:did not stop when asked|could not be asked to stop|may not have been asked to stop)\b.*$/gm,
+        )
+        check('and its database stopped by Ctrl-C each time, and was not ended by force', !forced, forced?.join('\n'))
+      }
     }
     // T3 Code's launcher passes the signal on to T3 Code's own program, which is waited for too
     const program = noted()?.pid
@@ -460,6 +486,97 @@ const conversationIn = (args) => {
   return null
 }
 
+/**
+ * T3 Code as a person has it who ran `it setup`: It's add-on is on in the Claude Code that T3 Code
+ * runs, whose model is the stand-in. A turn in a thread makes a page, and a press on it is handed
+ * over by the add-on, as a turn that changes the page. Gives back a second look, for a while later:
+ * that the press came once, and not by the add-on and by the thread both.
+ */
+async function wholeTurn({ page, site, startT3, model }) {
+  const slug = 't3-whole-turn'
+  const clicks = []
+  // T3 Code may put words of its own around a message, so each is looked for within what was said
+  standIn = await standInModel((turn) => {
+    if (turn.results.length) return words('Done.')
+    if (turn.text.includes('[It]')) {
+      clicks.push(turn)
+      return runs(`it patch ${slug} '{"pressed":"yes"}'`, 'Marking the page as pressed.')
+    }
+    if (turn.text.includes('Make a page to press'))
+      // A real model takes seconds to answer, in which the add-on puts `it` on the conversation's PATH
+      return {
+        ...runs(
+          `it create "A page to press" --id ${slug} --state '{"pressed":"no"}' --html '<b id="seen" data-it-bind="pressed">no</b><button id="go" onclick="It.action(&quot;press&quot;)">Press</button>'`,
+          'Making the page.',
+        ),
+        after: 5000,
+      }
+    return words('Nothing to do.')
+  })
+  const enabled = await ran(claudeProgram, ['plugin', 'enable', 'it-bridge@it'], { env: itEnv, ms: 60_000 })
+  const before = noted()?.pid
+  await stopProgram(server, 30_000)
+  await untilTrue(async () => !alive(before), 30_000)
+  // With CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC some versions of Claude Code never run the add-on's clock
+  const { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _, ...rest } = t3Env
+  const up = await startT3({
+    ...rest,
+    DISABLE_TELEMETRY: '1',
+    DISABLE_ERROR_REPORTING: '1',
+    ...Object.fromEntries(['CLAUDE_CONFIG_DIR', 'IT_HOME', 'IT_PORT', 'IT_HARNESSES', 'IT_TELEMETRY_URL'].map((k) => [k, itEnv[k]])),
+    ANTHROPIC_BASE_URL: standIn.url,
+    ANTHROPIC_API_KEY: 'made-up-key',
+  })
+  if (!check('T3 Code starts again, with It’s add-on on in the Claude Code it runs', enabled.code === 0 && up, { enabled, up })) return
+  const { threadId } = await t3Json([
+    'thread',
+    'start',
+    '--provider',
+    'claudeAgent',
+    '--model',
+    model,
+    '--title',
+    'It run, whole',
+    work,
+    'Make a page to press.',
+  ])
+  const made = await untilTrue(() => it(['read', slug]), 90_000, 1000)
+  const session = made?.session
+  const asked = () => ({ turns: standIn.turns.map((t) => t.text.slice(0, 200)), faults: standIn.faults })
+  if (
+    !check('a turn in a thread runs `it create`, and the page belongs to a Claude Code conversation', session?.harness === 'claude-code', { made, ...asked() })
+  )
+    return
+  // It hears the add-on in the thread before the press, which would otherwise go by the thread
+  const inThread = { IT_HARNESS: 'claude-code', IT_SESSION: session.id, T3CODE_THREAD_ID: threadId }
+  const heard = await untilTrue(async () => {
+    const { arrives } = await it(['status'], { extra: inThread })
+    return arrives?.via === 'addon' && arrives
+  }, 60_000)
+  check('and It says that what the person does arrives there through the add-on', heard?.byItself === true, heard)
+  await page.goto(`${site}/p/${slug}`)
+  const frame = page.frameLocator('.mount iframe')
+  await frame.locator('#go').waitFor({ timeout: 30_000 })
+  await frame.locator('#go').click()
+  const changed = await untilTrue(async () => (await it(['state', slug])).state?.pressed === 'yes', 60_000)
+  const pressed = (await it(['read', slug])).recentActions?.[0]
+  check('a press on the page becomes a turn of the conversation, which changes the page', changed && clicks.length === 1, { pressed, ...asked() })
+  check('and It records that the add-on handed it over', pressed?.delivery === 'handed_off' && pressed.route === 'addon', pressed)
+  check(
+    'in the same conversation: the turn that made the page comes before it',
+    clicks[0]?.session === session.id && JSON.stringify(clicks[0].messages).includes('Make a page to press'),
+    { said: clicks[0]?.text, session: clicks[0]?.session, made: session.id },
+  )
+  return async () => {
+    const { messages } = await t3Json(['thread', 'show', threadId, '--messages', '50'])
+    check(
+      'the press came to that conversation once, by the add-on, and T3 Code’s thread was given no message of It’s for it',
+      clicks.length === 1 && messages?.some((m) => m.text.includes('Make a page to press')) && !messages.some((m) => m.text.includes('[It]')),
+      { clicks: clicks.map((c) => c.text.slice(-120)), messages: messages?.map((m) => `${m.role}: ${m.text.slice(0, 80)}`) },
+    )
+  }
+}
+
 try {
   // ---------- T3 Code, from its package ----------
   const want = asked === 'latest' || asked === 'nightly' ? npm(['view', `t3@${asked}`, 'version'], top).trim() : asked
@@ -497,19 +614,23 @@ try {
   )
 
   // ---------- T3 Code's server, in the run's own folder ----------
-  ownT3(t3Env)
-  server = spawn(process.execPath, [launcher, 'serve', '--base-dir', t3Home, '--port', String(t3Port), '--host', '127.0.0.1', '--no-browser', work], {
-    cwd: work,
-    env: t3Env,
-    detached: !windows,
-    stdio: ['ignore', openSync(path.join(logs, 't3.log'), 'w'), openSync(path.join(logs, 't3.log'), 'a')],
-  })
-  const up = await untilTrue(async () => {
-    const n = noted()
-    if (!n || !alive(n.pid)) return null
-    const answer = await fetch(`${n.origin}/api/orchestration/shell`, { signal: AbortSignal.timeout(2000) })
-    return answer.status === 401 || answer.status === 403 ? n : null
-  }, 120_000)
+  /** Starts T3 Code's server with these surroundings, and waits for the note it keeps and for its answer. */
+  const startT3 = (env) => {
+    ownT3(env)
+    server = spawn(process.execPath, [launcher, 'serve', '--base-dir', t3Home, '--port', String(t3Port), '--host', '127.0.0.1', '--no-browser', work], {
+      cwd: work,
+      env,
+      detached: !windows,
+      stdio: ['ignore', openSync(path.join(logs, 't3.log'), 'a'), openSync(path.join(logs, 't3.log'), 'a')],
+    })
+    return untilTrue(async () => {
+      const n = noted()
+      if (!n || !alive(n.pid)) return null
+      const answer = await fetch(`${n.origin}/api/orchestration/shell`, { signal: AbortSignal.timeout(2000) })
+      return answer.status === 401 || answer.status === 403 ? n : null
+    }, 120_000)
+  }
+  const up = await startT3(t3Env)
   if (
     !check('T3 Code’s server starts, notes where it is in its own folder, and answers there', up, readFileSync(path.join(logs, 't3.log'), 'utf8').slice(-1500))
   )
@@ -786,6 +907,10 @@ try {
   browser = opened.browser
   await pairAsOwner(opened.page, { home: itHome, run: (_home, args) => it(args) })
   const site = new URL(opened.page.url()).origin
+  // As a thread of T3 Code, Claude Code is offered the models T3 Code itself names for it
+  const theirs = (names) => names.filter((n) => /^(Opus|Sonnet|Haiku|Fable) \d/.test(n)).length >= 3
+  const listed = await modelsInMenu(opened.page, 'Claude Code', theirs, { thread: true })
+  check('the composer lists T3 Code’s own names for the models of a thread of Claude Code', theirs(listed.names) && listed.said === '', listed)
   await opened.page.goto(`${site}/p/${slug}`)
   const frame = opened.page.frameLocator('.mount iframe')
   await frame.locator('#go').waitFor({ timeout: 30_000 })
@@ -849,7 +974,11 @@ try {
   if (!check('It stops when it is asked to, and starts again', stopped && (await startIt()), readFileSync(path.join(logs, 'serve.log'), 'utf8').slice(-1500)))
     throw new Error('It did not start again')
   const offArrives = (await it(['status'], { extra: inThread })).arrives
-  note(`with It’s add-on turned off, \`arrives\` for the conversation the thread holds says ${JSON.stringify(offArrives)}`)
+  check(
+    'with It’s add-on turned off, `it status` still says that what the person does arrives by itself, through the thread',
+    offArrives?.byItself === true && offArrives.via === 't3',
+    offArrives,
+  )
   const before2 = (await t3Json(['thread', 'show', thread, '--messages', '50'])).messages?.filter((m) => m.text.startsWith('[It]')).length ?? 0
   await frame.locator('#go').click()
   const second = await untilTrue(async () => {
@@ -862,6 +991,9 @@ try {
     second && !second.text.endsWith(`[action ${actionId}]`),
     second ?? `nothing more in the thread a minute after the click; the connector said: ${connectorLog().slice(-800)}`,
   )
+  // ---------- A whole turn, with It's add-on in the thread ----------
+  const stillOnce = windows ? undefined : await wholeTurn({ page: opened.page, site, startT3, model })
+
   // What reached the thread, a while after the last click was handed over: each click once, there,
   // and nothing in the thread beside it
   await sleep(5000)
@@ -877,10 +1009,7 @@ try {
       new Set(delivered.map((m) => m.text)).size === 2,
     { delivered: delivered.map((m) => m.text.slice(-60)), beside: besideShown.messages?.map((m) => m.text.slice(0, 60)) },
   )
-  if (second && offArrives?.byItself !== true)
-    note(
-      '`arrives` says the click does not arrive by itself while it does: it asks for the add-on (`route.connected`) where the connector asks only that the app is chosen (`throughT3`)',
-    )
+  await stillOnce?.()
 } catch (err) {
   check(`the run went to its end (${err.message})`, false)
 } finally {

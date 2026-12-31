@@ -6,7 +6,7 @@
 // nothing. Where bubblewrap runs but takes from what it runs the means to make a sandbox of its
 // own, as Ubuntu's AppArmor does from 25.04, the browser refuses to run without its own, and is
 // run without bubblewrap. Elsewhere only what needs no browser is run.
-import { spawn, spawnSync } from 'node:child_process'
+import { ChildProcess, spawn, spawnSync } from 'node:child_process'
 import dgram from 'node:dgram'
 import { lookup } from 'node:dns/promises'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,7 +17,8 @@ import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
+import { hearAsAdmin } from './src/serve/backend'
 import {
   answers,
   browserArgs,
@@ -29,12 +30,14 @@ import {
   launch,
   NoSandbox,
   OutOfTime,
+  type PageToDraw,
   removeFolder,
   sandboxArgs,
   startOffline,
   sweepProfiles,
   WallsDown,
   whyNotStarted,
+  withoutFolders,
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
 import { stepOf } from './src/serve/windows-pictures'
@@ -340,6 +343,21 @@ describe('what is not there to draw with', () => {
     expect(lines).toEqual(why === 'turned_off' ? [] : ['pictures: not drawn on this machine (no_browser)'])
   })
 
+  test('a backend that no connection may be opened to by this Node is said to be one that cannot be heard, and nothing is thrown', () => {
+    const before = { NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY, HTTP_PROXY: process.env.HTTP_PROXY }
+    Object.assign(process.env, { NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://127.0.0.1:9' })
+    const refused = vi.fn()
+    try {
+      const stop = hearAsAdmin({ api: 'http://127.0.0.1:9', adminKey: 'none' }, 'pictures:_offlineChanged', () => {}, refused)
+      expect(refused).toHaveBeenCalledTimes(1)
+      stop()
+    } finally {
+      for (const [name, was] of Object.entries(before))
+        if (was === undefined) delete process.env[name]
+        else process.env[name] = was
+    }
+  })
+
   /** A file that is no program: there, and not to be run. */
   const notAProgram = () => {
     const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'not-a-program')
@@ -520,6 +538,395 @@ describe('what is not there to draw with', () => {
   }, 30_000)
 })
 
+/** A PNG one point high, RGB, with its filter byte. */
+function pngOf(points: number[][]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const out = Buffer.alloc(12 + data.length)
+    out.writeUInt32BE(data.length, 0)
+    out.write(type, 4, 'ascii')
+    data.copy(out, 8)
+    return out
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(points.length, 0)
+  head.writeUInt32BE(1, 4)
+  head.set([8, 2, 0, 0, 0], 8)
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(Buffer.from([0, ...points.flat()]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+describe('the pages the service is told of as they change', () => {
+  /**
+   * The service by a pretended clock, with a pretended browser in which `blank` shows nothing, and a
+   * backend that has pages, gives those that lack a picture two at a look, and tells of each that
+   * changes, unless it is one that `tells` of none, as an earlier It's.
+   */
+  const serve = ({ tells = true, blank = '', library = [] as string[], fails = [] as number[], slow = 0 } = {}) => {
+    vi.useFakeTimers()
+    const pages = new Map<string, { version: number; revision: number; has: string }>()
+    const notes = new Map<string, { artifactId: string; at: number; version: number }>()
+    const asked: string[] = []
+    const drawn: { id: string; at: number }[] = []
+    let told: ((answer: unknown) => void) | null = null
+    let refused: () => void = () => {}
+    let answers = true
+    let last = 0
+    let now = ''
+    const began = performance.now()
+    const at = () => Math.round((performance.now() - began) / 100) / 10
+    const of = (id: string) => {
+      if (!pages.has(id)) pages.set(id, { version: 1, revision: 0, has: '' })
+      return pages.get(id)!
+    }
+    for (const id of library) of(id)
+    const lacks = ([, p]: [string, { version: number; revision: number; has: string }]) => p.has !== `${p.version}:${p.revision}`
+    const give = (id: string) => ({ artifactId: id, version: of(id).version, revision: of(id).revision, prefix: `${id}/`, state: '{}' })
+    const tell = () => told?.([...notes.values()].reverse())
+    const note = (id: string, version: number) => {
+      const before = notes.get(id)
+      if (before && (version === 0 || before.version === version)) return
+      notes.delete(id)
+      notes.set(id, { artifactId: id, at: ++last, version })
+      tell()
+    }
+    // One point of a colour, and a hundred of another
+    const twoColours = pngOf([[0, 0, 0], ...Array.from({ length: 100 }, () => [255, 255, 255])])
+    const open = {
+      wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+      show: async () => {},
+      glance: async () => (now === blank ? Buffer.alloc(0) : twoColours),
+      shoot: async () => Buffer.alloc(9),
+      close: async () => {},
+    }
+    const browser = Object.assign(Object.create(WebKit.prototype), {
+      end: async () => {},
+      open: async (page: PageToDraw) => {
+        await open.wait(slow)
+        // It has come to rest, and says so, as a page does
+        page.heard?.(false)
+        return open
+      },
+    }) as WebKit
+    const starts = vi.spyOn(WebKit, 'start').mockImplementation(async () => {
+      if (fails.includes(starts.mock.calls.length)) throw new Error('browser did not start')
+      return browser
+    })
+    const offline = startOffline({
+      read: async (prefix, file) => {
+        if (file === 'index.html') {
+          now = prefix.slice(0, -1)
+          drawn.push({ id: now, at: at() })
+        }
+        return new TextEncoder().encode('<h1>Words</h1>')
+      },
+      ask: async (name, args) => {
+        if (name === 'pictures:_keepOffline') {
+          const p = of(args.artifactId as string)
+          p.has = `${args.version}:${args.revision}`
+          return { kept: true, late: lacks(['', p]) }
+        }
+        if (name !== 'pictures:_offlineTake' && name !== 'pictures:_offlineWanted') return null
+        asked.push(name.slice('pictures:_offline'.length))
+        if (!answers) throw new Error('the backend is away')
+        if (name === 'pictures:_offlineTake') {
+          for (const id of args.artifactIds as string[]) notes.delete(id)
+          tell()
+          return { wanted: (args.artifactIds as string[]).filter((id) => lacks([id, of(id)])).map(give) }
+        }
+        const from = Number(args.cursor ?? 0)
+        const skip = args.skip as string[]
+        const wanted = [...pages]
+          .slice(from, from + 2)
+          .filter(lacks)
+          .map(([id]) => give(id))
+          .filter((w) => !skip.includes(`${w.artifactId}:${w.version}:${w.revision}`))
+        return { wanted, cursor: from + 2 < pages.size ? String(from + 2) : null }
+      },
+      hear: (name, hears, refuses) => {
+        expect(name).toBe('pictures:_offlineChanged')
+        refused = refuses
+        if (tells) told = hears
+        tell()
+        return () => {
+          told = null
+        }
+      },
+      say: () => {},
+      renderer: { browser: OSASCRIPT },
+    })
+    return {
+      asked,
+      drawn,
+      starts: () => starts.mock.calls.length,
+      times: (id: string) => drawn.filter((d) => d.id === id).length,
+      looks: () => asked.filter((a) => a === 'Wanted').length,
+      at,
+      lacking: () => [...pages].filter(lacks).map(([id]) => id),
+      publish(id: string) {
+        const p = pages.get(id)
+        if (p) p.version += 1
+        note(id, of(id).version)
+      },
+      change(id: string, quietly = false) {
+        of(id).revision += 1
+        if (!quietly) note(id, 0)
+      },
+      /** Its picture goes, as that of a page taken back to a version it was at before. */
+      takeBack(id: string) {
+        of(id).has = ''
+        note(id, of(id).version)
+      },
+      refuse: () => refused(),
+      answers: (does: boolean) => {
+        answers = does
+      },
+      deaf(is: boolean, hears = told) {
+        const before = told
+        told = is ? null : hears
+        tell()
+        return before!
+      },
+      pass: (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000),
+      async over() {
+        const ended = offline.stop()
+        await vi.advanceTimersByTimeAsync(60_000)
+        await ended
+        starts.mockRestore()
+        vi.useRealTimers()
+      },
+    }
+  }
+  type Served = ReturnType<typeof serve>
+  /** The same done to a service that is told and to one that is told of nothing. */
+  const both = async <T>(with_: Parameters<typeof serve>[0], run: (s: Served) => Promise<T>): Promise<{ told: T; not: T }> => {
+    const out: T[] = []
+    for (const tells of [true, false]) {
+      const s = serve({ ...with_, tells })
+      try {
+        out.push(await run(s))
+      } finally {
+        await s.over()
+      }
+    }
+    return { told: out[0]!, not: out[1]! }
+  }
+
+  test('are drawn at once, and every page is looked through only every five minutes while nothing waits', async () => {
+    const s = serve({ library: ['one', 'two', 'three'] })
+    try {
+      await s.pass(60)
+      expect(s.lacking()).toEqual([])
+      const looks = s.looks()
+      await s.pass(120)
+      expect(s.looks()).toBe(looks)
+      const at = s.at()
+      s.publish('new')
+      await s.pass(20)
+      s.publish('one')
+      await s.pass(60)
+      expect(s.drawn.slice(3).map((d) => d.id)).toEqual(['new', 'one'])
+      expect(s.drawn[3]!.at - at).toBeLessThan(0.5)
+      expect(s.looks()).toBe(looks)
+      // One it is not told of is found all the same, a few minutes later
+      s.change('two', true)
+      await s.pass(330)
+      expect(s.lacking()).toEqual([])
+    } finally {
+      await s.over()
+    }
+  })
+
+  test('are drawn as they are once an agent sets something in what it has just published, no later than where it is not told', async () => {
+    const waited = (after: number) => async (s: Served) => {
+      const waits: number[] = []
+      for (let n = 0; n < 12; n++) {
+        await s.pass(80 + n * 2.7)
+        const at = s.at()
+        s.publish(`page ${n}`)
+        await s.pass(after)
+        s.change(`page ${n}`)
+        while (s.lacking().length > 0) await s.pass(1)
+        waits.push(s.at() - at)
+      }
+      return { median: waits.sort((a, b) => a - b)[6]!, most: waits.at(-1)!, times: s.drawn.length / 12 }
+    }
+    for (const after of [1, 3, 8]) {
+      const { told, not } = await both({}, waited(after))
+      expect(told.median).toBeLessThanOrEqual(not.median)
+      expect(told.most).toBeLessThanOrEqual(not.most)
+      expect(told.times).toBeLessThanOrEqual(2)
+    }
+  }, 30_000)
+
+  test.each([5, 20, 50])(
+    'and keep changing, every %d seconds, are drawn no more often than where it is not told, and no more browsers are started',
+    async (every) => {
+      const { told, not } = await both({}, async (s) => {
+        for (let passed = 0; passed < 3600; passed += every) {
+          s.change('busy')
+          await s.pass(every)
+        }
+        return { times: s.times('busy'), starts: s.starts() }
+      })
+      // As often as not, give or take where in the half minute the first change fell
+      expect(told.times).toBeLessThanOrEqual(not.times * 1.05 + 1)
+      expect(told.starts).toBeLessThanOrEqual(not.starts * 1.05 + 1)
+    },
+    30_000,
+  )
+
+  test('are drawn at once as they are published also beside pages that keep it drawing at each look', async () => {
+    const s = serve()
+    try {
+      const waits: number[] = []
+      for (let n = 1; n <= 240; n++) {
+        s.change(`live ${n % 4}`)
+        if (n % 24 === 0) {
+          const at = s.at()
+          s.publish(`new ${n}`)
+          await s.pass(10)
+          waits.push((s.drawn.find((d) => d.id === `new ${n}`)?.at ?? Number.POSITIVE_INFINITY) - at)
+        } else await s.pass(10)
+      }
+      // One that comes as another is drawn waits for that
+      expect(waits.filter((wait) => wait < 6)).toHaveLength(10)
+    } finally {
+      await s.over()
+    }
+  }, 30_000)
+
+  test('and are worked in now and then, for a short while, are drawn no more often than where it is not told', async () => {
+    const { told, not } = await both({}, async (s) => {
+      for (let hour = 0; hour < 12; hour++) {
+        for (let n = 0; n < 5; n++) {
+          s.change('worked in')
+          await s.pass(5)
+        }
+        await s.pass(600 - 25 + hour * 1.3)
+        expect(s.lacking()).toEqual([])
+      }
+      return s.times('worked in')
+    })
+    expect(told).toBeLessThanOrEqual(not * 1.1)
+  }, 30_000)
+
+  test('and are published faster than they are drawn keep to their pace, and it does not draw without an end', async () => {
+    const { told, not } = await both({ slow: 4000 }, async (s) => {
+      for (let n = 0; n < 180; n++) {
+        for (const id of ['a', 'b', 'c']) s.publish(id)
+        await s.pass(10)
+      }
+      return s.drawn.length
+    })
+    expect(told).toBeLessThanOrEqual(not * 1.1)
+  }, 30_000)
+
+  test('and show nothing have no more browsers started for them', async () => {
+    const { told, not } = await both({ blank: 'blank' }, async (s) => {
+      for (let passed = 0; passed < 1800; passed += 10) {
+        s.change('blank')
+        await s.pass(10)
+      }
+      return { times: s.times('blank'), starts: s.starts() }
+    })
+    expect(told.starts).toBeLessThanOrEqual(not.starts * 1.1)
+    expect(told.times).toBeLessThanOrEqual(not.times)
+  }, 30_000)
+
+  test('share a browser where many are published in a row', async () => {
+    const { told, not } = await both({}, async (s) => {
+      await s.pass(60)
+      for (let n = 0; n < 30; n++) {
+        s.publish(`page ${n}`)
+        await s.pass(10)
+      }
+      await s.pass(60)
+      expect(s.lacking()).toEqual([])
+      return s.starts()
+    })
+    // A turn begins sooner where it waited for something, so that one or two more fit in: not one for each of the thirty
+    expect(told).toBeLessThanOrEqual(not + 2)
+  }, 30_000)
+
+  test('keep no other page waiting that a look has yet to come to', async () => {
+    const s = serve({ library: Array.from({ length: 40 }, (_, n) => `page ${n}`) })
+    try {
+      for (let passed = 0; passed < 600 && s.lacking().some((id) => id.startsWith('page')); passed += 3) {
+        for (const id of ['a', 'b', 'c', 'd', 'e']) s.change(id)
+        await s.pass(3)
+      }
+      expect(s.lacking().filter((id) => id.startsWith('page'))).toEqual([])
+    } finally {
+      await s.over()
+    }
+  }, 30_000)
+
+  test('are none of them forgotten for minutes where a browser does not start midway', async () => {
+    // The first draws forty pages and is ended, and the next does not start
+    const s = serve({ library: Array.from({ length: 60 }, (_, n) => `page ${n}`), fails: [2] })
+    try {
+      await s.pass(240)
+      expect(s.starts()).toBeGreaterThan(2)
+      expect(s.lacking()).toEqual([])
+    } finally {
+      await s.over()
+    }
+  }, 30_000)
+
+  test('are looked for as ever where no answer comes, where it hears nothing for a while, and where the backend is an earlier It’s', async () => {
+    const s = serve({ library: ['one', 'two'] })
+    try {
+      await s.pass(60)
+      // Asked for by name, and not answered: the look goes on every half a minute, and finds it
+      s.answers(false)
+      s.publish('one')
+      await s.pass(20)
+      expect(s.asked.at(-1)).toBe('Take')
+      const asked = s.asked.length
+      await s.pass(20)
+      // Not over and over
+      expect(s.asked.length).toBeLessThanOrEqual(asked + 1)
+      s.answers(true)
+      await s.pass(70)
+      expect(s.lacking()).toEqual([])
+      // Told of nothing for a while, and then of what changed meanwhile
+      await s.pass(60)
+      const hears = s.deaf(true)
+      s.change('two')
+      await s.pass(20)
+      expect(s.lacking()).toEqual(['two'])
+      s.deaf(false, hears)
+      await s.pass(40)
+      expect(s.lacking()).toEqual([])
+      // Of nothing any more
+      s.refuse()
+      const looks = s.looks()
+      await s.pass(200)
+      expect(s.looks()).toBeGreaterThan(looks + 4)
+    } finally {
+      await s.over()
+    }
+  })
+
+  test('are drawn again also where that version and state of them was tried before, as one taken back to an earlier version is', async () => {
+    const s = serve()
+    try {
+      s.publish('one')
+      await s.pass(400)
+      expect(s.times('one')).toBe(1)
+      s.takeBack('one')
+      await s.pass(10)
+      expect([s.times('one'), s.lacking()]).toEqual([2, []])
+    } finally {
+      await s.over()
+    }
+  })
+})
+
 /** The standalone program runs under Bun, so where Bun is on this machine a browser is started and ended under it too. */
 const bun = (process.env.PATH ?? '')
   .split(path.delimiter)
@@ -692,6 +1099,10 @@ describe('a browser that refuses to run without its own sandbox', () => {
       expect(lines.filter((l) => l.includes('did not start'))).toEqual([`pictures: browser did not start: ${CHROME_NO_SANDBOX} (tried again in 1 min)`])
       expect(asked).toEqual(['pictures:_offlineDraws true', 'pictures:_offlineWanted', 'pictures:_offlineDraws false'])
       expect(thrown).toEqual([])
+      // A folder that is named there is not written down
+      const names = saying(`bwrap: execvp /home/ana maria/none here/chrome: No such file or directory\n`, 1)
+      const said = (await serve({ bwrap: names, browser: names })).lines.filter((l) => l.includes('did not start'))
+      expect(said).toEqual(['pictures: browser did not start: bwrap: execvp chrome: No such file or directory (tried again in 1 min)'])
     },
     30_000,
   )
@@ -736,6 +1147,12 @@ const program = (script: string) => {
   return at
 }
 
+/**
+ * How long a wall that does not stand is given here before the browser is refused, for a test that is about the refusal.
+ * The service's own time for it is held by the test of a service that leaves its pages to a grid. No less than this, as a
+ * browser may be asked again only after three seconds.
+ */
+const REFUSED = { seen: 5000 }
 describe('the walls of a browser, tried each time it starts', () => {
   test.runIf(using).each([
     ['WebRTC offers an address of this machine', '--webrtc-ip-handling-policy=default', /WebRTC offered an address/],
@@ -744,7 +1161,7 @@ describe('the walls of a browser, tried each time it starts', () => {
   ])(
     'refuse it where %s, whatever it was told',
     async (_, told, why) => {
-      const refusing = launch({ browser: using!.browser }, [told])
+      const refusing = launch({ browser: using!.browser }, [told], undefined, undefined, REFUSED)
       await expect(refusing).rejects.toBeInstanceOf(WallsDown)
       await expect(refusing).rejects.toThrow(why)
     },
@@ -773,16 +1190,23 @@ describe('the walls of a browser, tried each time it starts', () => {
     'refuse it though WebRTC, having offered an address, says nothing for a while, as on a busy machine',
     async () => {
       let asked = 0
-      const refusing = launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], (begun) => {
-        const send = begun.send.bind(begun)
-        // The third time it is asked, it is never set going, and so has nothing to say
-        begun.send = (method, params, session) =>
-          method === 'Runtime.evaluate' && ++asked === 3
-            ? send(method, { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', '') }, session)
-            : send(method, params, session)
-      })
+      const refusing = launch(
+        { browser: using!.browser },
+        ['--webrtc-ip-handling-policy=default'],
+        (begun) => {
+          const send = begun.send.bind(begun)
+          // The second time it is asked, it is never set going, and so has nothing to say
+          begun.send = (method, params, session) =>
+            method === 'Runtime.evaluate' && ++asked === 2
+              ? send(method, { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', '') }, session)
+              : send(method, params, session)
+        },
+        undefined,
+        // Time for it to be asked again once it has said nothing for three seconds, on a busy machine too
+        { seen: 8000 },
+      )
       await expect(refusing).rejects.toBeInstanceOf(WallsDown)
-      expect(asked).toBeGreaterThan(3)
+      expect(asked).toBeGreaterThan(2)
     },
     60_000,
   )
@@ -808,12 +1232,59 @@ describe('the walls of a browser, tried each time it starts', () => {
         .spyOn(os, 'networkInterfaces')
         .mockReturnValue({ net: [{ family: 'IPv4', internal: false, address: '192.0.2.7' } as os.NetworkInterfaceInfo] })
       try {
-        await expect(launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], late(1, 4000))).rejects.toThrow(/WebRTC offered an address/)
+        await expect(launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], late(1, 4000), undefined, { seen: 5000 })).rejects.toThrow(
+          /WebRTC offered an address/,
+        )
         // One that never says is not used either, though nothing was seen of it: it may be tried again when the machine is less busy
-        await expect(launch({ browser: using!.browser }, [], late(Number.POSITIVE_INFINITY, 60_000))).rejects.toBeInstanceOf(OutOfTime)
+        const never = launch({ browser: using!.browser }, [], late(Number.POSITIVE_INFINITY, 60_000), undefined, { seen: 2000, most: 8000 })
+        await expect(never).rejects.toBeInstanceOf(OutOfTime)
+        await expect(never).rejects.toThrow('its walls could not be tried in time (webrtc)')
       } finally {
         has.mockRestore()
       }
+    },
+    90_000,
+  )
+
+  test.runIf(using)(
+    'let one through that is sound and says so only after the time one has that was seen to offer an address, which is refused by then',
+    async () => {
+      const began = performance.now()
+      let slow = 0
+      const sound = launch(
+        { browser: using!.browser },
+        [],
+        (begun) => {
+          const send = begun.send.bind(begun)
+          let asked = 0
+          begun.send = async (method, params, session) => {
+            if (method === 'Runtime.evaluate' && ++asked === 1) await new Promise((resolve) => setTimeout(resolve, 4000))
+            return send(method, params, session)
+          }
+        },
+        undefined,
+        { slow: () => void slow++, seen: 2000 },
+      )
+      let came = 0
+      const leaks = launch(
+        { browser: using!.browser },
+        ['--webrtc-ip-handling-policy=default'],
+        (begun) => {
+          const send = begun.send.bind(begun)
+          begun.send = async (method, params, session) => {
+            const said = await send(method, params, session)
+            if (method === 'Runtime.evaluate') came ||= performance.now()
+            return said
+          }
+        },
+        undefined,
+        { seen: 2000 },
+      )
+      await expect(leaks).rejects.toBeInstanceOf(WallsDown)
+      // Counted from when its answer first came: long before the time is up that one has of which nothing was seen
+      expect(performance.now() - came).toBeLessThan(20_000)
+      await (await sound).end()
+      expect([performance.now() - began > 4000, slow]).toEqual([true, 1])
     },
     90_000,
   )
@@ -849,9 +1320,93 @@ describe('the walls of a browser, tried each time it starts', () => {
     async () => {
       // It answers the first thing it is asked, and nothing after
       const mute = program(`head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null`)
-      await expect(launch({ browser: mute })).rejects.toThrow(/its walls could not be tried in time/)
+      const began = performance.now()
+      await expect(launch({ browser: mute }, [], undefined, undefined, { seen: 1000, most: 3000 })).rejects.toThrow(
+        'its walls could not be tried in time (page)',
+      )
+      expect(performance.now() - began).toBeGreaterThan(2900)
     },
     60_000,
+  )
+
+  test.runIf(scripts)(
+    'leave its pages to a grid as soon as they were not tried in time three times, though each time is long, and the browser is started as often as before',
+    async () => {
+      const told = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'asked')
+      // As above, and says so in a file once it has been asked what it does not answer
+      const mute = program(
+        `head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nhead -c 60 <&3 >/dev/null\necho >> '${told}'\nexec cat <&3 >/dev/null`,
+      )
+      const asked = () => (existsSync(told) ? readFileSync(told, 'utf8').length : 0)
+      const real = setTimeout
+      const turn = () => new Promise((resolve) => real(resolve, 20))
+      /** Whether the program that was started last has been told to end. */
+      let ending = false
+      const { kill } = ChildProcess.prototype
+      const killed = vi.spyOn(ChildProcess.prototype, 'kill').mockImplementation(function (this: ChildProcess, signal) {
+        ending = true
+        return kill.call(this, signal)
+      })
+      vi.useFakeTimers()
+      const from = Date.now()
+      const starts: number[] = []
+      const lines: string[] = []
+      const ends: number[] = []
+      let grid = 0
+      let starting = 0
+      const offline = startOffline({
+        read: async () => {
+          starting++
+          return new TextEncoder().encode('<h1>Words</h1>')
+        },
+        ask: async (name, args) => {
+          if (name === 'pictures:_offlineDraws' && args.draws === false) grid ||= Date.now() - from
+          return name === 'pictures:_offlineWanted'
+            ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+            : null
+        },
+        say: (line) => {
+          lines.push(line)
+          if (line.includes('tried again')) ends.push(Date.now() - from)
+        },
+        renderer: { browser: mute },
+        every: 1000,
+      })
+      try {
+        while (!grid && Date.now() - from < 600_000) {
+          await vi.advanceTimersByTimeAsync(1000)
+          await turn()
+          // While the program itself ends, however long the machine takes over that, the clock goes no faster than a real one
+          while (ending && ends.length < starts.length) {
+            await vi.advanceTimersByTimeAsync(20)
+            await turn()
+          }
+          // And it stands still while the program comes up
+          if (starting > starts.length) {
+            ending = false
+            starts.push(Date.now() - from)
+            for (let waited = 0; asked() < starts.length && waited < 1000; waited++) await turn()
+          }
+        }
+        // As with fifteen seconds for each: the first try, then a minute after those, then two minutes after those, and fifteen seconds into the third it is said
+        expect(starts).toHaveLength(3)
+        expect(starts[1]! - starts[0]!).toBeLessThanOrEqual(80_000)
+        expect(starts[2]! - starts[1]!).toBeLessThanOrEqual(140_000)
+        expect(grid - starts[2]!).toBeLessThanOrEqual(20_000)
+        // And these are the real times: a minute for one of which nothing was seen, and a quarter of one before that is said
+        expect(grid - starts[2]!).toBeGreaterThanOrEqual(14_000)
+        for (const n of [0, 1]) expect([n, Math.round((ends[n]! - starts[n]!) / 5000)]).toEqual([n, 12])
+        expect(lines.filter((line) => line.includes('tried again'))).toEqual([
+          'pictures: its walls could not be tried in time (page) (tried again in 1 min)',
+          'pictures: its walls could not be tried in time (page) (tried again in 2 min)',
+        ])
+      } finally {
+        vi.useRealTimers()
+        await offline.stop()
+        killed.mockRestore()
+      }
+    },
+    90_000,
   )
 
   test.runIf(scripts && using)(
@@ -942,7 +1497,7 @@ describe('a page in a browser an organisation manages', () => {
     const chrome = managed({ WebRtcIPHandling: 'default_public_interface_only' })
     if (!chrome) return skip('no Chrome here that can be managed for a test')
     try {
-      await expect(launch({ browser: chrome.browser })).rejects.toThrow(/WebRTC sent something/)
+      await expect(launch({ browser: chrome.browser }, [], undefined, undefined, REFUSED)).rejects.toThrow(/WebRTC sent something/)
     } finally {
       chrome.undo()
     }
@@ -1135,6 +1690,72 @@ describe('a browser that does not come up in time', () => {
       '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Access is denied_x000D__x000A_</S><S S="Error">At line:14 char:1_x000D__x000A_</S></Objs>'
     expect(whyNotStarted(up + xml, mark)).toEqual({ line: 'Access is denied', sandbox: false })
     expect(whyNotStarted(`${up}${started}${xml}\r\nNo room`, mark)).toEqual({ line: 'No room', sandbox: false })
+  })
+})
+
+describe('what is written down of a browser that did not start', () => {
+  // As the loader, bubblewrap, Chrome, Node and PowerShell wrote them, but for whose home it is
+  const HOME = '/home/ana maria'
+  const NONE = 'cannot open shared object file: No such file or directory'
+  const CHROME = '[1225/175734.163020:ERROR:chrome/app/chrome_main_delegate.cc:1226] Remote debugging pipe file descriptors are not open.'
+  const xml = (...lines: string[]) =>
+    `#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">${lines.map((l) => `<S S="Error">${l}_x000D__x000A_</S>`).join('')}</Objs>`
+  afterEach(() => vi.restoreAllMocks())
+
+  test.each([
+    [`${HOME}/.cache/my chrome/chrome: error while loading shared libraries: ${HOME}/.cache/my chrome/libpics.so: ${NONE}`, `libpics.so: ${NONE}`],
+    [
+      `/opt/google/chrome/chrome: error while loading shared libraries: libnss3.so: ${NONE}`,
+      `chrome: error while loading shared libraries: libnss3.so: ${NONE}`,
+    ],
+    [`bwrap: Can't find source path ${HOME}/none here: No such file or directory`, "bwrap: Can't find source path none here: No such file or directory"],
+    [`bwrap: execvp ${HOME}: No such file or directory`, 'bwrap: execvp ~: No such file or directory'],
+    ['bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted', 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted'],
+    [CHROME, CHROME],
+    [CHROME_NO_SANDBOX, CHROME_NO_SANDBOX],
+    [
+      `${CHROME_NO_SANDBOX} You need to make sure that ${HOME}/a b/chrome-sandbox is owned by root`,
+      `${CHROME_NO_SANDBOX} You need to make sure that chrome-sandbox is owned by root`,
+    ],
+    ['[1:1:FATAL:profile.cc:1] No room in file:///home/ana%20maria', '[1:1:FATAL:profile.cc:1] No room in ~'],
+    [`spawn ${HOME}/none here/chrome ENOENT`, 'spawn chrome ENOENT'],
+    ['No room for ANA MARIA, and none for banana', 'No room for ~, and none for banana'],
+    ['', ''],
+  ])('names a file by its last name, and no folder: %s', (said, written) => {
+    vi.spyOn(os, 'homedir').mockReturnValue(HOME)
+    expect(withoutFolders(said)).toBe(written)
+  })
+
+  test('is so of PowerShell’s words too, which it breaks at a width, within a path as well', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue('C:\\Users\\Ana Maria')
+    const broken = xml(
+      'Exception calling "ReadAllText" with "1" argument(s): "Could not find a part of the path \'C:\\Users\\Ana ',
+      'Maria\\AppData\\Local\\My Pictures Of Things\\Application\\not here\\chrome.exe\'."',
+      'At line:2 char:1',
+      "+ [IO.File]::ReadAllText('C:\\Users\\Ana Maria\\AppData\\Local\\My Pictures  ...",
+    )
+    const { line } = whyNotStarted(broken, 'mark')
+    expect(line).toContain("'C:\\Users\\Ana Maria\\AppData")
+    expect(withoutFolders(line)).toBe('Exception calling "ReadAllText" with "1" argument(s): "Could not find a part of the path \'chrome.exe\'."')
+    const whole = xml(
+      'Exception calling "Start" with "1" argument(s): "The specified executable is not a valid application for this OS ',
+      'platform."',
+      'In Zeile:18 Zeichen:1',
+      '+ $browser = [Diagnostics.Process]::Start($start)',
+    )
+    expect(withoutFolders(whyNotStarted(whole, 'mark').line)).toBe(
+      'Exception calling "Start" with "1" argument(s): "The specified executable is not a valid application for this OS platform."',
+    )
+    expect(withoutFolders("Cannot find path 'C:\\Users\\Ana Maria' or C:\\Program Files (x86)\\Google\\chrome.exe")).toBe("Cannot find path 'chrome.exe")
+    expect(withoutFolders("Cannot find path 'C:\\Users\\Ana Maria'")).toBe("Cannot find path '~'")
+  })
+
+  test('is 300 characters at most, cut only once no folder is left, and keeps what is said of root', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue('/root')
+    expect(withoutFolders('Running as root without --no-sandbox is not supported')).toBe('Running as root without --no-sandbox is not supported')
+    expect(withoutFolders(`No ${'x'.repeat(280)} /home/ana/my own folder/${'y'.repeat(400)}`)).toBe(`No ${'x'.repeat(280)} ${'y'.repeat(16)}`)
+    vi.spyOn(os, 'homedir').mockReturnValue('/')
+    expect(withoutFolders('No room')).toBe('No room')
   })
 })
 
@@ -1477,6 +2098,93 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     expect(near(below, [0, 200, 255])).toBe(true)
   }, 60_000)
 
+  // As on a slow computer, where a movement begins only well after the page has loaded: held up as it loads, and just after
+  // it has, by when the page has been looked at once
+  describe('on a slow computer', () => {
+    const page = (whole: number, held: number, after: boolean, heading: boolean) => ({
+      read: filesOf({
+        'index.html': `<!doctype html><style>@keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
+          body { margin: 0; font: 60px sans-serif } h1 { margin: 0; height: 100px } #it { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up ${whole - 0.8}s 0.8s forwards }</style>
+          <body>${heading ? '<h1>Heading</h1>' : ''}<div id="it">Words</div><script>const hold = () => { const from = performance.now(); while (performance.now() - from < ${held}); }
+          addEventListener('load', () => ${after ? 'setTimeout(hold)' : 'hold()'})</script>`,
+      }),
+      version: 1,
+      revision: 0,
+      state: {},
+    })
+    const name =
+      'what takes $whole s to come in is at rest in the picture though it began late (held up $held ms, after the load: $after, with a heading: $heading)'
+    const atRest = async ({ whole, held, after, heading }: { whole: number; held: number; after: boolean; heading: boolean }) => {
+      const came = await draw(browser, page(whole, held, after, heading))
+      expect(came).toHaveProperty('picture')
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    }
+    test.each([
+      { whole: 2, held: 1200, after: false, heading: true },
+      { whole: 2.8, held: 200, after: false, heading: true },
+      { whole: 2.8, held: 1200, after: false, heading: true },
+      { whole: 2.8, held: 900, after: true, heading: false },
+      { whole: 2, held: 900, after: true, heading: true },
+    ])(name, atRest, 60_000)
+  })
+
+  test.each([
+    ['is not laid out anew, which it could notice, where nothing comes in', '', [0, 0, 255]],
+    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 2.8s forwards', [0, 200, 255]],
+  ] as const)(
+    '%s',
+    async (_, moves, colour) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0; background: rgb(0, 0, 255) }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); ${moves} }</style><body><p></p>
+            <script>let other = false
+              addEventListener('resize', () => { if (innerHeight !== 800) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [size, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(size).toEqual([800, 500])
+      expect(near(below, [...colour])).toBe(true)
+    },
+    60_000,
+  )
+
+  test.each([
+    ['at once', 'again()'],
+    ['a moment later', 'clearTimeout(soon); soon = setTimeout(again, 600)'],
+  ])(
+    'is drawn with what it clears and draws again %s when its window changes size, beside what fades in',
+    async (_, then) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 } canvas { display: block }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 2.8s forwards }</style><body><p></p><canvas></canvas>
+            <script>const on = document.querySelector('canvas'); let soon
+              const again = (colour = 'rgb(0, 200, 255)') => { const to = on.getContext('2d'); to.fillStyle = colour; to.fillRect(0, 0, on.width, on.height) }
+              const clear = () => { on.width = innerWidth; on.height = innerHeight }
+              clear(); again('rgb(90, 90, 90)'); addEventListener('resize', () => { clear(); ${then} })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below, top] = await colours(
+        (came as { picture: Buffer }).picture,
+        [
+          [700, 400],
+          [700, 15],
+        ],
+        browser,
+      )
+      expect([near(below, [0, 200, 255]), near(top, [250, 120, 0])]).toEqual([true, true])
+    },
+    60_000,
+  )
+
   // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
   // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
   test.each([
@@ -1534,6 +2242,8 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
           `${spin}<h1>Ready</h1><p>Words</p><canvas></canvas><script>(function on() { requestAnimationFrame(on) })(); setInterval(() => {}, 100)</script>`,
         ),
       ).toBeLessThan(4)
+      // One that keeps from being said how it is waits for that no longer than a page that is still blank
+      expect(await waited('<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'"><h1>Ready</h1><p>And words</p>')).toBeLessThan(12)
       const began = Date.now()
       expect(
         await waited("<h1 id=n>0</h1><p>And words</p><script>setInterval(() => { document.getElementById('n').textContent = Date.now() }, 50)</script>"),
@@ -1569,27 +2279,7 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
   }, 60_000)
 
   test('a page of one colour shows nothing, and one with anything on it shows it', () => {
-    // A PNG of 2 by 1 points, RGB, with its filter bytes: one of one colour and one of two
-    const png = (a: number[], b: number[]) => {
-      const raw = Buffer.from([0, ...a, ...b])
-      const chunk = (type: string, data: Buffer) => {
-        const out = Buffer.alloc(12 + data.length)
-        out.writeUInt32BE(data.length, 0)
-        out.write(type, 4, 'ascii')
-        data.copy(out, 8)
-        return out
-      }
-      const head = Buffer.alloc(13)
-      head.writeUInt32BE(2, 0)
-      head.writeUInt32BE(1, 4)
-      head.set([8, 2, 0, 0, 0], 8)
-      return Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        chunk('IHDR', head),
-        chunk('IDAT', deflateSync(raw)),
-        chunk('IEND', Buffer.alloc(0)),
-      ])
-    }
+    const png = (...points: number[][]) => pngOf(points)
     expect(differing(png([10, 10, 10], [12, 10, 10]))).toBe(0)
     expect(differing(png([10, 10, 10], [200, 10, 10]))).toBe(1)
     expect(differing(Buffer.from('no picture'))).toBe(0)

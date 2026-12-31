@@ -66,8 +66,8 @@ const state = { revision: 3, whole: true, state: '{"n":1}', kept: [] as [string,
 let changed: Record<string, unknown> | null = null
 vi.mock('convex/react', () => ({
   useConvex: () => client,
-  useQuery: (_fn: unknown, args: { since?: number }) =>
-    args.since === undefined ? state : changed && args.since < (changed.revision as number) ? changed : { revision: args.since },
+  useQuery: (_fn: unknown, args: { since?: number } | 'skip') =>
+    args === 'skip' ? undefined : args.since === undefined ? state : changed && args.since < (changed.revision as number) ? changed : { revision: args.since },
 }))
 
 // Where pages are shown from: the name the site itself was reached by, on the port after its own
@@ -439,6 +439,38 @@ describe('where a page is shown', () => {
     expect(host.querySelector('iframe')?.getAttribute('src')).toBe(`${PAGES}/open/ticket-for-mount-2`)
     // The new showing begins as any does, opening, with nothing said yet of where pages come from
     expect(host.textContent).toBe('Opening…')
+  })
+
+  test('a frame in which something other than the page has loaded is asked for again about a second later with nothing said, and where that comes to nothing too it is said', async () => {
+    const { didNotLoad, HELLO_MS } = await import('./mount')
+    await renderHeld()
+    const passed = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    /** What loads where the page's connection was lost is the browser's error page, which says no hello. */
+    const loads = () => act(async () => void host.querySelector('iframe')!.dispatchEvent(new Event('load')))
+    const hello = () =>
+      act(async () => {
+        const source = host.querySelector('iframe')!.contentWindow
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', doc: 'doc-1' }, origin: 'null', source }))
+        await vi.advanceTimersByTimeAsync(20)
+      })
+    const frame = () => host.querySelector('iframe')?.getAttribute('src') ?? null
+    await loads()
+    await passed(HELLO_MS - 1)
+    expect(asked('mounts:create').length).toBe(1)
+    await passed(21)
+    expect([frame(), host.textContent]).toEqual([`${PAGES}/open/ticket-for-mount-2`, 'Opening…'])
+    await loads()
+    await passed(HELLO_MS)
+    expect([frame(), host.querySelector('.mount-why')?.textContent]).toEqual([null, didNotLoad()])
+    // From there it is tried again as it always was
+    await passed(5020)
+    expect(frame()).toBe(`${PAGES}/open/ticket-for-mount-3`)
+    // A page whose load the site hears of before its hello is a page
+    await loads()
+    await passed(HELLO_MS - 50)
+    await hello()
+    await passed(HELLO_MS)
+    expect([frame(), host.textContent, asked('mounts:create').length]).toEqual([`${PAGES}/open/ticket-for-mount-3`, '', 3])
   })
 })
 
@@ -1554,6 +1586,19 @@ describe('players and maps the site hosts over a page', () => {
         await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
         return page.send(page.ports().at(-1)!, { ...action(id), again: true }, 200)
       },
+      /**
+       * The same, for a test that has more to do before it is answered: gives back at once what the
+       * document is told, which grows as it is. Waited for beside other steps, `sentAgain` would end in
+       * the middle of one of them on a slow computer, and React would draw nothing for the tests after it.
+       */
+      sendsAgain: async () => {
+        await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
+        const heard: any[] = []
+        const port = page.ports().at(-1)!
+        port.onmessage = (said) => heard.push(said.data)
+        port.postMessage({ ...action(id), again: true })
+        return heard
+      },
     }
   }
 
@@ -1580,11 +1625,11 @@ describe('players and maps the site hosts over a page', () => {
     try {
       await held.gone()
       // Sent again while It's answer is still on its way: it waits on it, so the page is there to be told
-      const answered = held.sentAgain()
+      const heard = await held.sendsAgain()
       await act(() => pause(50))
       submitBusy = true
       held.answer()
-      const heard = await answered
+      await arrived(() => heard.some((m) => m.type === 'it:result'))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({ requestId: 'r-trans-0001', ok: false, error: 'It is busy. Try again in a moment.' })
       // Lost again, and sent again: what became of it is not known here, and it is not said to be refused
       await held.gone()
@@ -1657,7 +1702,7 @@ describe('players and maps the site hosts over a page', () => {
           },
         },
       })
-      const answered = held.sentAgain()
+      const heard = await held.sendsAgain()
       await act(() => pause(100))
       // Eight days on, the other tab lets go
       await act(async () => {
@@ -1665,7 +1710,7 @@ describe('players and maps the site hosts over a page', () => {
         await pause()
       })
       letGo()
-      const heard = await answered
+      await arrived(() => heard.some((m) => m.type === 'it:result'))
       await act(() => pause(100))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({
         requestId: 'r-fate-0001',
@@ -1738,8 +1783,9 @@ describe('players and maps the site hosts over a page', () => {
 
   test('a document of It’s that answers keeps its players and its channel, and a click reaches its player once the answer has come and it has been still for a moment', async () => {
     const page = await show()
-    // The asking takes seconds: the site's clock is held, and moved on by the test
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // The asking takes seconds: the site's clock is held, and moved on by the test, with what the
+    // browser draws meanwhile, by which a shield counts how long its player has been there
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
     const port = page.ports()[0]!
     await page.send(port, { type: 'it:embed', id: 'e1', url: 'https://www.youtube.com/embed/a' })

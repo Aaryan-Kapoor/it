@@ -1,4 +1,4 @@
-import { ADDONS } from './addons.generated'
+import { BUILDS } from './carried.generated'
 
 export interface AddonRuntime {
   state: 'active' | 'inactive' | 'unverified' | 'incompatible'
@@ -87,7 +87,7 @@ export class AddonRuntimes {
   }
 
   hear(harness: string, instance: unknown, value: unknown, now = performance.now()): AddonRuntime | undefined {
-    if (!ADDONS[harness] || typeof instance !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(instance)) return undefined
+    if (!BUILDS[harness] || typeof instance !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(instance)) return undefined
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
     const v = value as { version?: unknown; api?: unknown; delivery?: unknown; idle?: unknown; missing?: unknown; since?: unknown }
     if (typeof v.version !== 'string' || !/^[a-zA-Z0-9._-]{1,40}$/.test(v.version)) return undefined
@@ -112,7 +112,7 @@ export class AddonRuntimes {
     // delivery API, or an app that lacks what the add-on needs to hand a click over. An add-on of
     // an earlier build that speaks this API works as one of this build does, and is said to be
     // earlier so that the person knows a restart of the app loads the build It installed.
-    const outdated = v.version !== ADDONS[harness]!.build
+    const outdated = v.version !== BUILDS[harness]
     const runtime: AddonRuntime =
       v.api !== ADDON_API
         ? {

@@ -29,12 +29,14 @@ import {
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { createInflateRaw } from 'node:zlib'
 import { STORAGE } from '@it/protocol'
-import { ConvexHttpClient } from 'convex/browser'
+import { ConvexClient, ConvexHttpClient } from 'convex/browser'
+import { anyApi, type FunctionReference } from 'convex/server'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
-import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { ask, awaited, backendAt, beside, direct, directWebSocket, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import { startedAt } from '../win32'
 import {
   backendFolder,
@@ -177,6 +179,15 @@ const programWithin = (): number => {
   // A whole number of milliseconds, whatever was asked for: a limit that is not one is refused where it is set
   return Math.round((Number.isFinite(asked) && asked >= 1 && asked <= 24 * 60 ? asked : 20) * 60_000)
 }
+/**
+ * The code of what kept a connection from being made or from going on, such as `ECONNRESET`: it
+ * is on the error itself in Bun, and on the error's cause in Node. Only what is shaped like a
+ * code is given. An error's own words are not, since they may hold an address.
+ */
+function codeIn(err: unknown): string | undefined {
+  const codes = [(err as { code?: unknown } | null)?.code, (err as { cause?: { code?: unknown } } | null)?.cause?.code]
+  return codes.find((code): code is string => typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{2,40}$/.test(code))
+}
 export async function fetchProgram(
   from: { url: string; sha256: string; plain?: boolean },
   file: string,
@@ -193,13 +204,16 @@ export async function fetchProgram(
   const limit = AbortSignal.timeout(within)
   const asked = signal
   signal = asked ? AbortSignal.any([asked, limit]) : limit
-  const unreachable = () =>
+  /** `status` is what was answered in place of the program. Where nothing was, `code` says what became of the connection, if that is known. */
+  const unreachable = ({ status, code }: { status?: number; code?: string }) =>
     new Problem(
-      'The backend program could not be fetched.',
+      `The backend program could not be fetched${status ? `: the answer was HTTP ${status}` : code ? ` (${code})` : ''}.`,
       'offline',
       elsewhere
         ? 'It is fetched from the place IT_BACKEND_RELEASES names. Check that the release is there, laid out as the program’s own releases are, then try again.'
-        : 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online, then try again.',
+        : status
+          ? 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. This machine did get an answer, from GitHub or from a proxy on the way to it, so try again in a few minutes.'
+          : 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online and that its network lets it reach GitHub, then try again.',
     )
   const pieces: Uint8Array[] = []
   const hash = createHash('sha256')
@@ -215,7 +229,7 @@ export async function fetchProgram(
         if ((err as NodeJS.ErrnoException)?.code !== 'EMSGSIZE') throw err
         return null
       })
-      if (answer && answer.status !== 200) throw unreachable()
+      if (answer && answer.status !== 200) throw unreachable({ status: answer.status })
       // An answer longer than any archive is not read to its end, and is not the archive
       size = answer ? answer.body.length : ARCHIVE_MOST + 1
       if (answer) {
@@ -224,7 +238,7 @@ export async function fetchProgram(
       }
     } else {
       const answer = await fetch(from.url, { redirect: 'follow', signal })
-      if (!answer.ok || !answer.body) throw unreachable()
+      if (!answer.ok || !answer.body) throw unreachable({ status: answer.status })
       const length = Number(answer.headers.get('content-length'))
       const of = Number.isInteger(length) && length > 0 ? length : undefined
       for await (const piece of answer.body as unknown as AsyncIterable<Uint8Array>) {
@@ -243,7 +257,7 @@ export async function fetchProgram(
         'offline',
         'It is about 60 MB. Check that this machine is online, then try again. Where the connection is working and is only too slow for that, give it longer by setting IT_BACKEND_FETCH_MINUTES, as in `IT_BACKEND_FETCH_MINUTES=90 it setup`.',
       )
-    throw err instanceof Problem ? err : unreachable()
+    throw err instanceof Problem ? err : unreachable({ code: codeIn(err) })
   }
   if (size > ARCHIVE_MOST || hash.digest('hex') !== from.sha256)
     throw new Problem(
@@ -256,7 +270,20 @@ export async function fetchProgram(
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const part = `${file}.${process.pid}.part`
   try {
-    await unpack(pieces, path.basename(file), part)
+    const name = path.basename(file)
+    try {
+      await unpack(pieces, name, part, RuntimeInflate)
+    } catch (err) {
+      // A disk that would not take the program takes it no better a second time. The system's own
+      // reason goes up, also where it would not have the file made at all: that may be over in a
+      // moment, and a service that is told so tries again by itself
+      if (err instanceof Problem || (err as NodeJS.ErrnoException | null)?.syscall === 'open') throw err
+      // Where the runtime's own zlib does not give the program, the archive's reader inflates it
+      // itself: slower, and with nothing of the runtime in it
+      await unpack(pieces, name, part, UnzipInflate).catch((again) => {
+        throw again instanceof Problem ? again : new Problem('The archive of the backend program could not be unpacked.', 'backend_program')
+      })
+    }
     // The program is the person's alone, to run as well as to read, whatever the file was made as
     chmodSync(part, 0o700)
     renameSync(part, file)
@@ -265,43 +292,119 @@ export async function fetchProgram(
   }
 }
 
+/** How long the runtime's zlib may give nothing before the archive's reader does its work instead. */
+const INFLATE_QUIET_MS = 20_000
+/**
+ * Inflates a file of an archive with the zlib of the runtime this program runs on, for the reader
+ * of the archive, which otherwise does it in JavaScript. For a file as large as the backend
+ * program that takes a fraction of the time, and goes on beside whatever else this program does.
+ *
+ * It ends well only where it gave as many bytes as the archive says the file has, where the
+ * archive says so before the file. One that falls silent ends as a failure does.
+ */
+class RuntimeInflate {
+  static readonly compression = 8
+  /** Set by the archive's reader before it hands over the first piece. */
+  ondata!: import('fflate').AsyncFlateStreamHandler
+  private readonly inflate = createInflateRaw({ chunkSize: 256 * 1024 })
+  private readonly quiet: NodeJS.Timeout
+  constructor(_name: string, _packed?: number, whole?: number) {
+    let given = 0
+    const end = (err: Error | null) => {
+      clearTimeout(this.quiet)
+      this.ondata(err as import('fflate').FlateError | null, new Uint8Array(), true)
+    }
+    this.quiet = setTimeout(() => end(new Error('nothing came of the inflating')), INFLATE_QUIET_MS)
+    this.inflate.on('data', (piece: Uint8Array<ArrayBuffer>) => {
+      given += piece.length
+      this.ondata(null, piece, false)
+      this.quiet.refresh()
+    })
+    this.inflate.on('error', end)
+    this.inflate.on('end', () => end(whole !== undefined && given !== whole ? new Error('the file is not as long as its archive says') : null))
+  }
+  push(piece: Uint8Array, last: boolean): void {
+    if (last) this.inflate.end(piece)
+    else this.inflate.write(piece)
+  }
+  terminate(): void {
+    clearTimeout(this.quiet)
+    this.inflate.destroy()
+  }
+}
+
+/** What is said where the disk would not take the program, by the system's code for why. */
+function notTaken(err: unknown): Problem {
+  const said = (err as NodeJS.ErrnoException | null)?.code
+  const code = typeof said === 'string' && /^E[A-Z0-9_]{2,30}$/.test(said) ? said : undefined
+  if (code === 'ENOSPC' || code === 'EDQUOT')
+    return new Problem('There is no room on this disk for the backend program.', code, 'It takes about 200 MB. Make room for it, then try again.')
+  return new Problem(`The backend program could not be written to the disk${code ? ` (${code})` : ''}.`, code ?? 'backend_program')
+}
+
 /**
  * Writes one file of an archive to `to`, a piece at a time, so that the program is never held
  * in memory whole beside its archive, and has every byte of it on the disk before it is done.
+ * `inflate` is what inflates it. A file that could not be written is said to be that, as a
+ * `Problem`. Anything else that goes wrong is the archive's or the inflating's.
  */
-async function unpack(archive: Uint8Array[], name: string, to: string): Promise<void> {
+async function unpack(archive: Uint8Array[], name: string, to: string, inflate: import('fflate').UnzipDecoderConstructor): Promise<void> {
   const out = openSync(to, 'w', 0o700)
-  let found = false
-  let failed = false
+  let stop = () => {}
   try {
-    const unzip = new Unzip((entry) => {
-      if (entry.name !== name) return
-      found = true
-      entry.ondata = (err, piece) => {
-        if (err) failed = true
-        else writeAll(out, piece)
+    await new Promise<void>((resolve, reject) => {
+      // Nothing is written once this is over, whatever is still on its way from the inflating:
+      // the file is closed by then, and its number may be another's
+      let over = false
+      const end = (err?: unknown) => {
+        if (over) return
+        over = true
+        if (err === undefined) resolve()
+        else reject(err)
       }
-      entry.start()
+      let found = false
+      const unzip = new Unzip((entry) => {
+        if (entry.name !== name) return
+        found = true
+        stop = () => entry.terminate()
+        entry.ondata = (err, piece, last) => {
+          if (over) return
+          if (err) return end(err)
+          try {
+            writeAll(out, piece)
+          } catch (failed) {
+            return end(notTaken(failed))
+          }
+          if (last) end()
+        }
+        entry.start()
+      })
+      unzip.register(inflate)
+      unzip.register(UnzipPassThrough)
+      const read = async () => {
+        // The archive is given over a megabyte at a time, however large the pieces it arrived in,
+        // and between one and the next whatever else this program is doing gets its turn
+        const step = 1024 * 1024
+        for (let n = 0; n < archive.length; n++) {
+          const piece = archive[n]!
+          for (let at = 0; at < piece.length && !over; at += step) {
+            unzip.push(piece.subarray(at, at + step), n === archive.length - 1 && at + step >= piece.length)
+            await new Promise((next) => setImmediate(next))
+          }
+        }
+        if (!found) throw new Error('the archive does not hold the program')
+      }
+      read().catch(end)
     })
-    unzip.register(UnzipInflate)
-    unzip.register(UnzipPassThrough)
-    // The archive is given over a megabyte at a time, however large the pieces it arrived in,
-    // and between one and the next whatever else this program is doing gets its turn
-    const step = 1024 * 1024
-    for (let n = 0; n < archive.length; n++) {
-      const piece = archive[n]!
-      for (let at = 0; at < piece.length; at += step) {
-        unzip.push(piece.subarray(at, at + step), n === archive.length - 1 && at + step >= piece.length)
-        await new Promise((resolve) => setImmediate(resolve))
-      }
+    try {
+      fsyncSync(out)
+    } catch (err) {
+      throw notTaken(err)
     }
-    fsyncSync(out)
-  } catch {
-    failed = true
   } finally {
+    stop()
     closeSync(out)
   }
-  if (failed || !found) throw new Problem('The archive of the backend program could not be unpacked.', 'backend_program')
 }
 
 /** Where the backend program is, having fetched and checked it first if it is not on this machine yet. */
@@ -565,13 +668,13 @@ function see(file: string): Seen | undefined {
  * given its name, so it is never seen half written. Whether it was made.
  */
 function make(file: string, lock: Lock): boolean {
-  const whole = `${file}.${lock.holder}.tmp`
+  const whole = beside(file)
   writeFlushed(whole, JSON.stringify(lock))
   return makeOnce(whole, file)
 }
 /** Puts a lock in the place of the one that is there, whole. */
 function put(file: string, lock: Lock): void {
-  const whole = `${file}.${lock.holder}.tmp`
+  const whole = beside(file)
   writeFlushed(whole, JSON.stringify(lock))
   rename(whole, file)
 }
@@ -1283,7 +1386,7 @@ async function stopLeft(pid: number, say: (line: string) => void, signal?: Abort
     }
     return true
   }
-  const unasked = interrupt(pid)
+  const unasked = await interrupt(pid)
   if (process.platform === 'win32') {
     // One that was asked, or may have been, is given a while to go before it is ended
     if ((!mayHaveHeard(unasked) || !(await gone(HEARD_MS))) && there()) {
@@ -2049,6 +2152,67 @@ const endingSaid = (pid: number, unasked: Unasked | undefined): string =>
 const goneSaid = (pid: number, unasked: Unasked): string => `though the helper that asks it to stop failed (pid ${pid}, ${unasked.code})`
 
 /**
+ * Runs a helper that asks a program on Windows to stop, and waits until it has ended or its limit
+ * has ended it, with nothing else of this program held up meanwhile. Once `gone` settles, the
+ * program that was asked has ended, and the helper, which has nothing left to do, is ended too.
+ *
+ * A helper whose limit ended it is not run again. It may have raised the event already, and
+ * the program may have stopped on it since and its number gone to another program, whose
+ * console a second helper would then reach. So it is taken for a helper that failed and may
+ * have asked: the program is given its while to go, and is then ended (see `halt`).
+ */
+const helperEnded = (file: string, args: string[], gone?: Promise<unknown>, more: SpawnOptions = {}): Promise<Ended> =>
+  new Promise((resolve) => {
+    let helper: ChildProcess
+    try {
+      helper = spawn(file, args, { ...more, windowsHide: true, stdio: 'ignore' })
+    } catch (error) {
+      // What Windows will not start is told by an event for some reasons and thrown for others, as where another program has the file for itself
+      return resolve({ status: null, error: error as NodeJS.ErrnoException })
+    }
+    let late = false
+    const limit = setTimeout(() => {
+      late = true
+      helper.kill()
+    }, HELPER_MS)
+    void gone?.then(() => void helper.kill())
+    helper.once('error', (error: NodeJS.ErrnoException) => {
+      // Of a helper that runs, this says only that it could not be ended: it is waited for all the same
+      if (helper.pid !== undefined) return
+      clearTimeout(limit)
+      resolve({ status: null, error })
+    })
+    helper.once('exit', (status, signal) => {
+      clearTimeout(limit)
+      resolve(late ? { status: null, signal, error: Object.assign(new Error('the helper ran out of time'), { code: 'ETIMEDOUT' }) } : { status, signal })
+    })
+  })
+
+/**
+ * What the runtime inside the standalone program is given to run, to raise Ctrl-C at the console
+ * of another program. It ends with the codes `helped` knows, and with 5 where it could not ask
+ * Windows anything.
+ */
+export const raising = (pid: number): string =>
+  [
+    'let windows',
+    'try {',
+    "  const { dlopen } = await import('bun:ffi')",
+    "  const [none, one, two] = [[], ['u32'], ['u32', 'u32']]",
+    "  windows = dlopen('kernel32.dll', { FreeConsole: { args: none, returns: 'i32' }, AttachConsole: { args: one, returns: 'i32' }, SetConsoleCtrlHandler: { args: ['ptr', 'i32'], returns: 'i32' }, GenerateConsoleCtrlEvent: { args: two, returns: 'i32' } }).symbols",
+    '} catch { process.exit(5) }',
+    'windows.FreeConsole()',
+    `if (!windows.AttachConsole(${pid})) process.exit(3)`,
+    'windows.SetConsoleCtrlHandler(null, 1)',
+    'if (!windows.GenerateConsoleCtrlEvent(0, 0)) process.exit(4)',
+    // The event is handed out by the console, and a helper that left at once could take it along
+    'Bun.sleepSync(500)',
+    'process.exit(0)',
+  ].join('\n')
+/** What that helper ends with where it asked nothing at all: 5 as it says itself, and 1 and 2 as a program that did not take those words for what they are. */
+const NOT_RAISING = [1, 2, 5]
+
+/**
  * Asks a program to stop as Ctrl-C at a terminal would: the backend program stops cleanly on
  * that and on nothing else. Nothing when it was asked, and otherwise why it could not be, or
  * may not have been.
@@ -2060,8 +2224,17 @@ const goneSaid = (pid: number, unasked: Unasked): string => `though the helper t
  * only a program that has a console, and one started with its window hidden may have been
  * given none: the helper then says `no_console`. Whoever asks on Windows therefore never
  * depends on the answer, and ends the program where it could not be asked (see `halt`).
+ *
+ * The helper of the standalone program is that same program, which carries a runtime that can
+ * call these four functions of Windows itself, and is told to be nothing but that (`raising`).
+ * It has asked in a tenth of the time PowerShell takes, which first compiles what it calls them
+ * by. PowerShell is the helper where Node runs this program, and where this program's own file
+ * could not be run as that runtime, which then has asked nothing.
+ *
+ * The helper goes on for a moment after it has raised the event. Whoever has a way to see the
+ * program end gives that as `gone`, and need not wait for the helper then.
  */
-function interrupt(pid: number): Unasked | undefined {
+async function interrupt(pid: number, gone?: Promise<unknown>): Promise<Unasked | undefined> {
   // A number that is no process's own would mean every process in this program's group
   if (!Number.isInteger(pid) || pid <= 1) return { code: 'no_process', maybe: false }
   if (process.platform !== 'win32') {
@@ -2071,6 +2244,19 @@ function interrupt(pid: number): Unasked | undefined {
     } catch {
       return { code: 'no_process', maybe: false }
     }
+  }
+  let over = false
+  void gone?.then(() => {
+    over = true
+  })
+  if ('Bun' in globalThis) {
+    const began = performance.now()
+    // Started where no settings of a person's own for that runtime lie, and with none from the environment
+    const ran = await helperEnded(process.execPath, ['-e', raising(pid)], gone, {
+      cwd: process.env.SystemRoot || 'C:\\Windows',
+      env: { ...process.env, BUN_BE_BUN: '1', BUN_OPTIONS: '' },
+    })
+    if (over || !(notStarted(ran) || NOT_RAISING.includes(ran.status ?? 0))) return helped(ran, performance.now() - began, HELPER_MS)
   }
   const script = [
     '$console = Add-Type -PassThru -Namespace It -Name Console -MemberDefinition \'[DllImport("kernel32.dll")] public static extern bool FreeConsole(); [DllImport("kernel32.dll")] public static extern bool AttachConsole(uint pid); [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint what, uint group);\'',
@@ -2082,16 +2268,8 @@ function interrupt(pid: number): Unasked | undefined {
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  // A helper whose limit ended it is not run again. It may have raised the event already, and
-  // the program may have stopped on it since and its number gone to another program, whose
-  // console a second helper would then reach; and nothing it printed can be counted on to say
-  // how far it got, since what a child printed is not always all read once it is ended. So it is taken for a helper that failed and may have asked: the program is given
-  // its while to go, and is then ended (see `halt`).
   const began = performance.now()
-  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    windowsHide: true,
-    timeout: HELPER_MS,
-  })
+  const ran = await helperEnded('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], gone)
   return helped(ran, performance.now() - began, HELPER_MS)
 }
 
@@ -2128,6 +2306,8 @@ interface Child {
    * write a great deal after either, and of what it writes only the last lines are kept.
    */
   why: () => { taken: boolean; denied?: boolean; error?: string }
+  /** How much this service has asked at the program's second port that has not been answered yet. */
+  asked: () => number
   /** Ends the program outright, without asking. Only `halt` does, and only on Windows. */
   end: () => void
 }
@@ -2159,17 +2339,28 @@ const EARLIER_KEPT_S = 3600
 const FUNCTION_MOST_S = 5
 
 /**
- * What the program is started with around it: what the service itself has, but for three things.
+ * How long the backend program keeps a JavaScript engine that has nothing to run as it is, in
+ * seconds, before it puts a new one in its place. It makes as many as run at one moment, a dozen
+ * and more when a site opens, and each keeps some 12 MB from then on: most of the program's
+ * memory. Left to itself that is ten minutes, and used sooner they never go. A new one takes a few
+ * milliseconds to make, which only the first thing done after a rest of this long can meet.
+ */
+const ENGINE_IDLE_S = 30
+
+/**
+ * What the program is started with around it: what the service itself has, but for four things.
  * Nothing in it names a proxy. The program asks nothing off this machine: it asks itself for
  * its own keys, to check a token with, and it asks the door with what it has signed, and told
  * of a proxy it would send both there. It says how long earlier versions are kept, and the
- * notes of the jobs that have run. And it says how long a function may run.
+ * notes of the jobs that have run. It says how long a function may run. And it says how long an
+ * engine with nothing to run is kept.
  */
 const surroundings = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all|no)_proxy$/i.test(name))),
   DOCUMENT_RETENTION_DELAY: String(EARLIER_KEPT_S),
   SCHEDULED_JOB_RETENTION: String(EARLIER_KEPT_S),
   DATABASE_UDF_USER_TIMEOUT_SECONDS: String(FUNCTION_MOST_S),
+  ISOLATE_IDLE_TIMEOUT_SECONDS: String(ENGINE_IDLE_S),
 })
 
 function launch(file: string, config: ServiceConfig): Child {
@@ -2270,7 +2461,7 @@ function launch(file: string, config: ServiceConfig): Child {
       resolve({ code: null, signal: null })
     })
   })
-  return { pid: child.pid ?? 0, ended, over: () => over, said: () => said, why: () => why, end: () => void child.kill() }
+  return { pid: child.pid ?? 0, ended, over: () => over, said: () => said, why: () => why, asked: () => awaited(at.site), end: () => void child.kill() }
 }
 
 /** Waits until a program has ended or the time given is up, whichever comes first. Nothing is left waiting once either has come. */
@@ -2284,8 +2475,17 @@ function endedWithin(child: Child, ms: number): Promise<void> {
   })
 }
 
-/** How long, on Windows, what the backend program was doing is given to finish before the program is asked to stop. */
+/**
+ * How long, on Windows, what the backend program was doing is given to finish, at the least,
+ * before the program is ended. What this service has asked at the program's second port is
+ * waited for as long at the most before the program is asked to stop, and as a rule it has long
+ * been answered. The program hands on what it is asked there to its first port, on a connection
+ * of its own, and that port is closed as soon as the program is asked to stop. Windows takes two
+ * seconds to refuse a connection to a closed port of this machine, and the program does not go
+ * before it has: with a few of these after one another it had to be ended.
+ */
 const IN_FLIGHT_MS = 1000
+const ANSWERED_LOOK_MS = 10
 /** How long a program on Windows is given to go once it has been asked to stop, before it is ended, and how long to be gone once it has been. */
 const HEARD_MS = 3000
 const ENDED_MS = 30_000
@@ -2300,28 +2500,38 @@ const ENDED_MS = 30_000
  * whole either way.
  *
  * On Windows the program is ended, and nothing is waited for without limit. By the time it is
- * stopped the service has closed its door, so nothing new is asked of it, and what it was
- * doing is given a moment to finish. It is then asked as a console would ask it. Where it has
- * no console to hear on, or has not gone a short while after being asked, Windows is told to
- * end it. Where the helper that asks failed without saying whether it had asked, the program
- * may have been asked, and is given the same short while before it is ended. What is written
- * down says which of these it was, and how the helper ended, so that a program that was not
- * asked is not said to have been. It says that Windows is asked to end the program, and that the
- * program has ended only once that is seen. Ending it is what a power cut does to it, and its
- * database is made to come through that whole. Ended so on a machine that goes on running, it has kept
- * everything it had answered for, and only what it was in the middle of is lost. Where Windows
- * will not end it, or does not say that it has ended, it has not: it is left running, and so is
- * the lock.
+ * stopped the service has closed its door, so nothing new is asked of it. Once what the door had
+ * passed on is answered (see `IN_FLIGHT_MS`), the program is asked as a console would ask it, on
+ * which it finishes what it was doing and goes. Where it has no console to hear on, or has not
+ * gone a short while after being asked, Windows is told to end it, and never before what it was
+ * doing has had a moment to finish. Where the helper that asks failed without saying whether it
+ * had asked, the program may have been asked, and is given the same short while before it is
+ * ended. What is written down says which of these it was, and how the helper ended, so that a
+ * program that was not asked is not said to have been. It says that Windows is asked to end the
+ * program, and that the program has ended only once that is seen. Ending it is what a power cut
+ * does to it, and its database is made to come through that whole. Ended so on a machine that goes
+ * on running, it has kept everything it had answered for, and only what it was in the middle of is
+ * lost. Where Windows will not end it, or does not say that it has ended, it has not: it is left
+ * running, and so is the lock.
  */
 async function halt(child: Child, lock: Held, say: (line: string) => void): Promise<boolean> {
   // One that could not be started has no number, and is over as soon as that has been heard
   if (!child.pid) await child.ended
   if (child.over()) return true
   if (process.platform === 'win32') {
-    await endedWithin(child, IN_FLIGHT_MS)
-    const unasked = child.over() ? undefined : interrupt(child.pid)
-    // One that was asked, or may have been, is given a while to go before it is ended
-    if (mayHaveHeard(unasked)) await endedWithin(child, HEARD_MS)
+    const began = performance.now()
+    while (child.asked() && !child.over() && performance.now() - began < IN_FLIGHT_MS) await endedWithin(child, ANSWERED_LOOK_MS)
+    if (child.over()) return true
+    let unasked: Unasked | undefined
+    // The program has gone as a rule before the helper that asked it has
+    await Promise.race([
+      child.ended,
+      interrupt(child.pid, child.ended).then((how) => {
+        unasked = how
+      }),
+    ])
+    // One that was asked, or may have been, is given a while to go before it is ended, and any other what is left of its moment
+    if (!child.over()) await endedWithin(child, Math.max(0, began + IN_FLIGHT_MS - performance.now()) + (mayHaveHeard(unasked) ? HEARD_MS : 0))
     if (!child.over()) {
       // Said before Windows is asked, and the end only once it is seen: Windows may refuse
       say(`backend: ${endingSaid(child.pid, unasked)}`)
@@ -2339,7 +2549,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
     lock.abandon()
     return false
   }
-  const unasked = interrupt(child.pid)
+  const unasked = await interrupt(child.pid)
   if (unasked) {
     // It may have ended by itself in this very moment, which is as good
     await endedWithin(child, 5000)
@@ -2471,6 +2681,22 @@ const loadOf = (config: ServiceConfig) =>
     .update(JSON.stringify(settings(config)))
     .digest('hex')
 
+/** How long is waited before each time a request of a loading is made again: some four seconds in all. */
+const LOAD_AGAIN_MS = [250, 500, 1000, 2000]
+/** The codes of a connection that was never made, over which nothing was sent: it was refused, or the system had no port or no room left for one more. */
+const NEVER_MADE = new Set(['ECONNREFUSED', 'ENOBUFS', 'EADDRINUSE', 'EADDRNOTAVAIL'])
+/** Waits so long, or until the service is asked to stop, whichever comes first. */
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
+
 /**
  * Loads It's functions into the backend with the three requests the backend takes them in,
  * and then gives it the settings they read. A schema that takes the backend a while to check
@@ -2479,16 +2705,39 @@ const loadOf = (config: ServiceConfig) =>
  * The backend takes the functions all at once, with the third request, or not at all. What it
  * refuses before then is refused as `functions_refused`, and the functions it had are the ones
  * it still has.
+ *
+ * A request whose connection fails is made again a few times while the program runs (`over` says
+ * whether it still does), where that does no harm. One that was never made carried nothing. One
+ * that broke may have: the first two requests and the settings can be made twice, which
+ * leaves the database as once does. Whether the functions were taken with the third is then not
+ * known, and it is not made again.
  */
-async function load(config: ServiceConfig, say: (line: string) => void, signal?: AbortSignal): Promise<void> {
+async function load(config: ServiceConfig, say: (line: string) => void, over: () => boolean, signal?: AbortSignal): Promise<void> {
   const at = backendAt(config.port)
   const ask = async (route: string, body: unknown, headers: Record<string, string> = {}) => {
-    const answer = await direct(`${at.api}/api/${route}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: within(120_000, signal),
-    }).catch(() => null)
+    const sent = JSON.stringify(body)
+    let answer: Response | undefined
+    /** Why there was no answer, by the error's code alone. */
+    let failed = ''
+    for (const wait of [...LOAD_AGAIN_MS, null]) {
+      try {
+        answer = await direct(`${at.api}/api/${route}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: sent,
+          signal: within(120_000, signal),
+        })
+        break
+      } catch (err) {
+        if (signal?.aborted) throw stopped()
+        const { code, name } = err as { code?: unknown; name?: unknown }
+        failed = name === 'TimeoutError' ? 'timeout' : typeof code === 'string' && /^E[A-Z0-9_]{2,30}$/.test(code) ? code : 'error'
+        if (wait === null || over() || !(NEVER_MADE.has(failed) || (failed === 'ECONNRESET' && route !== 'deploy2/finish_push'))) break
+        say(`backend: a connection failed while functions were being loaded; asked again (${failed})`)
+        await pause(wait, signal)
+        if (signal?.aborted) break
+      }
+    }
     if (signal?.aborted) throw stopped()
     const text = (await answer?.text().catch(() => '')) ?? ''
     if (answer?.ok) return text ? (JSON.parse(text) as Record<string, any>) : {}
@@ -2498,7 +2747,8 @@ async function load(config: ServiceConfig, say: (line: string) => void, signal?:
     try {
       refusal = JSON.parse(text)
     } catch {}
-    const word = typeof refusal.code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(refusal.code) ? refusal.code : String(answer?.status ?? 'unreachable')
+    const word =
+      typeof refusal.code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(refusal.code) ? refusal.code : String(answer?.status ?? `unreachable, ${failed}`)
     say(`backend: functions not loaded (${word})`)
     // One that did not answer at all has refused nothing, and whether it took what it was sent is not known
     if (!answer) throw new Problem('The backend did not answer while It’s functions were being loaded.', 'backend_silent')
@@ -2548,16 +2798,7 @@ export async function loaded(site: string, signal?: AbortSignal, forMs = HEALTH_
     const answer = await direct(`${site}/health`, { signal: within(left, signal) }).catch(() => null)
     if (signal?.aborted) throw stopped()
     if (answer && answer.status < 500) return answer.ok
-    // The wait before the next try ends early where the service is asked to stop
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', done)
-        resolve()
-      }
-      const timer = setTimeout(done, Math.min(wait, Math.max(0, until - Date.now())))
-      signal?.addEventListener('abort', done, { once: true })
-    })
+    await pause(Math.min(wait, Math.max(0, until - Date.now())), signal)
   }
 }
 
@@ -2704,7 +2945,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       writeNote(note)
       try {
         const loading = performance.now()
-        await load(config, say, signal)
+        await load(config, say, child.over, signal)
         tookSaid(say, 'functions_load', loading)
         const { loading: _, behind: __, unsettled: ___, ...rest } = note
         // Only now is the database at this version of It, and nothing of it is unlearned
@@ -2787,4 +3028,29 @@ export async function asAdmin(backend: Pick<Backend, 'api' | 'adminKey'>, name: 
   }) as unknown as { setAdminAuth(key: string): void; function(name: string, component: undefined, args: unknown): Promise<unknown> }
   client.setAdminAuth(backend.adminKey)
   return client.function(name.includes(':') ? name : name.replace(/\.([^./]+)$/, ':$1'), undefined, args ?? {})
+}
+
+/**
+ * Hears what one of It's functions that only reads and takes nothing answers, run as `asAdmin`
+ * runs one: now, and again each time what it read has changed, over one connection that is opened
+ * anew by itself where it is lost. `refused` is called where the function cannot be run, as where
+ * the functions loaded are an earlier It's, or no connection can be opened to it at all. Returns
+ * how to stop.
+ */
+export function hearAsAdmin(backend: Pick<Backend, 'api' | 'adminKey'>, name: string, told: (answer: unknown) => void, refused: () => void): () => void {
+  let client: ConvexClient
+  try {
+    client = new ConvexClient(backend.api, { logger: false, webSocketConstructor: directWebSocket() })
+  } catch {
+    // A Node told to open its connections through a proxy: nothing is heard, and nothing else of the service is stopped by that
+    refused()
+    return () => {}
+  }
+  ;(client as unknown as { setAdminAuth(key: string): void }).setAdminAuth(backend.adminKey)
+  const [module, named] = name.split(':') as [string, string]
+  const unhear = client.onUpdate((anyApi as unknown as Record<string, Record<string, FunctionReference<'query'>>>)[module]![named]!, {}, told, refused)
+  return () => {
+    unhear()
+    void client.close().catch(() => {})
+  }
 }
