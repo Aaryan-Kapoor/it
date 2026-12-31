@@ -5,10 +5,23 @@ import { createHash } from 'node:crypto'
 import { LIMITS, uploadBudgetMs } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from 'vitest'
 import { inMemory, keepBytesIn } from './kept'
 import { backendNow, forgetAll, keepFor, learnClock, learnTakes } from './lib'
-import { drain, messageWorkspace, outboxBelongsTo, pendingMessages, type Sent, submit, tidyBytes, unsaved, unsent, workspaceOutbox } from './outbox'
+import {
+  drain,
+  messageWorkspace,
+  onItsWayUntil,
+  outboxBelongsTo,
+  pendingMessages,
+  type Sent,
+  submit,
+  tidyBytes,
+  unsaved,
+  unsent,
+  watchOutbox,
+  workspaceOutbox,
+} from './outbox'
 
 const envelope = (id: string, payload = '{"photo":{"file":1}}'): Sent => ({ v: 1, clientActionId: id, name: 'receipt', payload, contentVersion: 1 })
 const photo = (size = 5000, name = 'receipt.jpg') => new File([new Uint8Array(size).fill(7)], name, { type: 'image/jpeg' })
@@ -32,6 +45,9 @@ function it() {
     uploads: [] as { n: number; grant: string; sha256: string; bytes: number; offset?: number }[],
     prepared: [] as Record<string, unknown>[],
     submitted: [] as Record<string, unknown>[],
+    /** The clicks It has already, by their ids, and those it was only asked about. */
+    has: [] as string[],
+    asked: [] as string[],
     door: (_n: number, _offset?: number, _grant?: string, _bytes?: number): number | 'offline' | { next: number } => 200,
     prepare: (): ConvexError<any> | null => null,
   }
@@ -48,6 +64,13 @@ function it() {
   })
   const mutation = vi.fn(async (fn: unknown, args: Record<string, unknown>) => {
     if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+    // With no deadline a click is only asked about, and never taken anew, as `replayAllowed` has it
+    if (args.replayUntil === undefined) {
+      const id = (args.envelope as Sent | undefined)?.clientActionId ?? String(args.clientActionId)
+      state.asked.push(id)
+      if (!state.has.includes(id)) throw new ConvexError({ code: 'conflict', message: 'This tab still has the site of an older It.' })
+      return { actionId: 'a0' }
+    }
     state.submitted.push(args)
     return { actionId: 'a1' }
   })
@@ -641,6 +664,252 @@ describe('a click with files', () => {
       await vi.waitFor(() => expect(stored()).toEqual([]))
     }
   }, 30_000)
+  /** A file whose bytes come only once `read` is called, as those of a film take a while to be read. */
+  function slowFile(size = 300) {
+    const file = photo(size, 'film.mov')
+    let read = () => {}
+    const come = new Promise<void>((r) => {
+      read = r
+    })
+    const whole = file.arrayBuffer.bind(file)
+    file.arrayBuffer = () => come.then(whole)
+    return { file, read }
+  }
+  const saved = (id: string) =>
+    JSON.parse(localStorage.getItem(`it.outbox.alice.page1.${id}`) ?? 'null') as { files: { name: string; sha256: string }[] } | null
+  test('is kept as it is made, before its files are read for their checksums: where its tab is closed meanwhile, the next one makes them and sends it, once', async () => {
+    const first = it()
+    const { file } = slowFile()
+    const tab = await anotherTab()
+    void tab.submit(first.client, 'alice', 'page1', envelope('click-closed-01'), () => true, undefined, [file]).catch(() => {})
+    await vi.waitFor(() => expect([saved('click-closed-01')?.files.map((f) => f.sha256), bytes.held.size]).toEqual([[''], 1]))
+    // As far as that tab comes: it has its deadline, and reads the file
+    await vi.waitFor(() => expect(saved('click-closed-01')).toHaveProperty('replayUntil'))
+    expect(first.state.prepared).toEqual([])
+    expect(tab.unsent('alice', 'page1')).toBe(1)
+    // The tab is gone, and with it its hold on the click. What it kept is a file that can be read
+    localStorage.setItem('it.outbox.alice.page1.click-closed-01', JSON.stringify({ ...saved('click-closed-01'), held: 0, at: Date.now() - 60_000 }))
+    bytes.held.set('it.outbox.alice.page1.click-closed-01', { files: [photo(300, 'film.mov')], at: Date.now() })
+    const b = it()
+    await (await anotherTab()).drain(b.client, 'alice')
+    await vi.waitFor(() => expect(b.state.submitted).toEqual([expect.objectContaining({ attachment: 'att1' })]))
+    expect(b.state.uploads.map((u) => [u.sha256, u.bytes])).toEqual([[createHash('sha256').update(Buffer.alloc(300, 7)).digest('hex'), 300]])
+    await vi.waitFor(() => expect([stored(), bytes.held.size]).toEqual([[], 0]))
+    expect(first.state.submitted).toEqual([])
+  })
+
+  test('is written down at once, while this browser is still keeping its files, as one that copies them does for seconds: where its tab is closed meanwhile, the next one says that it was not sent', async () => {
+    const first = it()
+    const tab = await anotherTab()
+    const kept = await import('./kept')
+    kept.keepBytesIn({ ...bytes, put: () => new Promise(() => {}) })
+    void tab.submit(first.client, 'alice', 'page1', envelope('click-copied-01'), () => true, undefined, [photo()]).catch(() => {})
+    void tab.messageWorkspace(first.client, 'alice', 'wabcdefghijklmnop', 'typed-copied-01', 'Look at this', [photo()]).catch(() => {})
+    // Nothing has been waited for
+    expect(stored()).toHaveLength(2)
+    expect(saved('click-copied-01')!.files.map((f) => [f.name, f.sha256])).toEqual([['receipt.jpg', '']])
+    // The tab is gone, and its holds with it, and no file was ever kept
+    for (const key of stored()) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), held: 0, at: Date.now() - 60_000 }))
+    const b = it()
+    const next = await anotherTab()
+    await next.drain(b.client, 'alice')
+    await vi.waitFor(() => expect(next.givenUpFor('alice')).toEqual({ clicks: 1, messages: 0 }))
+    // The words that were typed are still there, with why
+    await vi.waitFor(() =>
+      expect(next.pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))).toEqual([
+        expect.objectContaining({ text: 'Look at this', refused: expect.stringContaining('not kept in this browser any more') }),
+      ]),
+    )
+    expect([b.state.prepared, b.state.submitted]).toEqual([[], []])
+  })
+
+  test('that It has already, and that a browser ended by force brings back without its files, is let go of with nothing said and nothing sent again', async () => {
+    const back = { user: 'alice', format: 2, session: 'session-tabs', at: Date.now() - 60_000, left: true, replayUntil: Date.now() + 6 * 86400_000 }
+    const film = (sha256: string) => [{ name: 'film.mov', type: 'video/quicktime', size: 300, sha256 }]
+    const page = { ...back, artifactId: 'page1' }
+    const workspace = 'wabcdefghijklmnop'
+    const typed = { ...back, artifactId: workspaceOutbox(workspace), operation: { kind: 'message', text: '', workspace } }
+    const leave = (e: { artifactId: string }, id: string, sha256: string) =>
+      localStorage.setItem(`it.outbox.alice.${e.artifactId}.${id}`, JSON.stringify({ ...e, envelope: envelope(id), files: film(sha256) }))
+    // As it was kept before its checksum was made, and after; and a file sent to a workspace with nothing typed
+    const theirs = ['click-back-01', 'click-back-02', 'typed-back-03']
+    leave(page, theirs[0]!, '')
+    leave(page, theirs[1]!, 'a'.repeat(64))
+    leave(typed, theirs[2]!, '')
+    const b = it()
+    b.state.has = theirs
+    let next = await anotherTab()
+    await next.drain(b.client, 'alice')
+    await vi.waitFor(() => expect(stored()).toEqual([]))
+    expect([[...b.state.asked].sort(), b.state.submitted, b.state.uploads, next.givenUpFor('alice')]).toEqual([theirs, [], [], null])
+    // Where It cannot say, it stays; and where It has it not, the person is told
+    leave(page, 'click-back-04', '')
+    const { mutation } = b.client as unknown as { mutation: Mock }
+    mutation.mockImplementationOnce(() => Promise.reject(new Error('Server Error')))
+    next = await anotherTab()
+    await next.drain(b.client, 'alice')
+    expect([stored().length, next.givenUpFor('alice')]).toEqual([1, null])
+    next = await anotherTab()
+    await next.drain(b.client, 'alice')
+    await vi.waitFor(() => expect([stored(), next.givenUpFor('alice')]).toEqual([[], { clicks: 1, messages: 0 }]))
+    expect(b.state.submitted).toEqual([])
+  })
+
+  test('what is pressed right after it, or right before, is written down before the site is drawn for the first of them and before this browser is given its files, either of which may hold the site still', async () => {
+    // Every click that was ever written down, as one may have arrived and gone again
+    const ever = new Set<string>()
+    const { setItem } = Storage.prototype
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key.startsWith('it.outbox.')) ever.add(key.split('.').at(-1)!)
+      setItem.call(this, key, value)
+    })
+    const written = () => [...ever]
+    for (const order of ['first', 'last']) {
+      const b = it()
+      const [drawn, kept]: string[][][] = [[], []]
+      ever.clear()
+      keepBytesIn({
+        ...bytes,
+        put: (...of) => {
+          kept!.push(written())
+          return bytes.put(...of)
+        },
+      })
+      const unwatch = watchOutbox(() => void drawn!.push(written()))
+      // As a page sends them: each in a message of its own, and all of them before the site has heard the first
+      const page = new MessageChannel()
+      const sent: Promise<unknown>[] = []
+      page.port1.onmessage = ({ data: id }) =>
+        void sent.push(submit(b.client, 'alice', 'page1', envelope(id), () => true, undefined, id.endsWith(order === 'first' ? '1' : '3') ? [photo()] : []))
+      const all = [1, 2, 3].map((n) => `click-burst-${order}-${n}`)
+      for (const id of all) page.port2.postMessage(id)
+      await vi.waitFor(() => expect([drawn!.length > 0, kept!.length]).toEqual([true, 1]))
+      expect([drawn![0], kept![0]]).toEqual([all, all])
+      await Promise.all(sent)
+      unwatch()
+      page.port1.close()
+    }
+    vi.restoreAllMocks()
+  })
+
+  test('is held for its tab, and said to be on its way and not saved, for as long as its files are being kept', async () => {
+    vi.useFakeTimers()
+    try {
+      const b = it()
+      let done = () => {}
+      keepBytesIn({ ...bytes, put: (...of) => new Promise((r) => (done = () => void bytes.put(...of).then(r))) })
+      const sent = submit(b.client, 'alice', 'page1', envelope('click-copied-02'), () => true, undefined, [photo()])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const { held } = JSON.parse(localStorage.getItem('it.outbox.alice.page1.click-copied-02')!) as { held: number }
+      expect(held).toBeGreaterThan(Date.now())
+      expect(onItsWayUntil('alice', 'page1')).toBeGreaterThan(Date.now())
+      b.state.door = () => 'offline'
+      done()
+      await vi.advanceTimersByTimeAsync(1000)
+      // Saved now, and not sent yet: it was made more than a few seconds ago
+      expect([bytes.held.size, onItsWayUntil('alice', 'page1')! < Date.now()]).toEqual([1, true])
+      b.state.door = () => 200
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await sent).toEqual({ actionId: 'a1' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('has its checksums kept with it once they are made, and what is done after it on the page goes after it', async () => {
+    const b = it()
+    const { file, read } = slowFile()
+    let there = true
+    b.state.door = () => 'offline'
+    const film = submit(b.client, 'alice', 'page1', envelope('click-summed-01'), () => there, undefined, [file])
+    await vi.waitFor(() => expect(saved('click-summed-01')).not.toBeNull())
+    const after = submit(b.client, 'alice', 'page1', envelope('click-summed-02', '{}'))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(b.state.submitted).toEqual([])
+    read()
+    await vi.waitFor(() => expect(saved('click-summed-01')!.files[0]!.sha256).toMatch(/^[0-9a-f]{64}$/))
+    b.state.door = () => 200
+    await Promise.all([film, after])
+    expect(b.state.submitted.map((c) => (c.envelope as Sent).clientActionId)).toEqual(['click-summed-01', 'click-summed-02'])
+    there = false
+  })
+
+  test('whose file cannot be read is refused at once in the tab it was made in, with the browser’s own reason, and nothing of it stays; one that was left stays, and is tried again', async () => {
+    const gone = () => Promise.reject(new DOMException('The requested file could not be read', 'NotReadableError'))
+    const unreadable = () => {
+      const file = photo(300)
+      file.arrayBuffer = gone
+      file.slice = () => ({ arrayBuffer: gone }) as unknown as Blob
+      return file
+    }
+    const b = it()
+    const began = Date.now()
+    await expect(submit(b.client, 'alice', 'page1', envelope('click-unread-01'), () => true, undefined, [unreadable()])).rejects.toThrow(
+      'The requested file could not be read',
+    )
+    expect(Date.now() - began).toBeLessThan(1000)
+    await vi.waitFor(() => expect([stored(), bytes.held.size, b.state.prepared]).toEqual([[], 0, []]))
+    // Left by a tab that was closed, its disk being away as the site is opened again
+    const key = 'it.outbox.alice.page1.click-unread-02'
+    bytes.held.set(key, { files: [unreadable()], at: Date.now() })
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        user: 'alice',
+        artifactId: 'page1',
+        envelope: envelope('click-unread-02'),
+        files: [{ name: 'a.jpg', type: 'image/jpeg', size: 300, sha256: '' }],
+        format: 2,
+        session: 'session-tabs',
+        at: Date.now() - 60_000,
+        left: true,
+      }),
+    )
+    const c = it()
+    const tab = await anotherTab()
+    void tab.drain(c.client, 'alice')
+    await new Promise((r) => setTimeout(r, 200))
+    expect([stored(), bytes.held.size, c.state.submitted]).toEqual([[key], 1, []])
+    bytes.held.set(key, { files: [photo(300)], at: Date.now() })
+    // Within some seconds, by a time of its own
+    await vi.waitFor(() => expect(c.state.submitted).toHaveLength(1), 15_000)
+    await vi.waitFor(() => expect(stored()).toEqual([]))
+  }, 30_000)
+
+  test('is let go of, files and all, where the pairing ends while its checksums are made, and nothing of it is written back', async () => {
+    outboxBelongsTo('alice', 'session-alice')
+    const b = it()
+    const { file, read } = slowFile()
+    const sent = submit(b.client, 'alice', 'page1', envelope('click-ended-01'), () => true, undefined, [file])
+    await vi.waitFor(() => expect(stored()).toHaveLength(1))
+    outboxBelongsTo('bob', 'session-bob')
+    expect(stored()).toEqual([])
+    read()
+    await expect(sent).rejects.toThrow('pairing has ended')
+    await vi.waitFor(() => expect([stored(), bytes.held.size, b.state.prepared]).toEqual([[], 0, []]))
+  })
+
+  test('where this browser has no room for it beside its files, goes from this tab while there is a connection, and is refused at once where there is none', async () => {
+    const b = it()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    try {
+      const { file, read } = slowFile()
+      const sent = submit(b.client, 'alice', 'page1', envelope('click-full-01'), () => true, undefined, [file])
+      // Said not to be saved here, for as long as it is on its way
+      await vi.waitFor(() => expect(unsaved('alice', 'page1')).toBe(1))
+      read()
+      expect(await sent).toEqual({ actionId: 'a1' })
+      connected = false
+      await expect(submit(b.client, 'alice', 'page1', envelope('click-full-02'), () => true, undefined, [photo()])).rejects.toThrow(
+        'could not be saved or sent',
+      )
+      await vi.waitFor(() => expect([stored(), bytes.held.size, unsaved('alice', 'page1')]).toEqual([[], 0, 0]))
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
 
   test('goes on uploading once the connection is back, however often it dropped before', async () => {
     const b = it()

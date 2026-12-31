@@ -186,6 +186,11 @@ export const prepare = action({
     expectedSession: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<{ id: Id<'attachments'>; stored: boolean; missing?: number[]; grant?: string }> => {
+    // A click may be kept in a browser before its files' checksums are made. A tab of a site from
+    // before that, open there beside the one that kept it, asks with none: it is told to try
+    // later, and not that they are wrong, for which it would let go of the click and its files
+    if (args.files.some((f) => f.sha256 === ''))
+      throw new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now. It is kept, and sent again in a moment.' })
     const until = askingUntil()
     const r = await overClashes(() => ctx.runMutation(internal.files._prepare, args), { until })
     if (r.stored) return { id: r.id, stored: true }

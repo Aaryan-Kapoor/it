@@ -262,6 +262,43 @@ async function onAPhone(kind) {
     check('and no longer once it can be', await until(async () => !(await lost()), 30_000))
     await other.close()
 
+    // A photo and a press in one breath, in a tab that is closed at once. Drawing the site can take longer
+    // than such a tab has left, so both are to be on record before anything is drawn for the first of them.
+    // In Chromium a page runs beside the site, and the second may still be on its way to it as it draws
+    if (kind === 'webkit') {
+      const brief = await context.newPage()
+      await brief.addInitScript(() => {
+        if (window !== top) return
+        const onRecord = new Set()
+        const { setItem } = Storage.prototype
+        Storage.prototype.setItem = function (key, value) {
+          setItem.call(this, key, value)
+          const name = /"name":"((?:photo|press)-together)"/.exec(value)?.[1]
+          if (name && key.startsWith('it.outbox.')) onRecord.add(name)
+        }
+        const drawn = new MutationObserver(() => {
+          if (onRecord.size) window.drawnWith ??= [...onRecord]
+        })
+        addEventListener('DOMContentLoaded', () => drawn.observe(document, { subtree: true, childList: true, characterData: true, attributes: true }))
+      })
+      await brief.goto(`${APP}/p/${id}`)
+      const shownThere = brief.locator('.mount iframe[data-shown="true"]')
+      await shownThere.waitFor({ timeout: 20_000 })
+      const inside = await (await shownThere.elementHandle()).contentFrame()
+      await inside.waitForFunction(() => window.It && document.getElementById('press'))
+      await inside.evaluate(() => {
+        void window.It.action('photo-together', { photo: new File([new Uint8Array(5e6)], 'photo.bin') })
+        void window.It.action('press-together', {})
+      })
+      const drawnWith = await until(() => brief.evaluate(() => window.drawnWith), 10_000)
+      await brief.close()
+      check(
+        'a photo and a press made together are both on record before the site is drawn for either, and the press arrives though the tab is closed',
+        String(drawnWith) === 'photo-together,press-together' && (await sent('press-together')),
+        `on record as it was drawn: ${drawnWith}`,
+      )
+    }
+
     await tap(page.getByRole('button', { name: /^Back to your/ }))
     await tap(more)
     await tap(card.getByRole('button', { name: /^Delete / }))

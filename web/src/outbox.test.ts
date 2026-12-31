@@ -1662,9 +1662,10 @@ describe('a click or typed message given up with nobody there to be told', () =>
       const unwatch = watchOutbox(heard)
       localStorage.setItem('it.givenup.alice', JSON.stringify({ session: 'session-1', clicks: 1, messages: 0 }))
       window.dispatchEvent(new StorageEvent('storage', { key: 'it.givenup.alice', newValue: localStorage.getItem('it.givenup.alice') }))
+      await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1))
       localStorage.removeItem('it.givenup.alice')
       window.dispatchEvent(new StorageEvent('storage', { key: 'it.givenup.alice', newValue: null }))
-      expect(heard).toHaveBeenCalledTimes(2)
+      await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(2))
       await vi.advanceTimersByTimeAsync(600_000)
       expect(b.calls).toEqual([])
       expect(vi.getTimerCount()).toBe(0)
@@ -1700,6 +1701,7 @@ describe('a click or typed message given up with nobody there to be told', () =>
     expect(givenUpFor('alice')).toEqual({ clicks: 1, messages: 0 })
     expect(counts()).toEqual(['it.givenup.alice'])
     // Whatever shows it is told only once the count is there to show
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce())
     expect(heard).toHaveReturnedWith({ clicks: 1, messages: 0 })
     unwatch()
     // And the same when it is found too old while the outbox is being sent
@@ -1956,11 +1958,11 @@ describe('where a click waits for its lock, which the browser gives a moment aft
     } as never
   }
 
-  test('one with files is not kept before its files are, and one that this browser will not store goes from this tab as before', async () => {
+  test('one with files is kept at once as any other is, and one that this browser will not store goes from this tab as before', async () => {
     const locks = locksOf()
     const b = backend([{ actionId: 'a1' }])
     const files = submit(b.client, 'alice', 'page1', envelope('click-files-1'), () => true, undefined, [new Blob(['x'])]).catch(() => {})
-    expect(stored()).toEqual([])
+    expect(stored()).toEqual([key('click-files-1')])
     outboxBelongsTo(null)
     outboxBelongsTo('alice', 'session-locks')
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -2522,7 +2524,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
   const keptOn = (page: string, id: string) =>
     JSON.parse(localStorage.getItem(`it.outbox.alice.${page}.${id}`) ?? 'null') as { replayUntil?: number; envelope: Sent } | null
   const kept = (id: string) => keptOn('page1', id)
-  /** Until a click with files is kept, which waits for the browser to make their checksums, in time of its own. */
+  /** Until a click with files is kept, which waits for the files to be, in time of its own. */
   const isKept = async (id: string) => {
     for (let i = 0; i < 500 && !kept(id); i++) await settle()
   }

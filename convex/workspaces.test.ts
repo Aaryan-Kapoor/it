@@ -2977,6 +2977,11 @@ describe('files sent with a start and with what is typed to a workspace', () => 
     const { until } = await f.owner.mutation(api.actions.replayGrant, {})
     const again = await f.owner.action(api.files.prepare, { workspace: key, clientActionId: 'typed-with-files-1', files: [PHOTO, SHEET], replayUntil: until })
     expect(again.stored).toBe(true)
+    // Asked about with no deadline and no files, by a browser that has lost them, it is confirmed, and one that It has not is not taken
+    const ask = (clientActionId: string) => f.owner.mutation(api.workspaces.message, { key, text: '', displayKey: DISPLAY, clientActionId })
+    expect(await ask('typed-files-alone-1')).toEqual({ actionId: alone.id })
+    expect(await code(ask('typed-never-came-1'))).toBe('conflict')
+    expect((await f.inbox()).clicks.filter((c) => c.name === 'it:message')).toHaveLength(2)
     // Nothing typed and nothing sent is nothing to send; files not all here, or another click's, are not taken
     expect(
       await code(f.owner.mutation(api.workspaces.message, { key, text: ' ', displayKey: DISPLAY, clientActionId: 'typed-nothing-01', replayUntil: until })),
