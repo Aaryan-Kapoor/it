@@ -244,6 +244,15 @@ export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
       detail: h.detail ?? `It could not connect to ${name} on ${theirs(m.name)}.`,
       fix: { kind: 'machines', label: 'Open Machines' },
     }
+  if (h.addon === 'no_answer')
+    return {
+      ...base,
+      word: 'Did not answer',
+      tone: wanted ? 'wait' : 'off',
+      startable: false,
+      detail: h.detail ?? `${name} did not answer on ${theirs(m.name)}, so whether it is connected is not known just now.`,
+      fix: { kind: 'machines', label: 'Open Machines' },
+    }
   if (wanted && h.addon === 'disabled')
     return {
       ...base,
