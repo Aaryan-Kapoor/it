@@ -2186,6 +2186,29 @@ describe('the owner, where It has workspaces', () => {
     expect(document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent).toBe('Kitchen plan')
   })
 
+  test('and what its agent did with the page open is seen too: the card says nothing of it the moment the grid is back', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGES[0]
+    localStorage.setItem('it.grid.seen', JSON.stringify({ since: 1, at: {} }))
+    await start('/')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/p/plan')
+      await tick()
+    })
+    // It says a line above the page while the person reads it
+    const said = Date.now()
+    watched['artifacts:list'] = PAGES.map((p) => (p.slug === 'plan' ? { ...p, saidAt: said } : p))
+    await settle()
+    expect((JSON.parse(localStorage.getItem('it.grid.seen')!) as { at: Record<string, number> }).at['p:plan']).toBeLessThan(said)
+    await act(async () => {
+      navigate('/')
+      await tick()
+    })
+    const plan = [...host.querySelectorAll('.page-card')].find((c) => c.querySelector('.card-title')!.textContent === 'Kitchen plan')!
+    expect([plan.querySelector('.card-unseen'), plan.querySelector('a')!.getAttribute('aria-label')!.includes('Finished')]).toEqual([null, false])
+  })
+
   /** Another tab of this browser erases everything while this one has a page open, and the browser is then what `then` makes it. */
   const erasedOverAnOpenPage = async (then: () => void) => {
     cookie = CODES.ownercode00000000001!
