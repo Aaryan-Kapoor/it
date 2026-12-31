@@ -8,12 +8,21 @@ name: It on master
 # What passed is known by the files themselves: a pull request's run that passed leaves a note
 # named for the git tree it was run on, and the tree of the commit on master is looked up among
 # them. Where there is no such note, or it cannot be read, everything is run.
+#
+# Of several merges in a row, the newest is tested, and with it all that came before it. The run
+# that is going is left to finish, so that there is always one that ends, and of those waiting
+# behind it only the newest is kept, as GitHub does in every group. Where it fails, any of the
+# merges since the last run that passed may be the reason.
 on:
   push:
     branches: [master]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 defaults:
   run:

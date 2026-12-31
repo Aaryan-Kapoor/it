@@ -62,6 +62,14 @@ describe('a push to master', () => {
     expect(found({ artifacts: [note()] }).output).toBe('')
   })
 
+  test('waits for the run that is going, and gives its place to a newer push: the group is one for all of master, and ends nothing', () => {
+    expect(master).toMatch(/^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}\n {2}cancel-in-progress: false$/m)
+    // The main workflow, called by it, is told the caller's name. Were its group the same, GitHub would end both
+    const group = /^concurrency:\n {2}group: (.+)$/m
+    expect(group.exec(main)[1]).toMatch(/github\.sha/)
+    expect(group.exec(main)[1]).not.toBe(group.exec(master)[1])
+  })
+
   test('runs the main workflow whenever no run was found, and only a gate that passed leaves a note', () => {
     expect(master).toMatch(/^on:\n {2}push:\n {4}branches: \[master\]$/m)
     expect(master).toMatch(/^ {4}if: \$\{\{ !cancelled\(\) && needs\.passed\.outputs\.run == '' \}\}\n {4}uses: \.\/\.github\/workflows\/it\.yml$/m)

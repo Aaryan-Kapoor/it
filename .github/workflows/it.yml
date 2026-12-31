@@ -18,8 +18,9 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run before it. On master every
-# commit's run is left to finish: it is the record of whether that commit passed.
+# A newer push to a pull request replaces the run before it. A push to master
+# has the group of the workflow that calls this one (master.yml), and no other
+# run replaces it here: this group is of its commit alone.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
