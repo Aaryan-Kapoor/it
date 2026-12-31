@@ -5767,6 +5767,7 @@ describe('displays and machines', () => {
         'notifications.seen.opened',
         'machines.heard',
         'artifacts.lately',
+        'machines.models',
       ],
       now: expect.any(Number),
     })

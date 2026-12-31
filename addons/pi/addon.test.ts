@@ -277,6 +277,22 @@ describe('the Pi add-on', () => {
     expect(process.env.IT_PI_SESSION).toBeUndefined()
   })
 
+  it('says and asks nothing in a Pi that It started only to ask which models it has', async () => {
+    standIn()
+    await connect()
+    delete process.env.IT_PI_SESSION
+    process.env.IT_ONLY_ASKED = '1'
+    try {
+      const p = pi('only-asked')
+      p.start()
+      await second()
+      await second()
+      expect([process.env.IT_PI_SESSION, asked.length]).toEqual([undefined, 0])
+    } finally {
+      delete process.env.IT_ONLY_ASKED
+    }
+  })
+
   it('asks the connector for this conversation, as pi, once a second', async () => {
     standIn()
     await connect()

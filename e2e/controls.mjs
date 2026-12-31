@@ -3,11 +3,16 @@
 // agents and locked to a page, and the first page of the tour from the armchair to its end. The
 // unit tests of these have no layout, so a button that is drawn under something else, or that
 // takes no press, passes them all. What came of a press is asked of the `it` command wherever it
-// can say. It needs the stack running (node e2e/stack.mjs), and nothing that another script did.
+// can say. And the composer's menu of models, which stays open while a machine says anew what its
+// agent apps have: the lists come to an open tab by themselves, apart from everything else that
+// is told of a machine. It needs the stack running (node e2e/stack.mjs), and nothing that another script did.
 //
 //   node e2e/controls.mjs
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { it, needsStack, noteFound, PRIVATE_MARK, sleep } from './lib.mjs'
+import { ask, it, machineToken, needsStack, noteFound, noteSecret, PRIVATE_MARK, sleep } from './lib.mjs'
+import { join } from './login.mjs'
 import { printCleanly, verdict } from './logs.mjs'
 import { APP, open } from './site.mjs'
 
@@ -56,6 +61,7 @@ const part = async (what, doing) => {
 
 let browser
 let touring = false
+let machine
 try {
   for (const page of PAGES) await it(home, ['create', page.title, '--id', page.id, '--dir', plan])
   browser = await open()
@@ -249,6 +255,106 @@ try {
     )
   })
 
+  await part('the composer’s menu of models follows what a machine says while it is open', async () => {
+    // A machine of this run's own, which has no connector: what it says is said here, as its connector would
+    machine = mkdtempSync(path.join(os.tmpdir(), 'it-controls-'))
+    const name = `Models ${tag}`
+    const { machine: id } = await join(machine, name)
+    const itsToken = await machineToken(machine)
+    const says = async (what, args) => {
+      const said = await ask('mutation', what, args, itsToken)
+      if (!said.ok) throw new Error(`${what} was refused: ${said.code}`)
+    }
+    const apps = ['claude-code', 'pi', 'hermes']
+    const reports = () =>
+      says('machines:report', {
+        connectorVersion: '99.0.0',
+        harnesses: apps.map((app) => ({ id: app, version: '99.0.0', addon: 'connected' })),
+        starts: apps,
+      })
+    const claude = (...labels) => ({ models: labels.map((label) => ({ id: label.toLowerCase().replaceAll(' ', '-'), label })), efforts: [] })
+    const none = { models: [], efforts: [] }
+    const models = (startModels) => says('workspaces:models', { startModels, asked: true })
+    await reports()
+    await models({ 'claude-code': claude('Opus 1'), pi: { ...none, why: 'late' } })
+    const { token } = await page.evaluate(() => fetch('/session/token', { method: 'POST', headers: { 'x-it-site': '1' } }).then((r) => r.json()))
+    noteSecret('the token of the browser that pressed the site’s controls', token)
+    for (const harness of apps) await ask('mutation', 'machines:toggle', { machineId: id, harness, on: true }, token)
+
+    /**
+     * This machine as each list of machines had it that came over the live connection. Only by its own
+     * row: the list comes again for whatever changes of any machine, as when the stack's own says
+     * which version is the newest, some seconds after it has started.
+     */
+    const rows = []
+    page.on('websocket', (socket) => {
+      const pieces = []
+      socket.on('framereceived', ({ payload }) => {
+        let said = JSON.parse(String(payload))
+        // A long answer comes in pieces
+        if (said.type === 'TransitionChunk') {
+          pieces.push(said.chunk)
+          if (pieces.length < said.totalParts) return
+          said = JSON.parse(pieces.splice(0).join(''))
+        }
+        for (const { value } of said.modifications ?? []) {
+          const row = Array.isArray(value) && value.find((m) => m?.id === id && m.wanted)
+          if (row) rows.push(JSON.stringify(row))
+        }
+      })
+    })
+    await page.goto(APP)
+    await page.locator('.pl-words').click({ position: { x: 90, y: 28 } })
+    await page.locator('.cp-words').waitFor()
+    // What has just come up takes no second press for a moment
+    await page.waitForTimeout(1200)
+    await page.locator('.cp [data-menu="machine"]').click()
+    await page.locator('.pop [data-row]', { hasText: name }).click()
+    await page.locator('.cp [data-menu="model"]').click()
+    const side = (app) => page.locator(`.pop-side-b[aria-label="${app}"]`).click()
+    const menu = async () => ({
+      names: await page.locator('.pop-list .pop-name').allInnerTexts(),
+      said: (await page.locator('.pop-list-said').allInnerTexts()).join(' '),
+    })
+    const shows = async (names, said) => {
+      const right = (now) => now.names.slice(1).join() === names.join() && said.test(now.said)
+      return right((await until(async () => right(await menu()) && (await menu()))) || (await menu())) || JSON.stringify(await menu())
+    }
+
+    await side('Claude Code')
+    const first = await shows(['Opus 1'], /^$/)
+    await models({ 'claude-code': claude('Opus 2', 'Sonnet 2'), pi: { ...none, why: 'late' } })
+    const anew = await shows(['Opus 2', 'Sonnet 2'], /^$/)
+    // Its connector has none to say of its own, as one that has only just started, and Claude Code does not answer it
+    await models({ 'claude-code': { ...none, why: 'late' }, pi: { ...none, why: 'late' } })
+    const late = await shows(['Opus 2', 'Sonnet 2'], /^Claude Code did not answer in time when it was last asked\. These are the models it named before\.$/)
+    check(
+      'the menu of models, open all along, takes on a new list of an agent app’s as its machine says it, and that the app did not answer, with the models it named before kept',
+      first === true && anew === true && late === true,
+      JSON.stringify({ first, anew, late }),
+    )
+
+    await side('Hermes Agent')
+    const unasked = await shows([], /^Hermes Agent names its models only inside a conversation/)
+    await side('Pi')
+    const never = await shows([], /^Pi did not answer in time when it was asked which models it has\./)
+    await sleep(1000)
+    // It was sent as the tab was opened, so that it would be seen here if it came again with something new
+    const before = rows.at(-1)
+    rows.length = 0
+    // A machine that says again that it is there, and an app's list that no tab from before is told of
+    await reports()
+    await models({ 'claude-code': { ...none, why: 'late' }, pi: claude('Llama 3') })
+    const answered = await shows(['Llama 3'], /^$/)
+    await sleep(1000)
+    const again = rows.filter((row) => row !== before)
+    check(
+      'and says so of an app that cannot be asked, and of one that never answered until it does, without the machine being sent to the tab again for it',
+      unasked === true && never === true && answered === true && before !== undefined && again.length === 0,
+      JSON.stringify({ unasked, never, answered, before, again }),
+    )
+  })
+
   const wrote = browser.problems.filter((p) => !p.own).map((p) => p.says)
   check('no script of the site’s or of a page’s wrote or threw an error meanwhile', wrote.length === 0, wrote.join('; '))
 } catch (err) {
@@ -258,6 +364,10 @@ try {
   if (browser) noteFound('the console of the browser that pressed the site’s controls', browser.leaked)
   if (touring) await it(home, ['tour', 'clear'], agent).catch(() => {})
   for (const page of PAGES) await it(home, ['delete', page.id]).catch(() => {})
+  if (machine) {
+    await it(machine, ['logout']).catch(() => {})
+    rmSync(machine, { recursive: true, force: true })
+  }
 }
 check('nothing the browser was given to write down was a credential', !browser?.leaked.length, browser?.leaked.join(', '))
 console.log(`\n${results.filter(Boolean).length} of ${results.length} passed`)

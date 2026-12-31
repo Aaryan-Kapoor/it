@@ -9,6 +9,7 @@
 // cannot be kept as it is asked for is kept in the nearest way that can be started, and says so
 // once, with a way back: a model whose app is on another machine moves the run there, and a
 // machine without the app starts another.
+import { EFFORT_WITH_MODEL, modelNamed } from '@it/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appName } from './appmark'
 import {
@@ -18,6 +19,7 @@ import {
   askingOf,
   askings,
   effortsOf,
+  everyRow,
   FAVOURITES_KEPT,
   favourites,
   type MachineChoice,
@@ -28,6 +30,7 @@ import {
   startableOn,
   toggleFavourite,
 } from './composer-data'
+import { useWithModels } from './machine-models'
 import {
   type AppChoice,
   appChoices,
@@ -81,6 +84,10 @@ export interface Choices {
   machineGone: string | null
   /** The model chosen last for this app, by its id, where the chosen machine does not offer it and the app's default is used. */
   modelGone: string | null
+  /** Whether that is only because the app has not said which models it has. */
+  modelsUnsaid: boolean
+  /** Whether what the machines offer is still on its way to this tab. */
+  modelsWaiting: boolean
   /** The apps of the model menu's side list. */
   rows: AppRow[]
   /** The model chosen, or nothing for the app's own default. */
@@ -126,7 +133,8 @@ export interface Writing {
  * `follows` is for Settings, which shows what is remembered and starts nothing: a choice made in another tab is then the one here, whatever was chosen here before it.
  * `writing` is for the composer, while there is a word or a file in it.
  */
-export function useChoices(machines: readonly MachineRow[], now: number, { follows = false, writing }: { follows?: boolean; writing?: Writing } = {}): Choices {
+export function useChoices(those: readonly MachineRow[], now: number, { follows = false, writing }: { follows?: boolean; writing?: Writing } = {}): Choices {
+  const { machines, waiting } = useWithModels(those)
   const [lately, setKept] = useState<Remembered>(remembered)
   const held = writing?.held
   // What is written goes by what it is held to, and by nothing that was chosen elsewhere since
@@ -182,10 +190,18 @@ export function useChoices(machines: readonly MachineRow[], now: number, { follo
   // What a fill brought of these two is for the one app on the one machine that it was chosen for
   const brought = over.machineId === machine?.id && over.appId === cid
   const wantedModel = (brought ? over.model : null) ?? kept.model?.[cid]
-  const chosenModel = offered?.models.find((x) => x.id === wantedModel) ?? null
-  const modelGone = (offered && !chosenModel && wantedModel) || null
+  const chosenModel = modelNamed(offered, wantedModel)
+  /** The models that are here are not all, and one that was chosen before is not among them by its own name: it is asked for by that name meanwhile. */
+  // Not for T3 Code, whose names are there: an old short name is the one it stands for, since T3 Code has none. But one
+  // with its size in brackets, which a machine's record leaves out, is not taken for the smaller one that is there
+  const awaited =
+    waiting && wantedModel && chosenModel?.id !== wantedModel && !(chosenModel && app?.via === 't3' && !wantedModel.includes('[')) ? wantedModel : null
+  const modelGone = (offered && !awaited && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
-  const effort = efforts.find((x) => x === ((brought ? over.effort : null) ?? kept.effort?.[cid])) ?? null
+  /** Whether its command takes an effort where no model is named. */
+  const effortAlone = app !== null && !(EFFORT_WITH_MODEL as readonly string[]).includes(app.harness)
+  const wantedEffort = (brought ? over.effort : null) ?? kept.effort?.[cid]
+  const effort = efforts.find((x) => x === wantedEffort) ?? ((awaited || (waiting && !offered && effortAlone)) && wantedEffort ? wantedEffort : null)
   const modes = app ? askings(app.harness, app.via) : []
   const keptMode = app ? kept.mode?.[app.harness] : undefined
   const fallback = app ? defaultMode(app.harness, machine) : null
@@ -384,8 +400,14 @@ export function useChoices(machines: readonly MachineRow[], now: number, { follo
     instead,
     machineGone,
     modelGone,
+    modelsWaiting: waiting,
+    modelsUnsaid: Boolean(offered?.why && offered.why !== 'none' && !offered.models.length),
     rows: appRows(machines, machine, now),
-    model: chosenModel ? { id: chosenModel.id, name: modelShort(chosenModel.label) } : null,
+    model: awaited
+      ? { id: awaited, name: chosenModel ? modelShort(chosenModel.label, app!.harness) : awaited.split('/').at(-1)! }
+      : chosenModel
+        ? { id: chosenModel.id, name: modelShort(chosenModel.label, app!.harness) }
+        : null,
     effort,
     efforts,
     asking: app ? askingOf(app.harness, modeId, app.via) : null,
@@ -405,7 +427,7 @@ export function useChoices(machines: readonly MachineRow[], now: number, { follo
     chooseMachine,
     chooseT3,
     chooseFolder,
-    star: (x) => setStarred(toggleFavourite(x)),
+    star: (x) => setStarred(toggleFavourite(x, everyRow(appRows(machines, machine, now), machine, app?.via === 't3'))),
     fill,
     unfill,
     quiet,
