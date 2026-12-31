@@ -147,7 +147,9 @@ describe('the way into the tour, for someone with no pages', () => {
     expect(host.textContent).toContain('needs add-on approval')
     expect(host.textContent).toContain('A conversation that is open in Codex still gets what you do.')
     // What to do, as a person who runs Codex in a terminal does it, and with no app to look for
-    expect(host.textContent).toContain('Codex needs add-on approval. Start Codex again, and choose “Trust all and continue” when it asks to review hooks.')
+    expect(host.textContent).toContain(
+      'Codex needs add-on approval. Approve them under Machines, or start Codex again and choose “Trust all and continue” when it asks to review hooks.',
+    )
     expect(host.textContent).not.toContain('Open the app')
     expect(host.textContent).not.toContain('In T3 Code')
     // Where T3 Code is on that machine too, as setup's words for Codex there say, it is said that nothing needs approving in T3 Code

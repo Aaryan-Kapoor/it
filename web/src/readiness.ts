@@ -8,11 +8,11 @@ export interface PageConnection {
 }
 
 /**
- * What a person does so that Codex runs It's hooks, as `it setup` says it: Codex asks to review
- * them only as it starts, and in its terminal "Trust all and continue" approves them. How its
- * desktop app asks is not known, and nothing here says that it asks otherwise.
+ * What a person does so that Codex runs It's hooks, as `it setup` says it: they approve them on
+ * the site, under Machines (approval.tsx), or in Codex, which asks to review them only as it
+ * starts, and in whose terminal "Trust all and continue" approves them.
  */
-export const CODEX_TRUST = 'Start Codex again, and choose “Trust all and continue” when it asks to review hooks'
+export const CODEX_TRUST = 'Approve them under Machines, or start Codex again and choose “Trust all and continue” when it asks to review hooks'
 /**
  * Said beside it where T3 Code is on the machine, as setup says it there: Codex never asks in a
  * thread of T3 Code, and what is done on a page reaches the thread through T3 Code. The machine

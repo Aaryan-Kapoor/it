@@ -1,7 +1,13 @@
 import {
+  ALIVE,
+  APPROVE_AGAIN_MS,
+  APPROVE_MS,
+  APPROVED_SAID_MS,
+  APPROVES,
   CONVERSATIONS_OWN,
   HARNESSES,
   type Harness,
+  HOOKS_MOST,
   LIMITS,
   modesKnown,
   newer,
@@ -49,6 +55,9 @@ const view = (m: Doc<'machines'>) => ({
   latest: m.latest ?? null,
   upgrade: m.upgrade ?? null,
   turnOn: m.turnOn ?? [],
+  review: m.review ?? [],
+  approves: m.approves ?? [],
+  approve: m.approve ?? [],
   harnesses: m.harnesses ?? [],
   wanted: m.wanted ?? [],
   reopens: m.reopens ?? false,
@@ -402,6 +411,132 @@ export const turningOn = mutation({
       turnOn: now.map((t) => (t === was ? { harness: t.harness, at: Date.now(), state, ...(state === 'failed' && why ? { why: why.slice(0, 300) } : {}) } : t)),
     })
     return true
+  },
+})
+
+/**
+ * The machine says which hooks of It's an agent app there asks the person to approve, as the app
+ * itself lists them, or why they cannot be approved from the site, or, with neither, that nothing
+ * waits. By saying any of these it says that it takes an approval of them from the site. This is what the person is shown before they approve, so nothing of it is cut short or
+ * made over: one that is too much, or that holds a character which could make it read as
+ * something else, is refused whole, and then nothing can be approved. An approval that was not
+ * taken is said of what there was then, and no longer once the machine says something else: it
+ * says what there is now before it says that one was not taken.
+ */
+export const review = mutation({
+  args: {
+    harness: v.string(),
+    token: v.optional(v.string()),
+    hooks: v.optional(v.array(v.object({ event: v.string(), command: v.string() }))),
+    why: v.optional(v.string()),
+  },
+  handler: async (ctx, { harness, token, hooks, why }) => {
+    const { machine } = await requireMachine(ctx)
+    if (!(APPROVES as readonly string[]).includes(harness)) fail('invalid', 'That agent app asks for no approval that can be given from the site.')
+    if (token !== undefined || hooks !== undefined) {
+      const plain = (s: string) => s.length > 0 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(s)
+      const fits =
+        token !== undefined &&
+        /^[0-9a-f]{64}$/.test(token) &&
+        hooks !== undefined &&
+        hooks.length > 0 &&
+        hooks.length <= HOOKS_MOST.hooks &&
+        hooks.every((h) => /^[A-Za-z]{1,40}$/.test(h.event) && h.command.length <= HOOKS_MOST.command && plain(h.command))
+      if (!fits) fail('invalid', 'Those are not hooks that can be shown as they are.')
+    }
+    const others = (machine.review ?? []).filter((r) => r.harness !== harness)
+    const now = token && hooks ? [{ harness, token, hooks }] : why ? [{ harness, why: why.slice(0, 300) }] : []
+    const all = [...others, ...now]
+    const approvals = (machine.approve ?? []).filter((a) => a.harness !== harness || a.state !== 'failed')
+    await ctx.db.patch(machine._id, {
+      review: all.length ? all : undefined,
+      approves: [...new Set([...(machine.approves ?? []), harness])],
+      approve: approvals.length ? approvals : undefined,
+    })
+    return null
+  },
+})
+
+/**
+ * The person approves It's hooks in an agent app on a machine, having been shown them: `hooks` is
+ * what was on their screen and `token` what stood for it, and it is their approval of those and no
+ * others. Both are held to what the machine says now, and are handed to it with the approval, for
+ * it to hold to what the app lists. The app asks because
+ * hooks run commands on the machine, so the answer is the person's alone: from a browser paired
+ * as their own, and never from a machine, which is to say never from an agent there, nor from a
+ * screen or a page. Nothing here runs anything. The machine hands the approval to the app, by the
+ * app's own means, only where the app still lists exactly these hooks and they are as It wrote
+ * them, and answers with `approving`. It is for now: a machine that is off is not asked, and one
+ * that hears of it too late does not act on it.
+ */
+export const approve = mutation({
+  args: { machineId: v.id('machines'), harness: v.string(), token: v.string(), hooks: v.array(v.object({ event: v.string(), command: v.string() })) },
+  handler: async (ctx, { machineId, harness, token, hooks }) => {
+    const { user } = await requireOwner(ctx)
+    const m = await ownMachine(ctx, user._id, machineId)
+    if (m.revoked) fail('not_found', 'No such machine.')
+    if (!(APPROVES as readonly string[]).includes(harness)) fail('invalid', 'It’s hooks in that agent app cannot be approved from here.')
+    if (!(m.wanted ?? []).includes(harness)) fail('invalid', 'Connect that agent app on this machine first.')
+    if (!(m.harnesses ?? []).some((h) => h.id === harness && h.addon === 'needs_approval'))
+      fail('conflict', 'That machine does not say that the app still waits for your approval.')
+    // Its own record says when it was heard from only once an hour, where it had nothing else to say (lib/heard.ts)
+    if (m.offAt !== undefined || Date.now() - (await heardFrom(ctx, m)) > ALIVE.onlineMs)
+      fail('conflict', 'That machine is off, so nothing was approved. Approve once it is on.')
+    const said = (m.review ?? []).find((r) => r.harness === harness)
+    const same = said?.hooks?.length === hooks.length && hooks.every((h, i) => h.event === said.hooks![i]!.event && h.command === said.hooks![i]!.command)
+    if (!said?.token || said.token !== token || !same)
+      fail('conflict', 'It’s hooks there changed after you looked at them, so nothing was approved. Look at them again.')
+    const now = m.approve ?? []
+    const was = now.find((a) => a.harness === harness)
+    // Given again while it is asked for or at work, it is the same approval
+    if (was && was.token === token && (was.state === 'asked' || was.state === 'working') && Date.now() - was.at < APPROVE_MS) return null
+    if (was?.state === 'failed' && Date.now() - was.at < APPROVE_AGAIN_MS) fail('rate_limited', 'Wait a few seconds before trying again.')
+    await ctx.db.patch(m._id, {
+      approve: [...now.filter((a) => a.harness !== harness), { harness, token, hooks, at: Date.now(), state: 'asked' as const }].slice(-APPROVES.length),
+    })
+    log('machine.approve_asked', { userId: user._id, machineId: m._id, harness })
+    return null
+  },
+})
+
+/**
+ * The machine says how far an approval has got. Only one that the person gave is spoken of. As it
+ * begins it is answered with the hooks that were approved, as the person was shown them, and does
+ * nothing without them: false where the person approved nothing there, or so long ago that they
+ * were told it was not known to have been taken. As it ends it names the approval by its `token`,
+ * so that what became of one is never taken for what became of another given since.
+ */
+export const approving = mutation({
+  args: {
+    harness: v.string(),
+    state: v.union(v.literal('working'), v.literal('failed'), v.literal('done')),
+    token: v.optional(v.string()),
+    why: v.optional(v.string()),
+    open: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { harness, state, token, why, open }) => {
+    const { machine } = await requireMachine(ctx)
+    const now = machine.approve ?? []
+    const was = now.find((a) => a.harness === harness)
+    const under = was?.state === 'asked' || was?.state === 'working'
+    if (!was || !under || (state === 'working' ? Date.now() - was.at > APPROVE_MS : token !== was.token)) return false
+    await ctx.db.patch(machine._id, {
+      approve: now.map((a) =>
+        a !== was
+          ? a
+          : {
+              harness: a.harness,
+              token: a.token,
+              hooks: a.hooks,
+              // At work, it is as old as when the person gave it: a machine that begins again and again does not keep it alive
+              at: state === 'working' ? a.at : Date.now(),
+              state,
+              ...(state === 'failed' && why ? { why: why.slice(0, 300) } : {}),
+              ...(state === 'done' && open !== undefined ? { open } : {}),
+            },
+      ),
+    })
+    return { token: was.token, hooks: was.hooks }
   },
 })
 
@@ -781,9 +916,20 @@ export const report = mutation({
     const turns = (machine.turnOn ?? []).filter(
       (t) => t.state === 'asked' || t.state === 'working' || clean.some((h) => h.id === t.harness && h.addon === 'disabled'),
     )
+    // What there was to approve goes once the app asks for it no more, and with a connector of another
+    // version, which may be one that takes no approval from here: one that does says it again
+    const waits = (harness: string) => clean.some((h) => h.id === harness && h.addon === 'needs_approval')
+    const reviews = moved ? [] : (machine.review ?? []).filter((r) => waits(r.harness))
+    // That one was not taken is said for as long as the app asks, and that one was for a while after.
+    // One that nothing more was heard of was cut short: the machine is there, and says how its app stands
+    const approvals = (machine.approve ?? []).filter((a) =>
+      a.state === 'failed' ? waits(a.harness) : Date.now() - a.at < (a.state === 'done' ? APPROVED_SAID_MS : APPROVE_MS),
+    )
     const same =
       says(machine.harnesses ?? [], clean) &&
       turns.length === (machine.turnOn ?? []).length &&
+      reviews.length === (machine.review ?? []).length &&
+      approvals.length === (machine.approve ?? []).length &&
       machine.connectorVersion === connectorVersion &&
       machine.latest === knows &&
       machine.system === on &&
@@ -811,6 +957,9 @@ export const report = mutation({
         modes: chooses,
         starts: startsNow,
         turnOn: turns.length ? turns : undefined,
+        review: reviews.length ? reviews : undefined,
+        ...(moved ? { approves: undefined } : {}),
+        approve: approvals.length ? approvals : undefined,
         ...(first ?? {}),
         // An upgrade that was asked for on the site is over once the machine runs another version:
         // it is kept as done, with the version, for the site to say what is left to do there

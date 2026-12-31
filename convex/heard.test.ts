@@ -3,7 +3,7 @@
 // list of pages, workspaces or machines is read and sent again for it; that whatever goes by when
 // a machine was last heard from goes by both, whoever asks and in whichever way; and that nothing
 // of it is left once the machine has gone.
-import { ALIVE } from '@it/protocol'
+import { ALIVE, APPROVE_AGAIN_MS } from '@it/protocol'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
@@ -81,6 +81,69 @@ async function beats(f: Awaited<ReturnType<typeof fixture>>, n: number) {
     await f.report()
   }
 }
+
+describe('the hooks of It’s that wait on a machine for the person’s approval', () => {
+  const HOOKS = [{ event: 'stop', command: '/home/ana/.it/bin/it hook codex' }]
+  const SHOWN = { harness: 'codex', token: 'a'.repeat(64), hooks: HOOKS }
+  async function waiting() {
+    const f = await fixture()
+    const beat = async (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        vi.advanceTimersByTime(ALIVE.everyMs)
+        await f.report({ harnesses: [{ id: 'codex', version: '0.180.0', addon: 'needs_approval' }] })
+      }
+    }
+    await f.laptop.mutation(api.machines.choose, { harnesses: ['codex'] })
+    await beat()
+    await f.laptop.mutation(api.machines.review, SHOWN)
+    return {
+      ...f,
+      beat,
+      approve: () => f.owner.mutation(api.machines.approve, { machineId: f.ids.laptop, ...SHOWN }),
+      answer: (what: Record<string, unknown>) => f.laptop.mutation(api.machines.approving, { harness: 'codex', ...what } as never),
+      /** The machine as an open tab has it: from the list that is sent only with something new in it. */
+      inTab: async () => (await f.owner.query(api.machines.list, { heard: false })).find((m) => m.id === f.ids.laptop)!,
+    }
+  }
+
+  test('can be approved on a machine that has long had nothing new to say, and not on one that has gone quiet or said that it stops', async () => {
+    const f = await waiting()
+    await f.beat(20)
+    // Its own record is as old as when it last said something new, and it is there all the same
+    expect(Date.now() - (await f.own())!.lastSeenAt).toBeGreaterThan(ALIVE.onlineMs)
+    await expect(f.approve()).resolves.toBeNull()
+    expect((await f.inTab()).approve).toMatchObject([{ state: 'asked' }])
+    await f.beat(20)
+    vi.advanceTimersByTime(ALIVE.onlineMs + 1)
+    await expect(f.approve()).rejects.toThrow('That machine is off')
+    await f.beat()
+    await expect(f.approve()).resolves.toBeNull()
+    await f.laptop.mutation(api.machines.stopping, {})
+    await expect(f.approve()).rejects.toThrow('That machine is off')
+  })
+
+  test('and each step of the approval are in the list that an open tab is sent, as soon as they are so and with no report between', async () => {
+    const f = await waiting()
+    await f.beat(20)
+    expect(await f.inTab()).toMatchObject({ review: [SHOWN], approves: ['codex'], approve: [], off: false })
+    await f.approve()
+    expect((await f.inTab()).approve).toMatchObject([{ state: 'asked', token: SHOWN.token }])
+    await f.answer({ state: 'working' })
+    expect((await f.inTab()).approve).toMatchObject([{ state: 'working' }])
+    await f.answer({ state: 'failed', token: SHOWN.token, why: 'Codex refused to note the approval.' })
+    expect((await f.inTab()).approve).toMatchObject([{ state: 'failed', why: 'Codex refused to note the approval.' }])
+    vi.advanceTimersByTime(APPROVE_AGAIN_MS)
+    await f.approve()
+    await f.answer({ state: 'working' })
+    await f.answer({ state: 'done', token: SHOWN.token, open: true })
+    expect((await f.inTab()).approve).toMatchObject([{ state: 'done', open: true }])
+    // Others wait there by now, or none can be approved
+    await f.laptop.mutation(api.machines.review, { harness: 'codex', why: 'Codex cannot read its settings file there.' })
+    expect((await f.inTab()).review).toEqual([{ harness: 'codex', why: 'Codex cannot read its settings file there.' }])
+    await f.laptop.mutation(api.machines.stopping, {})
+    expect((await f.inTab()).off).toBe(true)
+  })
+})
 
 describe('a machine that says it is there', () => {
   test('writes one small record and leaves its own as it was, and all that goes by it knows that it is there', async () => {

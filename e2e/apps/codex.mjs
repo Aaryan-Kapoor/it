@@ -1,6 +1,6 @@
 // It's Codex add-on, against the real Codex program, with no account and no real model.
 //
-//   node e2e/apps/codex.mjs <the codex program> [--version <x.y.z>]
+//   node e2e/apps/codex.mjs <the codex program> [--version <x.y.z>] [--no-daemon]
 //
 // Everything runs in a folder of its own: a home, a CODEX_HOME and an It folder that nothing
 // else uses, so that the Codex and the It of whoever runs it are never read or written. It is
@@ -15,7 +15,20 @@
 //    off, and turned on again, both say it is on. Then the person's own step is taken in Codex's
 //    own terminal interface, run in a terminal of its own: it says the hooks need review, and
 //    "Trust all and continue" is chosen. Codex then says the hooks are trusted, and `it status`
-//    says the add-on is connected.
+//    says the add-on is connected. The approval is then taken out of Codex's settings again, and
+//    the same step taken on It's own site: with a conversation open in Codex's terminal, in which
+//    Codex runs no hook, the person presses "Review and approve" for Codex on the Machines page of
+//    the paired browser, is shown the command Codex lists, and approves. Codex says that It's four
+//    hooks are trusted, has the very same noted in its settings as after its own question, and
+//    leaves a hook of the person's own unapproved, which never runs. With a file of the plugin
+//    changed by another program while the person reads, Approve approves nothing; changed in It's
+//    folder too, or with a hook switched off in Codex, there is nothing to approve, and the page
+//    says why. An app server that was running before the approval, as T3 Code and Codex's desktop
+//    app each run one, runs the hooks in a conversation begun after it. Step 2 then goes
+//    on in the terminal that was open all along, where It's hooks now run. Where Codex's terminals
+//    share no server, as with `--no-daemon` and where Windows runs Codex as an administrator, as
+//    GitHub's runners do, the page says that such a conversation has to be opened again: it is seen
+//    to go on without the hooks until it is, and to run them then.
 // 2. With a stand-in for the model. Codex is pointed at a stand-in on this machine through its
 //    own settings (`model_providers.<id>.base_url`, with a made-up key), and a prompt is typed into
 //    that same terminal. The stand-in answers with a command that runs `it create --open`, and the
@@ -78,6 +91,8 @@ const CODEX = windows ? [process.execPath, path.join(path.dirname(program), '..'
 /** The folder the Codex under test is installed in: each of its programs is in it. */
 const codexPackages = path.resolve(path.dirname(program), '..', '@openai')
 const wanted = option('--version')
+/** With `--no-daemon`, Codex's terminal is given that: it then holds its conversation itself, and shares no server, as where Windows runs Codex as an administrator. */
+const ALONE = args.includes('--no-daemon') ? ['--no-daemon'] : []
 const base = Number(process.env.IT_PORT || 5700)
 const modelPort = base + 90
 const CLI = process.env.IT_CLI ? path.resolve(process.env.IT_CLI) : path.join(root, 'packages', 'cli', 'dist', 'it.mjs')
@@ -206,6 +221,8 @@ async function appServer() {
   let buf = ''
   let next = 1
   const waiting = new Map()
+  /** What it says unasked, in order. */
+  const notes = []
   child.stderr.on('data', () => {})
   child.stdout.on('data', (d) => {
     buf += d
@@ -218,7 +235,8 @@ async function appServer() {
       } catch {
         continue
       }
-      if (m.id !== undefined && waiting.has(m.id)) {
+      if (m.id === undefined) notes.push(m)
+      else if (waiting.has(m.id)) {
         const { resolve, reject } = waiting.get(m.id)
         waiting.delete(m.id)
         m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result)
@@ -257,6 +275,7 @@ async function appServer() {
   child.stdin.write(`${JSON.stringify({ method: 'initialized', params: {} })}\n`)
   return {
     request,
+    notes,
     close: async () => {
       child.stdin.end()
       await stopped(child, 5000)
@@ -282,9 +301,9 @@ const pluginLine = async () => {
  * Codex's own terminal interface, in a terminal of its own, as a person runs `codex` in a
  * window. What it shows is kept, and read with its terminal's codes taken out.
  */
-function terminal() {
+function terminal(words = []) {
   const python = process.env.IT_E2E_PYTHON || (windows ? 'python' : 'python3')
-  const child = spawn(python, [path.join(here, 'codex', windows ? 'terminal-windows.py' : 'terminal.py'), '120', '40', ...CODEX], {
+  const child = spawn(python, [path.join(here, 'codex', windows ? 'terminal-windows.py' : 'terminal.py'), '120', '40', ...CODEX, ...ALONE, ...words], {
     env,
     cwd: work,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -512,6 +531,7 @@ async function handed(id, ms) {
 
 let serve
 let tui
+let running
 let browser
 try {
   // ---------------------------------------------------------------------------------------
@@ -601,6 +621,79 @@ trust_level = "trusted"
     JSON.stringify(await codexState()),
   )
 
+  /** Codex's terminal as it says, as it starts, that hooks need review, once `choice` is the one of its answers that is shown chosen, and then taken. */
+  const answered = async (choice, chosen) => {
+    // Windows's pseudo console draws a letter it has drawn before by moving the cursor past it, so
+    // there the first letter of "need" may not be in what it shows
+    const asked = await tui.until(windows ? /Hooksn?eedreview.*Trustallandcontinue/ : /Hooksneedreview.*Trustallandcontinue/, 60_000)
+    check('Codex’s terminal says that hooks need review as it starts', asked, tui.plain().slice(-1500))
+    // A choice below the first, as a person makes it: down, and Enter once the terminal shows it
+    // chosen. A key pressed before the question takes keys is lost, so Down is pressed again until it shows
+    let on = false
+    for (let tries = 0; tries < 10 && !on; tries++) {
+      const from = tui.mark()
+      tui.type('\x1b[B')
+      on = await tui.until(chosen, 1500, from)
+    }
+    check(`Codex’s terminal shows “${choice}” chosen`, on, tui.plain().slice(-1500))
+    tui.type('\r')
+    return tui.until(/AskCodextodoanything|Implement\{feature\}|Explainthiscodebase/, 30_000, tui.mark())
+  }
+  /** Codex's terminal is left as a person leaves it. */
+  const left = async () => {
+    tui.type('\x03')
+    await sleep(500)
+    tui.type('\x03')
+    // On Windows Codex keeps a terminal of its own running for the commands it ran, and Codex 0.169.0
+    // then takes Ctrl-C for that terminal and stays open: it is left with its own command, /quit
+    if (windows) {
+      for (let end = Date.now() + 5000; Date.now() < end && tui.child.exitCode === null; ) await sleep(200)
+      if (tui.child.exitCode === null) {
+        tui.type('/quit')
+        await sleep(700)
+        tui.type('\r')
+      }
+    }
+    await stopped(tui.child, 15_000)
+  }
+
+  // The person's own step in Codex: its terminal interface says the hooks need review as it
+  // starts, and "Trust all and continue" is chosen
+  tui = terminal()
+  await answered('Trust all and continue', /›2\.Trustallandcontinue/)
+  hooks = await itsHooks().catch((e) => e)
+  check(
+    'chosen “Trust all and continue”, Codex says It’s four hooks are trusted',
+    Array.isArray(hooks) && hooks.length === 4 && hooks.every((h) => h.trustStatus === 'trusted'),
+    Array.isArray(hooks) ? hooks.map((h) => h.trustStatus).join() : hooks.message,
+  )
+  check('and it status says the add-on is connected', (await codexState())?.addon === 'connected', JSON.stringify(await codexState()))
+  // And then all as before it: what Codex noted of the approval is taken out of its settings, for
+  // the same to be done from It's site. What Codex wrote for it is kept, for that to be held to
+  await left()
+  await stopCodexServer()
+  const settingsFile = path.join(codexHome, 'config.toml')
+  const approvals = (text) => [...text.matchAll(/^\[hooks\.state(?:\."([^"]+)")?\]\n((?:(?!\[).*\n?)*)/gm)]
+  const noted = (text) =>
+    approvals(text)
+      .filter((m) => m[1])
+      .map((m) => `${m[1]}\n${m[2].trim()}`)
+      .sort()
+  const without = (text) => approvals(text).reduce((rest, m) => rest.replace(m[0], ''), text)
+  const byCodex = noted(readFileSync(settingsFile, 'utf8'))
+  writeFileSync(settingsFile, without(readFileSync(settingsFile, 'utf8')))
+  const hookSeen = path.join(itHome, 'addons', 'codex.hooks-seen')
+  rmSync(hookSeen, { force: true })
+  // With a hook of the person's own beside It's, which nobody approves from here on
+  const theirs = path.join(home, 'a-hook-of-the-persons-own-ran.txt')
+  const theirHook = windows ? `Set-Content -LiteralPath '${theirs}' -Value ran` : `touch '${theirs}'`
+  writeFileSync(path.join(codexHome, 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: theirHook }] }] } }))
+  check(
+    'with the approval taken out of its settings, Codex asks for it again, and It says so',
+    byCodex.length === 4 && (await itsHooks()).every((h) => h.trustStatus === 'untrusted') && (await codexState())?.addon === 'needs_approval',
+    JSON.stringify({ byCodex, state: await codexState() }),
+  )
+
   // It's own It, and a browser paired as the owner's, for the page to come up on. Started before
   // Codex's terminal is, so that the conversation's first turn finds them there. It is started
   // without It's own folder on its PATH, as a shell opened before It was installed has it: an
@@ -637,34 +730,10 @@ trust_level = "trusted"
   check('a browser is paired as the owner’s, and is a display the page can come up on', paired)
   const siteAt = new URL(site).origin
 
-  // The person's own step: Codex's terminal interface says the hooks need review as it starts,
-  // and "Trust all and continue" is chosen
+  // Codex's terminal is opened, and the person goes on without trusting any hook: the conversation
+  // is open, and Codex runs none of It's hooks in it
   tui = terminal()
-  // Windows's pseudo console draws a letter it has drawn before by moving the cursor past it, so
-  // there the first letter of "need" may not be in what it shows
-  const asked = await tui.until(windows ? /Hooksn?eedreview.*Trustallandcontinue/ : /Hooksneedreview.*Trustallandcontinue/, 60_000)
-  check('Codex’s terminal says It’s hooks need review as it starts', asked, tui.plain().slice(-1500))
-  // The second choice, as a person makes it: down one, and Enter once the terminal shows it chosen.
-  // A key pressed before the question takes keys is lost, so Down is pressed again until it shows
-  let onTrust = false
-  for (let tries = 0; tries < 10 && !onTrust; tries++) {
-    const from = tui.mark()
-    tui.type('\x1b[B')
-    onTrust = await tui.until(/›2\.Trustallandcontinue/, 1500, from)
-  }
-  check('Codex’s terminal shows “Trust all and continue” chosen', onTrust, tui.plain().slice(-1500))
-  tui.type('\r')
-  const ready = await tui.until(/AskCodextodoanything|Implement\{feature\}|Explainthiscodebase/, 30_000, tui.mark())
-  hooks = await itsHooks().catch((e) => e)
-  check(
-    'chosen “Trust all and continue”, Codex says It’s four hooks are trusted',
-    Array.isArray(hooks) && hooks.length === 4 && hooks.every((h) => h.trustStatus === 'trusted'),
-    Array.isArray(hooks) ? hooks.map((h) => h.trustStatus).join() : hooks.message,
-  )
-  check('and it status says the add-on is connected', (await codexState())?.addon === 'connected', JSON.stringify(await codexState()))
-
-  // ---------------------------------------------------------------------------------------
-  // 2. A click comes back into the conversation as a new turn
+  const ready = await answered('Continue without trusting', /›3\.Continuewithouttrusting/)
   check('Codex’s terminal is ready for a prompt', ready, tui.plain().slice(-1500))
   // Windows's pseudo console can draw a prompt back only after about 700 ms, and an Enter that
   // comes before it may be taken as part of a paste. There, Enter waits until the words are
@@ -678,10 +747,221 @@ trust_level = "trusted"
     } else await sleep(700)
     tui.type('\r')
   }
+  const HELLO = 'Say when you are there.'
+  await say(HELLO, /Saywhenyouarethere/)
+  const hello = await model.until((r) => r.newest.trim() === HELLO, 60_000)
+  await tui.until(/•OK/, 30_000)
+  await sleep(2000)
+  check('in a conversation opened without trusting them, Codex runs none of It’s hooks', hello?.thread && !existsSync(hookSeen), JSON.stringify(hello))
+
+  // Beside it, an app server with a conversation open in it, as T3 Code and Codex's desktop app each
+  // run one: which of It's hooks, and of the person's own, Codex says it ran in a turn there
+  running = await appServer()
+  const begun = async () => (await running.request('thread/start', { cwd: work })).thread.id
+  const ranIn = async (threadId) => {
+    const from = running.notes.length
+    const said = () => running.notes.slice(from).filter((n) => n.params?.threadId === threadId)
+    await running.request('turn/start', { threadId, input: [{ type: 'text', text: 'Say when you are here.' }] })
+    for (const end = Date.now() + 60_000; Date.now() < end && !said().some((n) => n.method === 'turn/completed'); ) await sleep(200)
+    await sleep(500)
+    return said()
+      .filter((n) => n.method === 'hook/completed')
+      .map((n) => `${n.params.run.source} ${n.params.run.eventName}`)
+      .join()
+  }
+  const openThere = await begun()
+  const ranBefore = await ranIn(openThere)
+  check('nor in one opened in an app server, as T3 Code and Codex’s desktop app run one', ranBefore === '' && !existsSync(hookSeen), ranBefore)
+  // Whether the conversation is in the server Codex's terminals share, or in the terminal's own
+  const sharing = codexServers().some(({ command }) => command.includes('--listen') && !command.includes('stdio://'))
+  if (ALONE.length) check('and Codex’s terminal holds that conversation itself', !sharing, JSON.stringify(codexServers()))
+
+  // The person's own step on It's site, with that conversation left open: Codex on the Machines
+  // page needs their approval, and what they press shows them what it is of
+  await tab.goto(`${siteAt}/machines`)
+  const row = tab.locator('li.row', { has: tab.locator('.row-name', { hasText: /^Codex/ }) })
+  const dialog = tab.getByRole('dialog')
+  const words = (locator, ms = 2000) => locator.innerText({ timeout: ms }).catch((err) => `(${err.message.split('\n')[0]})`)
+  const review = async () => {
+    const button = row.getByRole('button', { name: /^Review/ })
+    await button.click({ timeout: 45_000 })
+    await dialog.waitFor({ timeout: 5000 })
+  }
+  /** Approve is pressed, once the question takes a press. */
+  const approve = async (ms = 10_000) => dialog.locator('button.primary:not([aria-disabled="true"])').click({ timeout: ms })
+  const shownAs = async (pattern, ms) => {
+    let now = ''
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
+      now = await words(row)
+      if (pattern.test(now)) return now
+    }
+    return `(never) ${now}`
+  }
+  const says = async () => {
+    const server = await appServer()
+    try {
+      const all = (await server.request('hooks/list', { cwds: [work] })).data.flatMap((entry) => entry.hooks ?? [])
+      const of = (list) => list.map((h) => h.trustStatus).join()
+      return { its: of(all.filter((h) => h.pluginId === 'it-bridge@it')), theirs: of(all.filter((h) => h.pluginId !== 'it-bridge@it')) }
+    } finally {
+      await server.close()
+    }
+  }
+  const NONE = JSON.stringify({ its: 'untrusted,untrusted,untrusted,untrusted', theirs: 'untrusted' })
+  await review()
+  const asks = await words(dialog)
+  const commands = await dialog.locator('.approve-command').allInnerTexts()
+  const told = (await it(['status'])).json?.machine
+  check(
+    'the Machines page shows what Codex asks to have approved: on which machine, the very command Codex lists, and when it runs',
+    asks.includes(`Let Codex run It’s hooks on ${told?.name}?`) &&
+      commands.length === 1 &&
+      commands[0] === hooks[0]?.command &&
+      ['When a conversation starts', 'When you send a message', 'After each tool its agent uses', 'When a turn ends'].every((when) => asks.includes(when)),
+    JSON.stringify({ asks, commands, listed: hooks[0]?.command, name: told?.name }),
+  )
+  // A file of the plugin that Codex runs is changed while the person reads: what they were shown is
+  // no longer what would run, and pressing Approve approves nothing
+  const copies = path.join(codexHome, 'plugins', 'cache', 'it', 'it-bridge')
+  const changedFile = path.join(copies, readdirSync(copies)[0], 'LICENSE.md')
+  const whole = readFileSync(changedFile)
+  await dialog.locator('button.primary:not([aria-disabled="true"])').waitFor({ timeout: 10_000 })
+  writeFileSync(changedFile, `${whole}\nchanged by another program\n`)
+  // Pressed at once, before the machine has looked again: a press that did not land is a failure here
+  await approve(1500)
+  // Said in red, as what became of an approval that was given, and not only of what waits
+  const inRed = await row
+    .locator('.approve[data-tone="bad"]', { hasText: 'is not as It wrote it' })
+    .waitFor({ timeout: 60_000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const afterChange = JSON.stringify(await says())
+  check(
+    'with the plugin Codex runs changed by another program, Approve is pressed and approves nothing, and the page says that it is not as It wrote it',
+    inRed && afterChange === NONE && noted(readFileSync(settingsFile, 'utf8')).length === 0,
+    JSON.stringify({ row: await words(row), afterChange }),
+  )
+  /** What the page says to do about it, done: `it setup` on that machine. Whether the hooks can then be looked at again. */
+  const putRight = async () => {
+    const r = await it(['setup', '--only', 'codex', '--no-service'], { ms: 300_000 })
+    return (
+      r.code === 0 &&
+      (await row
+        .getByRole('button', { name: /^Review/ })
+        .waitFor({ timeout: 45_000 })
+        .then(
+          () => true,
+          () => false,
+        ))
+    )
+  }
+  check(
+    'which `it setup` puts right, as the page says, without approving anything',
+    (await putRight()) && readFileSync(changedFile).equals(whole) && JSON.stringify(await says()) === NONE,
+    await words(row),
+  )
+  // Changed in It's own folder as well, and taken from there by Codex's own command, the two are
+  // the same, and neither is what It writes: it is not even offered
+  const source = path.join(itHome, 'addons', 'codex', 'plugins', 'it-bridge', 'hooks', 'hooks.json')
+  const written = readFileSync(source)
+  writeFileSync(source, String(written).replaceAll(' hook codex', ' hook codex --changed'))
+  await codex(['plugin', 'add', 'it-bridge@it'])
+  const both = await itsHooks()
+  const notOffered = await shownAs(/is not as It wrote it/, 60_000)
+  check(
+    'changed in It’s own folder too, so that Codex has just what is there, it is still not as It writes it, and there is nothing to press',
+    both.every((h) => h.command.endsWith('--changed')) &&
+      notOffered.includes('is not as It wrote it') &&
+      (await row.getByRole('button', { name: /^Review/ }).count()) === 0,
+    JSON.stringify({ commands: both.map((h) => h.command), notOffered }),
+  )
+  check(
+    'and `it setup` puts both right as well',
+    (await putRight()) && readFileSync(source).equals(written) && (await itsHooks()).every((h) => h.command === hooks[0].command),
+    await words(row),
+  )
+  // One that the person switched off in Codex would not run though it were approved: the page says so
+  const switchedOn = readFileSync(settingsFile, 'utf8')
+  const stop = both.find((h) => h.eventName === 'stop').key
+  await running.request('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: { [stop]: { enabled: false } }, mergeStrategy: 'upsert' }] })
+  const oneOff = await shownAs(/One of the hooks of It’s is switched off in Codex there/, 60_000)
+  // Also once the machine has looked at Codex again, which it does within seconds of its settings changing
+  await sleep(8000)
+  check(
+    'with one of them switched off in Codex, the page says that it would not run though it were approved, and goes on saying so',
+    !oneOff.startsWith('(never)') && (await words(row)).includes('is switched off in Codex there') && (await codexState())?.addon === 'needs_approval',
+    JSON.stringify({ oneOff, now: await words(row), state: await codexState() }),
+  )
+  writeFileSync(settingsFile, switchedOn)
+  // Approved one by one in Codex, and one left out: it is not said to be approved
+  const some = Object.fromEntries((await itsHooks()).slice(1).map((h) => [h.key, { trusted_hash: h.currentHash }]))
+  await running.request('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: some, mergeStrategy: 'upsert' }] })
+  const partly = await codexState()
+  check('with three of the four approved in Codex itself, It says that it still needs approval', partly?.addon === 'needs_approval', JSON.stringify(partly))
+  writeFileSync(settingsFile, switchedOn)
+  // As It wrote it again, it is looked at again, and approved
+  const settingsBefore = readFileSync(settingsFile, 'utf8')
+  await review()
+  check('looking at them approves nothing', JSON.stringify(await says()) === NONE)
+  await approve()
+  const taken = await shownAs(/Approved\. New Codex conversations/, 60_000)
+  const settingsAfter = readFileSync(settingsFile, 'utf8')
+  check(
+    'approved on the Machines page, Codex itself says It’s four hooks are trusted, and the person’s own hook is not',
+    JSON.stringify(await says()) === JSON.stringify({ its: 'trusted,trusted,trusted,trusted', theirs: 'untrusted' }),
+    JSON.stringify({ taken, says: await says() }),
+  )
+  check(
+    'Codex noted in its settings just what it notes for “Trust all and continue” in its terminal, and nothing else there changed',
+    JSON.stringify(noted(settingsAfter)) === JSON.stringify(byCodex) && without(settingsAfter).trim() === without(settingsBefore).trim(),
+    JSON.stringify({ site: noted(settingsAfter), byCodex }),
+  )
+  check(
+    sharing
+      ? 'the page says that conversations open in a terminal took it up, and it status that the add-on is connected'
+      : 'the page says that a conversation that was already open has to be opened again, and it status that the add-on is connected',
+    (sharing ? /those open in a terminal do from their next step/ : /One that was already open does once you open it again/).test(taken) &&
+      (await codexState())?.addon === 'connected',
+    JSON.stringify({ sharing, taken, state: await codexState() }),
+  )
+  // What the page says of a conversation that no shared server holds is so: it goes on without the
+  // hooks, and runs them once it is opened again
+  if (!sharing) {
+    const STILL = 'Say when you are still there.'
+    await say(STILL, /Saywhenyouarestillthere/)
+    const still = await model.until((r) => r.newest.trim() === STILL, 60_000)
+    await sleep(3000)
+    check('and until then Codex runs none of them in it', still?.thread === hello?.thread && !existsSync(hookSeen), JSON.stringify(still))
+    await left()
+    // Codex asks again as it starts, for the hook of the person's own, and it is again not approved
+    tui = terminal(['resume', '--last'])
+    await answered('Continue without trusting', /›3\.Continuewithouttrusting/)
+    await sleep(2000)
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // 2. A click comes back into the conversation as a new turn
   await say(PROMPT, new RegExp(slug))
   const first = await model.until((r) => r.newest.trim() === PROMPT, 60_000)
   const thread = first?.thread
   check('the prompt reaches the stand-in model, in a conversation Codex names', first && thread, JSON.stringify(model.seen.slice(-3)))
+  // Where a server is shared, nothing of Codex was started again since the approval: this is the conversation that was open all along
+  check(
+    `in the conversation that was open before the approval, Codex runs It’s hooks from its next turn, ${sharing ? 'with nothing started again' : 'once it is opened again'}`,
+    thread === hello?.thread && existsSync(hookSeen),
+    JSON.stringify({ thread, before: hello?.thread, ran: existsSync(hookSeen) }),
+  )
+  // The app server was running before the approval and was not told of it: a new conversation there runs them
+  const [ranOpen, ranNew] = [await ranIn(openThere), await ranIn(await begun())]
+  check(
+    'in an app server that was running before the approval, a new conversation runs It’s hooks and not the person’s own, and one that was open goes on without',
+    ranOpen === '' && ranNew === 'plugin sessionStart,plugin userPromptSubmit,plugin stop',
+    JSON.stringify({ ranOpen, ranNew }),
+  )
+  await running.close()
+  running = undefined
   const made = await model.until((r) => r.newest.trim() === PROMPT && r.answered?.say, 120_000)
   const printed = (made?.since ?? []).filter((item) => item?.type === 'function_call_output').map((item) => item.output)
   check(
@@ -790,20 +1070,7 @@ trust_level = "trusted"
   )
 
   await sleep(2000)
-  tui.type('\x03')
-  await sleep(500)
-  tui.type('\x03')
-  // On Windows Codex keeps a terminal of its own running for the commands it ran, and Codex 0.169.0
-  // then takes Ctrl-C for that terminal and stays open: it is left with its own command, /quit
-  if (windows) {
-    for (let end = Date.now() + 5000; Date.now() < end && tui.child.exitCode === null; ) await sleep(200)
-    if (tui.child.exitCode === null) {
-      tui.type('/quit')
-      await sleep(700)
-      tui.type('\r')
-    }
-  }
-  await stopped(tui.child, 15_000)
+  await left()
   const stopping = await stopCodexServer()
   const anyCodex = ours('CODEX_HOME').filter(({ command }) => command.slice(0, 2).some((word) => /(^|[\\/])codex(\.exe|\.js)?"?$/i.test(word)))
   check(
@@ -853,6 +1120,8 @@ trust_level = "trusted"
   )
   writeFileSync(path.join(logs, 'runs.txt'), (await it(['runs'])).out)
 
+  check('and in all of this Codex never ran the hook of the person’s own, which nobody approved', !existsSync(theirs))
+
   // 4. Full access in Codex's own window says nothing of a conversation that It reopens, which
   // runs in the mode chosen for Codex under Machines: Approve for me where nothing was chosen,
   // or Ask for approval where this Codex has no reviewer
@@ -886,6 +1155,7 @@ trust_level = "trusted"
   check(`the run finished (${err.message})`, false, err.stack)
 } finally {
   if (tui) await stopped(tui.child, 5000)
+  await running?.close().catch(() => {})
   await stopCodexServer().catch(() => {})
   await browser?.close().catch(() => {})
   // On Windows, which has no signal to ask with, It's service is asked to stop by the file it
