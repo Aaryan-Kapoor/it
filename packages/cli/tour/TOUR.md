@@ -290,8 +290,7 @@ If it says that `drawing.png` is there already, that file is the person's: save 
 Then draw back, in the same form, adding to their drawing and not starting your own in a corner, and say on the board what you saw. Your lines are drawn in green. `agent_strokes` is the whole of what you have drawn, so give all of it each time:
 
 ```sh
-it set tour-whiteboard agent_strokes '[{"points":[[0.55,0.30],[0.75,0.30],[0.75,0.55],[0.55,0.55],[0.55,0.30]],"width":4}]'
-it set tour-whiteboard note "saw a house, and gave it a neighbour"
+it patch tour-whiteboard '{"agent_strokes":[{"points":[[0.55,0.30],[0.75,0.30],[0.75,0.55],[0.55,0.55],[0.55,0.30]],"width":4}],"note":"saw a house, and gave it a neighbour"}'
 ```
 
 **Say:** one sentence about what they drew. Not "I received your drawing". If it is a house, say that it is a house. If you cannot tell what it is, say so cheerfully. This one sentence is the whole point of the page. They may draw and send again: answer each one.
