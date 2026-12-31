@@ -43,6 +43,8 @@ export const TAKES = {
   gridStills: 'pictures.grid',
   /** What pictures are kept of one page (`pictures.ofPage`), for a site that has it open, in the place of the pictures of every page. */
   picturesOfPage: 'pictures.ofPage',
+  /** The pictures of the pages of a few cards (`pictures.ofCards`), which the cards on the screen or a few screens from it ask for, in the place of those of every page. */
+  picturesOfCards: 'pictures.ofCards',
   /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
@@ -466,6 +468,8 @@ export const PICTURE = {
   quietMs: 2500,
   everyMs: 15_000,
   filesAtOnce: 8,
+  /** How many cards ask for the pictures of their pages in one question: few, since a change to one of the pages has all of them read again. */
+  cardsAtOnce: 8,
   comesInMs: 3000,
 } as const
 
@@ -571,7 +575,8 @@ export const LIMITS = {
  * file, which is the most an `it` command from before files were sent in parts sends in one
  * piece. A larger file is sent in parts of `partBytes`, one after another and each saying where
  * in the file it begins (`x-it-offset`), and a file sent with an action is read back in parts
- * of the same size. A page's files are shown from the other port, where they are given out no
+ * of the same size. The site sends smaller parts than that, of smaller files too, where the line
+ * is slow. A page's files are shown from the other port, where they are given out no
  * faster than they are taken, and a browser asks there for whatever part of a file it wants.
  */
 export const UPLOAD = { requestBytes: 25 * MB, partBytes: 16 * MB } as const

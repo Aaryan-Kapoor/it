@@ -224,6 +224,13 @@ export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode, () => 
 }
 
 /**
+ * The parts of a command's words that `breakable` may break between, and the spaces. They are
+ * matched, and not split with a look behind: Safari before 16.4 refuses the whole of a script that
+ * has one.
+ */
+const PARTS = /\s+|(?:[^\s/?&=.]|[/?&=](?=\/)|\.(?![A-Za-z]))+[/?&=.]?|[/?&=.]/g
+
+/**
  * A command's words, with a place to break after each slash but the first of two, and after a dot or a mark of a query
  * that comes before more of an address, so that a long address goes onto the next line a part at
  * a time rather than at any letter. A part with a hyphen is kept whole: broken at its hyphen, it
@@ -234,8 +241,7 @@ export function breakable(text: string): ReactNode[] {
   const out: ReactNode[] = []
   let at = 0
   let spaced = true
-  for (const part of text.split(/(\s+)|(?<=[/?&=])(?!\/)|(?<=\.)(?=[A-Za-z])/)) {
-    if (!part) continue
+  for (const part of text.match(PARTS) ?? []) {
     // Each part is known by where it falls in the words, which no other part shares
     if (/^\s/.test(part)) out.push(part)
     else {
@@ -256,6 +262,8 @@ export function breakable(text: string): ReactNode[] {
   return out
 }
 
+/** How long a button that copies says what became of it. */
+const COPIED_SAID_MS = 1600
 /**
  * Something to copy, in letters of one width, with the button that copies it. `prompt` puts the
  * shell's prompt before it, `$` or the one it names. With a `title`, the title and the button
@@ -276,16 +284,17 @@ export function Copyable({
   /** What is copied, where there are several to copy, so that each button is told from the others by whoever hears it */
   about?: string
 }) {
-  const [said, setSaid] = useState('')
+  // What the last press came to. Each press makes its own, so that its words are there for their whole
+  // time after an earlier one's, and nothing is left to go off once the button is gone
+  const [pressed, setPressed] = useState<{ said: string } | null>(null)
+  useEffect(() => {
+    if (!pressed) return
+    const over = setTimeout(() => setPressed(null), COPIED_SAID_MS)
+    return () => clearTimeout(over)
+  }, [pressed])
+  const said = pressed?.said ?? ''
   const button = (
-    <button
-      type="button"
-      className="copyable-btn"
-      onClick={async () => {
-        setSaid((await copy(text)) ? 'Copied' : 'Copy failed')
-        setTimeout(() => setSaid(''), 1600)
-      }}
-    >
+    <button type="button" className="copyable-btn" onClick={async () => setPressed({ said: (await copy(text)) ? 'Copied' : 'Copy failed' })}>
       <IconCopy />
       {said || label}
       {(about ?? title) && !said && <span className="sr-only">{`: ${about ?? title}`}</span>}

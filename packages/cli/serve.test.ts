@@ -23,7 +23,7 @@ import { ask, backendAt, Problem, VERSION } from './src/lib'
 import { asAdmin, endOf, fetchProgram, type Running, startBackend } from './src/serve/backend'
 import { cannotRunHere, doorKey, instanceName, makeConfig, noteLoaded, programFile, RELEASE, readConfig, type ServiceConfig } from './src/serve/config'
 import { startDoor } from './src/serve/door'
-import { erasing, opensAnew, reopening, standsAs, taker, teller, unless } from './src/serve/index'
+import { afterSleep, erasing, opensAnew, reopening, standsAs, taker, teller, unless } from './src/serve/index'
 import { networkCards } from './src/serve/network'
 import { environment, launchdPlist, logFile, systemdUnit } from './src/service'
 import * as usage from './src/usage'
@@ -448,6 +448,80 @@ describe('what the service tells the backend of how it stands', () => {
     // One that answers in time is heard, and one that cannot be asked is nothing, and neither fails the look
     expect(await unless(Promise.resolve('waiting'), new Promise(() => {}))).toBe('waiting')
     expect(await unless(Promise.reject(new Error('refused')), new Promise(() => {}))).toBeUndefined()
+  })
+
+  describe('after the computer slept', () => {
+    /** Looks a second apart by a clock of the test's own, and how often the backend was asked. */
+    const looking = (answer: () => Promise<unknown> = async () => null) => {
+      let clock = 1_000_000
+      const asked = { times: 0 }
+      const look = afterSleep(
+        () => {
+          asked.times++
+          return answer()
+        },
+        () => clock,
+      )
+      return {
+        asked,
+        look: (after = 1000) => {
+          clock += after
+          return look()
+        },
+      }
+    }
+
+    test('the backend is asked once to go on, and never while looks come as they should', async () => {
+      const { asked, look } = looking()
+      for (let n = 0; n < 5; n++) await look()
+      // A look that comes a little late, and a clock that was set back, are no sleep
+      await look(4000)
+      await look(-60_000)
+      expect(asked.times).toBe(0)
+      for (const slept of [8 * 3_600_000, 10_000]) {
+        await look(slept)
+        for (let n = 0; n < 5; n++) await look()
+      }
+      expect(asked.times).toBe(2)
+    })
+
+    test('a backend that cannot be asked yet is asked again at the next looks, and is let be after half a minute', async () => {
+      let away = true
+      const { asked, look } = looking(async () => {
+        if (away) throw new Error('not yet')
+      })
+      await look(3_600_000)
+      await look()
+      away = false
+      for (let n = 0; n < 5; n++) await look()
+      expect(asked.times).toBe(3)
+      away = true
+      await look(3_600_000)
+      for (let n = 0; n < 60; n++) await look()
+      expect(asked.times).toBe(33)
+      // And once more after the next sleep
+      away = false
+      await look(3_600_000)
+      await look()
+      expect(asked.times).toBe(34)
+    })
+
+    test('while the backend has not answered, no look asks it a second time, and it is asked once more where the computer slept meanwhile', async () => {
+      const answers: (() => void)[] = []
+      const { asked, look } = looking(() => new Promise<void>((resolve) => answers.push(resolve)))
+      const first = look(3_600_000)
+      void look()
+      void look(3_600_000)
+      expect(asked.times).toBe(1)
+      answers[0]!()
+      await first
+      const second = look()
+      expect(asked.times).toBe(2)
+      answers[1]!()
+      await second
+      await look()
+      expect(asked.times).toBe(2)
+    })
   })
 
   test('it is said once, and again only when something of it has changed', async () => {

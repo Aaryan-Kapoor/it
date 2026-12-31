@@ -16,6 +16,30 @@ interface Start {
   /** The workspaces, by their ids, from an It that keeps them: each is read with its messages after the pages. */
   workspaces?: string[]
 }
+/** One answer of the backend's that holds a list: a batch of it under a name of its own, and where the next begins, or null after the last. */
+type Batch = Record<string, unknown> & { next: string | null }
+/**
+ * How many pages, or workspaces, are asked for at once. Each takes a few thousandths of a second
+ * to read and as long again to ask for, so that hundreds of them asked for one after another
+ * were most of the wait. No more than these are held, however long the download takes: each as
+ * the backend gives it, with the first hundred things done on it or said in it.
+ */
+const TOGETHER = 8
+/** What `read` gives for each of them, in their order, with as many read at once as `TOGETHER` says. The next is begun as one is taken, and none before the first is asked for. */
+async function* ahead<T, R>(all: readonly T[], read: (one: T) => Promise<R>): AsyncGenerator<R> {
+  const under: Promise<R>[] = []
+  for (let at = 0; ; ) {
+    while (under.length < TOGETHER && at < all.length) {
+      const one = read(all[at++]!)
+      // One that fails says so when its turn comes, and until then it is no failure that nobody has seen
+      one.catch(() => {})
+      under.push(one)
+    }
+    const next = under.shift()
+    if (!next) return
+    yield await next
+  }
+}
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }
 const reply = (status: number, error: string) => Response.json({ error }, { status, headers: HEADERS })
 class Refused extends Error {
@@ -27,7 +51,10 @@ class Refused extends Error {
   }
 }
 
-/** Downloads use one batch at a time and the browser's own file download, including in Firefox over plain HTTP. */
+/** The backend has no such record, by its own word for it. */
+class NotThere extends Refused {}
+
+/** Downloads are read a few pages ahead of what the browser has taken, and use the browser's own file download, including in Firefox over plain HTTP. */
 export function recordExports(site: string, api: string, doorKey: string, now = Date.now) {
   const running = new Set<AbortController>()
   const sessions = new Map<string, AbortController>()
@@ -62,7 +89,11 @@ export function recordExports(site: string, api: string, doorKey: string, now = 
       { path: `account:${name}`, args, format: 'json' },
       signal,
     )
-    if (result.status !== 'success') throw new Refused(409, 'The download could not go on. Check that this browser is still paired, and try again in a moment.')
+    if (result.status !== 'success')
+      throw new (result.errorData?.code === 'not_found' ? NotThere : Refused)(
+        409,
+        'The download could not go on. Check that this browser is still paired, and try again in a moment.',
+      )
     return result.value as T
   }
 
@@ -131,47 +162,85 @@ export function recordExports(site: string, api: string, doorKey: string, now = 
         let who = await session(cookie, stop.signal)
         if (who.session !== kept.session || who.user !== start.owner) throw new Refused(403, 'Start the download from the browser that requested it.')
         let refreshed = now()
+        /** The renewing of the token that is under way, which all that are asked for meanwhile wait for: it is asked for once. */
+        let renewing: Promise<void> | undefined
+        const renew = async () => {
+          const next = await session(cookie, stop.signal)
+          if (next.session !== who.session || next.user !== who.user) throw new Error('Export session ended.')
+          who = next
+          refreshed = now()
+        }
         const query = async <T>(name: string, args: unknown) => {
           if (now() - refreshed >= 240_000) {
-            const next = await session(cookie, stop.signal)
-            if (next.session !== who.session || next.user !== who.user) throw new Error('Export session ended.')
-            who = next
-            refreshed = now()
+            renewing ??= renew().finally(() => {
+              renewing = undefined
+            })
+            await renewing
           }
           return call<T>(who, name, args, stop.signal)
         }
+        /** A page with the first of what was done on it. Nothing where it was deleted since the download began, which is then a download without that page. */
+        const page = async (artifactId: string) => {
+          try {
+            const [page, done] = await Promise.all([
+              query<{ state: string }>('exportPage', { artifactId }),
+              query<Batch>('exportActions', { artifactId, cursor: null }),
+            ])
+            return { artifactId, page, done }
+          } catch (error) {
+            if (error instanceof NotThere) return null
+            throw error
+          }
+        }
+        /** A workspace with the first of its messages. */
+        const workspace = async (key: string) => {
+          const [workspace, said] = await Promise.all([
+            query<Record<string, unknown>>('exportWorkspace', { owner: start.owner, key }),
+            query<Batch>('exportWorkspaceMessages', { owner: start.owner, key, cursor: null }),
+          ])
+          return { key, workspace, said }
+        }
         const records = async function* () {
           yield `{\n"exportedAt": ${start.exportedAt},\n"displays": ${JSON.stringify(start.displays)},\n"machines": [`
-          async function* list<T>(name: string, args: object, key: string, shape: (item: T) => unknown) {
+          /** A list to its end, a batch at a time: each is written as one piece, since a piece for each record took longer to pass on than to read. `begun` is its first batch, where that is there already. */
+          async function* list<T>(name: string, args: object, key: string, shape: (item: T) => unknown, begun?: Batch) {
             let first = true
-            for (let cursor: string | null = null; ; ) {
-              const batch: { [key: string]: T[] | string | null } = await query(name, { ...args, cursor })
-              const items = batch[key] as T[]
-              for (const item of items) {
-                yield `${first ? '' : ','}\n${JSON.stringify(shape(item))}`
-                first = false
-              }
+            for (
+              let batch = begun ?? (await query<Batch>(name, { ...args, cursor: null }));
+              ;
+              batch = await query<Batch>(name, { ...args, cursor: batch.next })
+            ) {
+              const items = (batch[key] as T[]).map((item) => `\n${JSON.stringify(shape(item))}`)
+              if (items.length) yield `${first ? '' : ','}${items.join(',')}`
+              if (items.length) first = false
               if (batch.next === null) break
-              cursor = batch.next as string
             }
           }
           yield* list('exportMachines', { owner: start.owner }, 'machines', (item) => item)
           yield '\n],\n"pages": ['
           let first = true
-          for (const artifactId of start.pages) {
-            const page = await query<{ state: string }>('exportPage', { artifactId })
+          for await (const read of ahead(start.pages, page)) {
+            if (!read) continue
+            const { artifactId, page, done } = read
             yield `${first ? '' : ','}\n${JSON.stringify({ ...page, state: parseJson(page.state) ?? {} }).slice(0, -1)},"actions": [`
             first = false
-            yield* list<{ payload: string }>('exportActions', { artifactId }, 'actions', (item) => ({ ...item, payload: parseJson(item.payload) ?? null }))
-            yield '\n]}'
+            let deleted = false
+            try {
+              const shaped = (item: { payload: string }) => ({ ...item, payload: parseJson(item.payload) ?? null })
+              yield* list('exportActions', { artifactId }, 'actions', shaped, done)
+            } catch (error) {
+              // Deleted while its own history was being read: what there was of it stands, and says that it is not all
+              if (!(error instanceof NotThere)) throw error
+              deleted = true
+            }
+            yield deleted ? '\n],"deletedMeanwhile": true}' : '\n]}'
           }
           yield '\n],\n"workspaces": ['
           first = true
-          for (const key of start.workspaces ?? []) {
-            const workspace = await query<Record<string, unknown>>('exportWorkspace', { owner: start.owner, key })
-            yield `${first ? '' : ','}\n${JSON.stringify(workspace).slice(0, -1)},"messages": [`
+          for await (const { key, workspace: about, said } of ahead(start.workspaces ?? [], workspace)) {
+            yield `${first ? '' : ','}\n${JSON.stringify(about).slice(0, -1)},"messages": [`
             first = false
-            yield* list('exportWorkspaceMessages', { owner: start.owner, key }, 'messages', (item) => item)
+            yield* list('exportWorkspaceMessages', { owner: start.owner, key }, 'messages', (item) => item, said)
             yield '\n]}'
           }
           yield '\n],\n"notifications": ['

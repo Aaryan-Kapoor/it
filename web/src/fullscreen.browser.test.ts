@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
-import { type Browser, type BrowserType, chromium, firefox, type Page } from 'playwright'
+import { type Browser, type BrowserType, chromium, firefox, type Page, webkit } from 'playwright'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from 'vitest'
 
@@ -45,6 +45,8 @@ const here = (type: BrowserType): boolean => {
 const BROWSERS = [
   ['Chromium', chromium],
   ['Firefox', firefox],
+  // The engine Safari is built on, where CI has installed it with all it needs to start
+  ...(process.env.IT_TEST_WEBKIT ? ([['WebKit', webkit]] as const) : []),
 ] as const
 for (const [name, type] of BROWSERS) {
   const why = 'Bun' in globalThis ? 'Playwright, which runs the browser, does not run under Bun' : `Playwright has no ${name} installed on this machine`

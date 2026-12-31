@@ -13,7 +13,9 @@
 // its place and its size, and is given an empty document of its own instead, so that the player
 // does not load inside the page. And `It.embed(element, url)` asks for it outright, over any
 // element, and gives back a way to talk to the player.
+
 import { cutOff, type Edges, EMBED, EMBEDS, embedFor, jsonText, type PageToSite, type SiteToPage } from '@it/protocol'
+import { hear } from './hear'
 
 /** What a page holds of one embed: what `It.embed` gives back. */
 export interface EmbedHandle {
@@ -279,7 +281,7 @@ export function embeds(send: (message: PageToSite) => void, newId: () => string)
     watch()
   }
   // A document that is going takes its embeds with it, before the next one is shown
-  addEventListener('pagehide', () => {
+  hear(window, ['pagehide'], () => {
     for (const h of [...byId.values()]) end(h)
   })
 

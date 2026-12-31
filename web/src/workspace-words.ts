@@ -123,9 +123,9 @@ export function modeLabel(harness: string, mode: string | null): string | null {
   return id === null ? null : (askingOf(harness, id)?.name ?? id)
 }
 
-/** A folder as a person reads it: the home folder of the person who runs It written as `~`. */
+/** A folder as a person reads it: a person's home folder written as `~`, which the one that a Mac or Windows shares among everyone is not. */
 export function folderSaid(path: string): string {
-  return path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
+  return path.replace(/^\/(?:home|Users(?!\/Shared(?:\/|$)))\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\(?!Public(?:\\|$))[^\\]+(?=\\|$)/, '~')
 }
 
 /** A run's clock: minutes and seconds, and hours once there are any. */
@@ -970,6 +970,8 @@ export function quoted(path: string, system: string | null): string {
 
 /**
  * A command that goes into a folder and then runs the app there, as the machine's shell takes it.
+ * The folder is named whole: under `~` a shell looks only in the home of whoever pastes it, and the
+ * site does not know whose home a folder is in.
  * On Windows the person may paste it into Windows PowerShell, PowerShell 7 or cmd, and no one line
  * runs in all three: Windows PowerShell has no `&&`, and in PowerShell `cd` takes no `/d`. So it
  * is two lines, each of which all three read alike: `pushd`, which changes the drive as well and
@@ -978,7 +980,7 @@ export function quoted(path: string, system: string | null): string {
  */
 function inFolder(folder: string, run: string, system: string | null): string {
   if (system === 'win32') return `pushd "${folder.replace(/"/g, '')}"\n${run}`
-  return `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")} && ${run}`
+  return `cd ${quoted(folder, system).replace(/^'~\//, "~/'")} && ${run}`
 }
 
 /**

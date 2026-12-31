@@ -4,9 +4,9 @@ name: it-bridge
 version: "0.1.0"
 description: "Brings what the user does on It pages into the Hermes conversation that made the page."
 author: "It"
-# The first Hermes whose plugins can address a message to one conversation by its session key.
-# An older Hermes does not know this line and ignores it; there the add-on loads and does nothing.
-requires_hermes: ">=0.20.1"
+# The first Hermes that reads a message from its input (`--query-file -`), which is how It reopens
+# a conversation and starts one. An older Hermes may not know this line, and then ignores it.
+requires_hermes: ">=0.20.5"
 provides_hooks:
   - pre_llm_call
   - on_session_reset

@@ -29,6 +29,9 @@
 // newest user message begins `[It]` and ends `[action <id>]` for that click. The stand-in answers
 // by running `it patch`, and the page's state and the page in the browser show the change. A
 // second click must then arrive the same way.
+//
+// Last, with a Hermes whose conversations end with its terminal, the terminal is closed and the
+// button pressed once more: It's Auto-wake must reopen the conversation with Hermes's own command.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
@@ -186,7 +189,7 @@ const script = (request) => {
   const said = newestFromUser(request) ?? ''
   if (said.startsWith('[It]')) {
     clickTurns.push(request)
-    return { run: `it patch ${PAGE} '{"pressed":"${clickTurns.length === 1 ? 'yes' : 'again'}"}'` }
+    return { run: `it patch ${PAGE} '{"pressed":"${['yes', 'again'][clickTurns.length - 1] ?? 'later'}"}'` }
   }
   if (said.startsWith('Make a page with one button')) {
     return {
@@ -323,6 +326,55 @@ async function resumedInTheTui({ version, session, frame }) {
   } finally {
     await shut(tui)
   }
+}
+
+/**
+ * A click on a page whose conversation is closed: the terminal is closed, as a person closes it,
+ * and Auto-wake has to reopen the conversation with the real `hermes chat --resume`, which asks
+ * the stand-in with the click, and the stand-in's `it patch` changes the page. A later Hermes's
+ * gateway holds the conversation, under an id of another form, and this part is not run with it.
+ */
+async function reopenedOnceClosed({ version, session, frame }) {
+  if (!/^\d{8}_\d{6}_/.test(session)) {
+    note(`Hermes ${version} holds the conversation in its gateway, so whether It reopens it once it is closed is not checked`)
+    return
+  }
+  await shut(terminal)
+  const clicksBefore = clickTurns.length
+  const newest = (await it('read', PAGE)).json?.recentActions?.[0]?.id
+  await frame.locator('#go').click()
+  // Auto-wake waits until no Hermes has been heard from for a while, so that an open one can take the click first
+  const wokenBy = Date.now() + 180_000
+  while (clickTurns.length === clicksBefore && Date.now() < wokenBy) await sleep(500)
+  const turn = clickTurns[clicksBefore]
+  const action = (await it('read', PAGE)).json?.recentActions?.[0]
+  must(
+    'with Hermes closed, a click reopens the conversation, and Hermes asks the model with it',
+    turn && action?.id !== newest && newestFromUser(turn).includes(`[action ${action?.id}]`),
+    JSON.stringify({ action, said: turn && newestFromUser(turn), status: (await statusOf()).hermes }),
+  )
+  check(
+    'in the same conversation: the turn that made the page comes before it',
+    turn.messages.some((m) => m.role === 'user' && textOf(m).startsWith('Make a page with one button')),
+    JSON.stringify(turn.messages.map((m) => `${m.role}: ${textOf(m).slice(0, 60)}`)),
+  )
+  const changed = await until(
+    () => it('state', PAGE),
+    (s) => s.json?.state?.pressed === 'later',
+    60_000,
+  )
+  check('and its `it patch` changed the page', changed.json?.state?.pressed === 'later', changed.out + changed.err)
+  const handed = await until(
+    () => it('read', PAGE),
+    (r) => r.json?.recentActions?.find((a) => a.id === action.id)?.delivery === 'handed_off',
+    30_000,
+  )
+  const recorded = handed.json?.recentActions?.find((a) => a.id === action.id)
+  check(
+    'and It records that the click was handed over by reopening the conversation, and not by an add-on',
+    recorded?.delivery === 'handed_off' && recorded?.route === 'queue',
+    JSON.stringify(recorded ?? handed.err),
+  )
 }
 
 try {
@@ -611,7 +663,11 @@ try {
   )
   check('and its `it patch` changed the page again', pressedAgain.json?.state?.pressed === 'again', pressedAgain.out + pressedAgain.err)
   if (model.faults.length) check('the stand-in for the model answered every request', false, model.faults.join('; '))
-  else await resumedInTheTui({ version, session, frame })
+  else {
+    await resumedInTheTui({ version, session, frame })
+    await reopenedOnceClosed({ version, session, frame })
+    if (model.faults.length) check('the stand-in for the model answered every request once Hermes was closed', false, model.faults.join('; '))
+  }
 } catch (err) {
   if (!(err instanceof Stop)) check(`the run finished (${err.message})`, false, err.stack)
 } finally {

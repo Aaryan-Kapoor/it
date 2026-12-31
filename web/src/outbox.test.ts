@@ -17,6 +17,7 @@ import {
   outcomeOf,
   pagesOpen,
   pendingMessages,
+  readyForClicks,
   recoverLeftovers,
   refusedLately,
   type Sent,
@@ -1849,6 +1850,55 @@ describe('what is done on one page reaches It in the order it was done', () => {
     } finally {
       learnTakes([])
     }
+  })
+
+  describe('a deadline asked for as a page comes up', () => {
+    const asks = (client: unknown) => vi.mocked((client as { mutation: Mock }).mutation).mock.calls.map(([fn]) => getFunctionName(fn as never))
+
+    test('is there for the first click, which sets out at once, and is asked for once an hour however many pages come up', async () => {
+      outboxBelongsTo('alice', 'session-ready')
+      const b = taking()
+      readyForClicks(b.client)
+      await pause(5)
+      readyForClicks(b.client)
+      expect(asks(b.client)).toEqual(['actions:replayGrant'])
+      const sent = send(b.client, 'click-ready-1')
+      // Without a wait for anything: it is on its way by the time the click’s own work is done
+      await pause(0)
+      expect(asks(b.client)).toEqual(['actions:replayGrant', 'actions:submit'])
+      await sent
+    })
+
+    test('that has not come back, or failed, holds up no click, which asks for its own', async () => {
+      for (const [session, comes] of [
+        ['session-late', () => new Promise(() => {})],
+        ['session-fails', () => Promise.reject(new Error('Server Error'))],
+      ] as const) {
+        outboxBelongsTo('alice', session)
+        const b = taking()
+        vi.mocked((b.client as { mutation: Mock }).mutation).mockImplementationOnce(comes)
+        readyForClicks(b.client)
+        await pause(5)
+        await send(b.client, `click-of-${session}`)
+        expect(asks(b.client)).toEqual(['actions:replayGrant', 'actions:replayGrant', 'actions:submit'])
+      }
+    })
+
+    test('under a pairing that has ended meanwhile is no click’s of the next, and nobody asks for one', async () => {
+      outboxBelongsTo('alice', 'session-before')
+      const b = taking()
+      let comes = (_: { until: number }) => {}
+      vi.mocked((b.client as { mutation: Mock }).mutation).mockImplementationOnce(() => new Promise((r) => (comes = r)))
+      readyForClicks(b.client)
+      outboxBelongsTo('alice', 'session-after')
+      comes({ until: 1 })
+      await pause(5)
+      await send(b.client, 'click-after-1')
+      expect(asks(b.client)).toEqual(['actions:replayGrant', 'actions:replayGrant', 'actions:submit'])
+      outboxBelongsTo(null)
+      readyForClicks(b.client)
+      expect(asks(b.client)).toHaveLength(3)
+    })
   })
 
   test('a deadline this tab was given a short while ago is every click’s, and is not asked for again by each', async () => {

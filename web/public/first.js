@@ -79,8 +79,9 @@ function lost(e) {
   window.removeEventListener('error', lost, true)
   notThere()
 }
-// One that knows no modules passes the script by without a word
-if ('noModule' in document.createElement('script')) {
+// One that knows no modules passes the script by without a word. One that has no AbortSignal.timeout
+// reads the script and can ask It for nothing, so the site does not begin there (src/main.tsx)
+if ('noModule' in document.createElement('script') && window.AbortSignal && AbortSignal.timeout) {
   window.addEventListener('error', unread)
   // An element's own error goes no further than to it, and is heard only on the way there
   window.addEventListener('error', lost, true)

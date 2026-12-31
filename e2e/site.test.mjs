@@ -130,15 +130,17 @@ describe('what a run foresees of its browsers', () => {
 
   describe('something sent as the backend closed the connection by itself', () => {
     const SENT = 'WebSocket is already in CLOSING or CLOSED state.'
-    const CLOSED = 'log: WebSocket closed with code 1013: OptimisticConcurrencyControlFailure'
+    /** What a script wrote with `console.log`, kept as `launch` keeps it. */
+    const wrote = (text) => site.saidLine('log', site.consoleLine({ type: 'log', text, own: false }))
+    const CLOSED = 'WebSocket closed with code 1013: OptimisticConcurrencyControlFailure'
     /** A browser in which a tab said so `sent` times, with what the client wrote before and since it was foreseen, and whether the tab came back. */
     const tried = async ({ before = [], since = [], sent = 1, back = true }) => {
       const { during, heldToAccount } = site.expectations()
       const tab = {}
-      const one = { ...browser(), said: [...before] }
+      const one = { ...browser(), said: before.map(wrote) }
       const over = during(one, [site.sentAsBackendClosed(one, 'many tabs reported themselves at once')])
       for (let n = 0; n < sent; n++) one.problems.push({ ...says(SENT), tab })
-      one.said.push(...since)
+      one.said.push(...since.map(wrote))
       const notBack = await over.backAgain(async () => back, { ms: 5, every: 1, steady: 0 })
       return { notBack, own: heldToAccount([one]).own }
     }
@@ -152,7 +154,7 @@ describe('what a run foresees of its browsers', () => {
       const own = [`browser 1 said: ${SENT}`]
       expect((await tried({})).own).toEqual(own)
       expect((await tried({ before: [CLOSED] })).own).toEqual(own)
-      expect((await tried({ since: ['log: WebSocket closed with code 1006'] })).own).toEqual(own)
+      expect((await tried({ since: ['WebSocket closed with code 1006'] })).own).toEqual(own)
     })
 
     test('is an error of its own said oftener than the closings account for, and in a tab that did not come back', async () => {
@@ -161,6 +163,48 @@ describe('what a run foresees of its browsers', () => {
         notBack: 1,
         own: [`browser 1 said: ${SENT}, and the tab was not seen to come back from it`],
       })
+    })
+  })
+
+  describe('a page asked for as the backend closed the connection by itself', () => {
+    const SITE = 'http://localhost:20000'
+    const of = `${SITE}/assets/site.js`
+    const lost = (call) => `[CONVEX A(${call})] Connection lost while action was in flight`
+    const LOST = lost('mounts:openPage')
+    const anError = (words) => `browser 1 had a script write or throw: ${words} (asked of ${of})`
+    /** A browser in which a script wrote each of `errors` while so many closings were written of, before and since it was foreseen, and whether its tab came back. */
+    const tried = async ({ before = 0, since = 1, errors = [LOST], back = true, own = false, from = of }) => {
+      const { during, heldToAccount } = site.expectations()
+      const closings = (n) => Array.from({ length: n }, () => site.saidLine('log', { kept: 'log: WebSocket closed with code 1013: Busy' }))
+      const one = { ...browser(), said: closings(before) }
+      const over = during(one, [site.openingLostAsBackendClosed(one, SITE, 'many tabs opened a page at once')])
+      const tab = {}
+      for (const words of errors) one.problems.push({ ...says(words), own, of: from, tab })
+      one.said.push(...closings(since))
+      await over.backAgain(async () => back, { ms: 5, every: 1, steady: 0 })
+      return heldToAccount([one]).own
+    }
+
+    test('is foreseen as often as the client wrote of a closing, in a tab that came back', async () => {
+      expect(await tried({})).toEqual([])
+      expect(await tried({ since: 2, errors: [LOST, LOST] })).toEqual([])
+    })
+
+    test('is an error with no closing, with one from before alone, and said oftener than the closings', async () => {
+      expect(await tried({ since: 0 })).toEqual([anError(LOST)])
+      expect(await tried({ before: 1, since: 0 })).toEqual([anError(LOST)])
+      expect(await tried({ errors: [LOST, LOST] })).toEqual([anError(LOST)])
+    })
+
+    test('is an error in a tab that did not come back', async () => {
+      expect(await tried({ back: false })).toEqual([`${anError(LOST)}, and the tab was not seen to come back from it`])
+    })
+
+    test('is an error of any other call, with other words, from another address, and said by the browser itself', async () => {
+      const others = [lost('files:prepare'), lost('mounts:openPages'), '[CONVEX A(mounts:openPage)] Server Error', `${LOST} again`]
+      expect(await tried({ since: 9, errors: others })).toEqual(others.map(anError))
+      expect(await tried({ from: 'http://localhost:20001/assets/site.js' })).toHaveLength(1)
+      expect(await tried({ own: true })).toEqual([`browser 1 said: ${LOST} (asked of ${of})`])
     })
   })
 

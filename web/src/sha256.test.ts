@@ -1,5 +1,5 @@
 // The checksum the site takes a file by, held to the one every other part of It computes.
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Sha256, sha256Of } from './sha256'
 
@@ -15,7 +15,39 @@ describe('the checksum of a file', () => {
       for (let at = 0; at < n; at += 13) pieces.update(bytes.subarray(at, at + 13))
       expect([n, pieces.hex()]).toEqual([n, theirs(bytes)])
     }
-    expect(new Sha256().update(new TextEncoder().encode('abc')).hex()).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  })
+
+  test('is the one that the standard gives for what it gives as examples', () => {
+    const said = (text: string) => new Sha256().update(new TextEncoder().encode(text)).hex()
+    expect(said('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+    expect(said('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+    expect(said('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq')).toBe('248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1')
+    expect(said('abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu')).toBe(
+      'cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1',
+    )
+    expect(said('a'.repeat(1_000_000))).toBe('cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0')
+  })
+
+  test('is the same whatever pieces a file is given in, of any length, and of bytes that are all ones', () => {
+    const chance = (most: number) => randomInt(most + 1)
+    for (let n = 0; n < 1000; n++) {
+      const bytes = n % 10 === 0 ? new Uint8Array(chance(400)).fill(255) : new Uint8Array(randomBytes(chance(400)))
+      const hash = new Sha256()
+      const ends: number[] = []
+      for (let at = 0; at < bytes.length; at = ends.at(-1)!) {
+        ends.push(Math.min(bytes.length, at + 1 + chance(150)))
+        hash.update(bytes.subarray(at, ends.at(-1)))
+      }
+      expect([bytes, ends, hash.hex()]).toEqual([bytes, ends, theirs(bytes)])
+    }
+  })
+
+  test('is made of a file no more than half a megabyte at a time, so that the site is not held still for long', async () => {
+    vi.stubGlobal('crypto', {})
+    const file = new Blob([bytes])
+    const slice = vi.spyOn(file, 'slice')
+    expect(await sha256Of(file)).toBe(theirs(bytes))
+    expect(slice.mock.calls.map(([from, to]) => to! - from!).every((n) => n <= 512 * 1024)).toBe(true)
   })
 
   const bytes = new Uint8Array(randomBytes(2 * 1024 * 1024 + 3))

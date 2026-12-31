@@ -54,6 +54,32 @@ test('one that knows no modules, which passes the script by in silence, is told 
   expect(words()).toMatch(/^This browser is too old for It/)
 })
 
+test('one that reads the site’s script and has not what the site asks It with is told at once, and the site does not begin over the words', async () => {
+  const timeout = AbortSignal.timeout
+  try {
+    ;(AbortSignal as { timeout?: unknown }).timeout = undefined
+    run()
+    expect(words()).toMatch(/^This browser is too old for It/)
+    await import('./main')
+    await new Promise((done) => setTimeout(done, 50))
+    expect(words()).toMatch(/^This browser is too old for It/)
+  } finally {
+    AbortSignal.timeout = timeout
+  }
+})
+
+test('a script of something else that cannot be read, as an extension’s, does not keep the site from a browser that can run it', async () => {
+  vi.resetModules()
+  run()
+  window.addEventListener('error', () => {})
+  fails(new SyntaxError('Unexpected token < in JSON at position 0'))
+  expect(words()).toMatch(/^This browser is too old for It/)
+  await import('./main')
+  await vi.waitFor(() => expect(document.querySelector('#first')).toBeNull())
+  expect(document.querySelector('#root')!.childElementCount).toBeGreaterThan(0)
+  expect(document.body.textContent).not.toContain('too old')
+})
+
 test('nothing is said once the site has begun, whatever fails then', () => {
   run()
   document.getElementById('root')!.innerHTML = '<main class="splash"></main>'
@@ -153,6 +179,14 @@ describe('a script that did not come', () => {
     expect(button()).not.toBeNull()
     vi.advanceTimersByTime(60_000)
     expect(loads).toBe(0)
+  })
+
+  test('is not asked for again by a browser too old for it, which is told that alone', () => {
+    vi.stubGlobal('AbortSignal', {})
+    opens()
+    vi.advanceTimersByTime(60_000)
+    expect(words()).toMatch(/^This browser is too old for It/)
+    expect([loads, asks, button()]).toEqual([0, [], null])
   })
 
   test('is the site’s own alone: nothing is done for a style that did not come, nor once the site has begun', () => {

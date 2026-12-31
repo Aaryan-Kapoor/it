@@ -16,13 +16,15 @@ name: T3 Code, the real server
 #     and `it status` that what the person does in that conversation arrives through the thread,
 #     and a click on the page in a real browser lands in that thread, and no other, as a message
 #     from the person that T3 Code takes up as a turn; with It's add-on turned off by Claude
-#     Code's own command, a click still lands there.
+#     Code's own command, a click still lands there;
+#   - with It's add-on in the Claude Code that T3 Code runs, and a stand-in for the model on the
+#     runner, a turn in a thread makes a page, and a press on it comes back through the add-on as
+#     a turn that changes the page. What the next paragraph says is of the parts before this one.
+#     No Codex thread is tried.
 #
 # The turn T3 Code starts fails, since Claude Code has no account here: what is checked is that T3
-# Code took the message for the right thread. It runs on Linux. The script also runs on Windows,
-# where It finds T3 Code's command where T3 Code's launcher keeps it, and passed there; it is left
-# out of this matrix because It's own setup and service take minutes each on a Windows runner, and
-# the job then runs past the time it is given.
+# Code took the message for the right thread. It runs on Linux, and once a night and by hand the
+# released T3 Code is run on a Mac and on Windows too, and not on a pull request, since GitHub has few Macs.
 #
 # It runs on every pull request, on every push to master, once a night and by hand. It is a
 # workflow of its own and blocks no merge: a T3 Code published tomorrow that It no longer reaches
@@ -58,6 +60,8 @@ on:
       - '!e2e/fixtures/**'
       - '!.github/workflows/**'
       - '.github/workflows/app-t3-code.yml'
+      # The stand-in for the model that this run uses too
+      - 'e2e/apps/claude-code/model.mjs'
   push:
     branches: [master]
   schedule:
@@ -86,13 +90,19 @@ env:
 
 jobs:
   t3-code:
-    name: T3 Code ${{ matrix.version }}
-    runs-on: ubuntu-latest
+    name: T3 Code ${{ matrix.version }}${{ matrix.os == 'macos-latest' && ', on a Mac' || matrix.os == 'windows-latest' && ', on Windows' || '' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
         version: [latest, nightly]
+        exclude:
+          - os: macos-latest
+            version: nightly
+          - os: windows-latest
+            version: nightly
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -104,6 +114,16 @@ jobs:
       - run: npm ci
       # The Node bundle, with everything it carries: the add-on that setup installs among it
       - run: npm run generate
+      # Chromium on Windows has the system draw the port of each connection by lot, and one drawn
+      # as 65535, about one in 16,000, fails with ERR_NO_BUFFER_SPACE. So that port is left out.
+      # This can go once Playwright's Chromium has https://issues.chromium.org/issues/572515601 mended.
+      - name: Leave out the port that Chromium on Windows fails at
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          for ip in ipv4 ipv6; do
+            netsh int $ip set dynamicport tcp start=49152 num=16383 || echo "::warning::The range of ports could not be set for $ip, so a request of the browser may fail with ERR_NO_BUFFER_SPACE"
+            netsh int $ip show dynamicport tcp
+          done
       - name: Install the browser that clicks the page's button
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         # The browser without a window, which is all this run starts and which a runner has everything for
@@ -115,4 +135,5 @@ jobs:
         env:
           IT_T3_ROOT: ${{ runner.temp }}
           IT_PORT: 6300
-        run: node e2e/apps/t3-code.mjs --version ${{ matrix.version }}
+        # Started on Windows as OpenCode's run is there, so that It's database hears Ctrl-C and stops
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/t3-code.mjs --version ${{ matrix.version }}

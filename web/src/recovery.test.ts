@@ -1,4 +1,4 @@
-import { act, createElement } from 'react'
+import { act, createElement, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -107,6 +107,68 @@ test('a persistently failing inner view is tried again less and less often, neve
   expect(attempted).toBeGreaterThan(stopped)
 })
 
+/** The guard round a view that loads for a moment, as one with a live query does, and fails so many milliseconds after it came, at once, or never. */
+async function loading(failsAfter: () => number | null) {
+  const { Guard } = await import('./app')
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host, { onCaughtError: () => {} })
+  const mounted: number[] = []
+  function Child() {
+    const [is, setIs] = useState<'loading' | 'there' | 'failed'>('loading')
+    useEffect(() => {
+      mounted.push(Date.now())
+      const after = failsAfter()
+      const loaded = setTimeout(() => setIs(after === 0 ? 'failed' : 'there'), 20)
+      const failed = after ? setTimeout(() => setIs('failed'), after) : undefined
+      return () => {
+        clearTimeout(loaded)
+        clearTimeout(failed)
+      }
+    }, [])
+    if (is === 'failed') throw new Error('The function failed')
+    return createElement('p', {}, is === 'there' ? 'The page is there' : 'Loading')
+  }
+  await act(async () => root!.render(createElement(Guard, null, createElement(Child))))
+  return mounted
+}
+
+/** Time going by a second at a time, with what it brings drawn as it comes. */
+async function pass(seconds: number) {
+  for (let n = 0; n < seconds; n++) await act(async () => vi.advanceTimersByTimeAsync(1000))
+}
+
+test('one that loads for a moment before it fails is tried again less and less often, and then every five minutes', async () => {
+  const mounted = await loading(() => 0)
+  await act(async () => vi.advanceTimersByTimeAsync(20))
+  for (const [tries, wait] of [1000, 5000, 15_000, 60_000, 300_000, 300_000, 300_000].entries()) {
+    expect(host!.textContent).toContain('That did not work')
+    await act(async () => vi.advanceTimersByTimeAsync(wait - 1))
+    expect(mounted.length, `tried again within ${wait} ms`).toBe(tries + 1)
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(mounted.length).toBe(tries + 2)
+    await act(async () => vi.advanceTimersByTimeAsync(20))
+  }
+})
+
+test('a screen with nobody at it has its page back by itself where what the page asks failed for 100 seconds and then worked', async () => {
+  const began = Date.now()
+  await loading(() => (Date.now() - began < 100_000 ? 0 : null))
+  await pass(100)
+  expect(host!.textContent).toContain('That did not work')
+  await pass(301)
+  expect(host!.textContent).toBe('The page is there')
+})
+
+test('one that works for 20 seconds between its failures is never left for longer than five minutes', async () => {
+  const mounted = await loading(() => 20_000)
+  await pass(3600)
+  const left = mounted.slice(1).map((at, i) => at - (mounted[i]! + 20_000))
+  expect(left.slice(0, 5)).toEqual([1000, 5000, 15_000, 60_000, 300_000])
+  expect(Math.max(...left)).toBe(300_000)
+  // To the end of the hour
+  expect(Date.now() - mounted.at(-1)!).toBeLessThanOrEqual(320_000)
+})
+
 test('each recovered view gets a fresh retry budget for a later failure on the same path', async () => {
   let broken = true
   const draw = await render(() => broken)
@@ -115,6 +177,8 @@ test('each recovered view gets a fresh retry budget for a later failure on the s
     broken = false
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(host!.textContent).toBe('The page recovered')
+    // It has stood for a while, and what fails then is another failure
+    await act(async () => vi.advanceTimersByTimeAsync(30_000))
     broken = true
     await draw()
   }

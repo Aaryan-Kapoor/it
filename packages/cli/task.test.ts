@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { alive, type Found, find, judge, type Launcher, watchTask } from './src/serve/task'
 
 const b64 = (text: string) => Buffer.from(text).toString('base64')
@@ -159,6 +159,10 @@ describe.skipIf(process.platform !== 'win32')('the scheduled task’s launcher o
 
   test('ended as Task Scheduler ends a task, by its console alone, the program under the launcher stops by itself and ends well, and so does the launcher', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-task-watch-'))
+    // The launcher and what it runs stood in it, and are no children of this program: all it can see is that their numbers
+    // have gone, and Windows holds the folder for a moment after that. Removed here, and not in the `finally` below, where
+    // a folder that is still refused would take the place of what the test itself found
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
     const bin = path.join(folder, 'bin')
     mkdirSync(bin)
     const file = (name: string) => path.join(folder, name)
@@ -205,7 +209,6 @@ watchTask((why) => {
           for (const left of [pid, shell]) if (alive(left)) process.kill(left)
         } catch {}
       }
-      rmSync(folder, { recursive: true, force: true })
     }
   }, 120_000)
 })
