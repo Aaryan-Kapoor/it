@@ -2126,6 +2126,8 @@ describe('what cannot be trusted', () => {
   // Windows has no such thing to put in a folder.
   test.skipIf(process.platform === 'win32')('a pipe where the settings, the off file or the lines would be is never waited on', async () => {
     told()
+    // How fast the disk is decides nothing here: a pass that is slow to decide sends nothing, and is not what this is about
+    ownClock()
     const good = JSON.stringify(aLine())
     const settings = readFileSync(settingsFile(), 'utf8')
     const pipe = (file: string) => {
