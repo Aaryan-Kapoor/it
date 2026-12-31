@@ -2328,17 +2328,24 @@ const statusOf = async (id: Harness, known?: string): Promise<HarnessStatus | nu
  * Every harness found on this machine, and whether It is connected to it. One that is in
  * `settled` has just been looked at, and is taken as it stands there. Once `brokenOff` says so,
  * the commands that run are ended, no other is run, and what it gives says nothing. `say` is
- * told of each question that took an app long.
+ * told of each question that took an app long, and `through` of each app as soon as the look is
+ * through with it, whatever the others still take.
  */
 export async function detectAll(
   settled: readonly HarnessStatus[] = [],
-  { brokenOff, say }: { brokenOff?: AbortSignal; say?: (line: string) => void } = {},
+  { brokenOff, say, through }: { brokenOff?: AbortSignal; say?: (line: string) => void; through?: (h: HarnessStatus) => void } = {},
 ): Promise<HarnessStatus[]> {
   // IT_HARNESSES limits which harnesses are looked for at all: for tests, and for a machine
   // where one of them should be left entirely alone
   const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
   const found = await detection.run({ answers: new Map(), brokenOff, say }, () =>
-    Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => settled.find((s) => s.id === id) ?? statusOf(id).catch(() => null))),
+    Promise.all(
+      HARNESSES.filter((id) => !only || only.includes(id)).map(async (id) => {
+        const h = settled.find((s) => s.id === id) ?? (await statusOf(id).catch(() => null))
+        if (h && !brokenOff?.aborted) through?.(h)
+        return h
+      }),
+    ),
   )
   return found.filter((s): s is HarnessStatus => s !== null)
 }
