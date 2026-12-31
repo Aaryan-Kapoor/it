@@ -165,7 +165,7 @@ import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './n
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
 import { chosenLink, conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
-import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
+import { alone, asAdmin, nothingLeft, programBeforehand, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { failure as endedSaying } from './serve/ended'
 import { begin } from './serve/firstrun'
@@ -3817,6 +3817,16 @@ async function serviceCommand(a: Args) {
     if (!elsewhere() && !existsSync(settingsFile())) throw notSetUp()
     return out(service.install())
   }
+  // An update asks this of the new program while the It that is here still runs: see
+  // `beforehand.ts`, which reads the answer. A machine that joined an It elsewhere runs no backend
+  if (sub === 'fetch')
+    try {
+      return out({ fetched: !elsewhere() && existsSync(settingsFile()) && (await programBeforehand()) })
+    } catch (err) {
+      const { code } = err as { code?: unknown }
+      process.exitCode = 1
+      return out({ fetched: false, problem: typeof code === 'string' ? code : 'error' })
+    }
   if (sub === 'uninstall') {
     // The one service a machine has belongs to the It folder its definition names, and is that
     // folder's to take away, whatever the system says of it: whether the system starts it by
@@ -4301,6 +4311,7 @@ async function main(given: string[]): Promise<void> {
         againWith: registered ? service.againWith() : process.env,
         env: process.env,
         running: async () => (await connectorHealth())?.ok === true,
+        say,
       })
       const { started, why } = after
       const failedAddons = (after.addons ?? []).filter((o) => o.did === 'failed')

@@ -196,6 +196,9 @@ export function standalone(): string | null {
  * that is still running cannot be removed, and is left for the next time: each update looks, and
  * so does the service as it starts, which after an update asked for on the site is the new
  * program, started once the one moved aside has ended.
+ *
+ * With them goes, on every system, a program that was fetched by an update which was ended before
+ * it put that in place, once the process that fetched it is gone.
  */
 export function sweepOldPrograms(dir: string): void {
   let names: string[]
@@ -204,7 +207,11 @@ export function sweepOldPrograms(dir: string): void {
   } catch {
     return
   }
-  for (const old of names.filter((f) => /^it\.old\.\d+\.exe$/.test(f)))
+  const left = (name: string) => {
+    const by = Number(/^\.it-upgrade-(\d+)(?:\.exe)?$/.exec(name)?.[1] ?? process.pid)
+    return by !== process.pid && startOf(by) === null
+  }
+  for (const old of names.filter((f) => /^it\.old\.\d+\.exe$/.test(f) || left(f)))
     try {
       rmSync(path.join(dir, old), { force: true })
     } catch {}
@@ -316,6 +323,8 @@ export async function fetchNewer(
     signal?: AbortSignal
     /** The version the host approved for a site update. A changed latest release requires another approval. */
     expectedVersion?: string
+    /** What is asked of the new program once it has been tried, with nothing replaced yet. The update ends there where this throws. */
+    before?: (fresh: string, to: string) => Promise<void>
     /** The file to replace, where it is not the program this is: for a test, which is no standalone program. */
     program?: string
     /** How long the fetching may take, where it is not the usual: for a test, which does not wait so long. */
@@ -402,6 +411,7 @@ export async function fetchNewer(
           : 'The program that was fetched does not start on this system, so the one that is here stays.',
         'upgrade_program',
       )
+    await opts.before?.(fresh, to)
     const putLegal = () => {
       // The terms it comes under and the notices of what it includes are this version's too
       for (const [as, bytes] of [

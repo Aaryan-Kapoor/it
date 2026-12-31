@@ -58,11 +58,11 @@ describe('once the new program is in place, it upgrade', () => {
     expect(done).toEqual({ started: 'by hand', running: false, addons: updated })
   })
 
-  test('where an It started by hand is running, leaves the add-ons for it to bring up once it is started again as the new version', async () => {
+  test('where an It started by hand is running, has the new program fetch what it runs while that It still answers, leaves the add-ons for it to bring up once it is started again as the new version', async () => {
     const p = program(() => ({}))
     const done = await afterUpgrade('/the/new/it', { service: false, againWith: {}, env: {}, running: async () => true, run: p.run })
     // The older It that is running would stop to make way for a newer It's add-on, and nothing would start It again
-    expect(p.runs).toEqual([])
+    expect(p.runs.map((r) => r.args)).toEqual([['service', 'fetch']])
     expect(done).toEqual({ started: 'by hand', running: true, addonsLater: true })
     expect(addonsSaid(done, label)).toEqual(['Its add-ons in your agent apps are brought up to date when It starts as the new version.'])
     // And where Claude Code has It's add-on, that its open conversations go on with the add-on they loaded

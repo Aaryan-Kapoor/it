@@ -56,6 +56,8 @@ const stand = vi.hoisted(() => ({
   /** What fetching an update does instead, where a test says: finds this the newest (`none`), or fails with this error, once `fetchHeld` lets it. */
   fetchInstead: null as null | 'none' | Error,
   fetchHeld: null as null | Promise<void>,
+  /** The new program that an update asks for what it needs before anything is replaced, where a test says one. */
+  fetchedAsks: null as null | string,
   /** The newest version the releases name, where a test says. Undefined leaves it to the real look. */
   latest: undefined as undefined | string | null | Promise<string>,
   restartWay: undefined as undefined | 'setup' | 'launcher' | 'by hand',
@@ -279,7 +281,7 @@ vi.mock('node:child_process', async (original) => {
         )
         return scan.child
       }
-      if (bin === 'ps') return real.execFile(bin, args, options, done)
+      if (bin === 'ps' || bin === stand.fetchedAsks) return real.execFile(bin, args, options, done)
       // Windows PowerShell, through which a reopened run's job is asked after and ended on Windows, is run as it is, and
       // so are the system's own programs that keep a record It writes to the person there
       if (/(^|[\\/])(powershell|icacls|whoami)\.exe$/i.test(bin)) return (real.execFile as (...a: unknown[]) => unknown)(bin, args, options, done)
@@ -297,6 +299,7 @@ vi.mock('./src/upgrade', async (original) => {
       await stand.fetchHeld
       if (stand.fetchInstead === 'none') return null
       if (stand.fetchInstead) throw stand.fetchInstead
+      if (stand.fetchedAsks) await args[0]!.before!(stand.fetchedAsks, '9.9.9')
       return stand.fetched ?? real.fetchNewer(...args)
     },
     latest: async (...args: Parameters<typeof real.latest>) => (stand.latest !== undefined ? stand.latest : real.latest(...args)),
@@ -634,6 +637,7 @@ afterEach(async () => {
   stand.fetched = null
   stand.fetchInstead = null
   stand.fetchHeld = null
+  stand.fetchedAsks = null
   stand.latest = undefined
   stand.restartWay = undefined
   // A lookup a test left unanswered is answered, so that nothing of it outlasts the test
@@ -738,6 +742,44 @@ test('an update asked for on the site that is in place before the connector has 
     process.exitCode = undefined
   }
 })
+
+// The new program is a script of the shell here
+test.skipIf(process.platform === 'win32')(
+  'an update asked for on the site whose backend program cannot be had is not begun: the site says why, and It goes on as it was',
+  async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-asked-'))
+    made.push(folder)
+    const program = path.join(folder, 'it')
+    writeFileSync(program, `#!/bin/sh\necho '{"fetched": false, "problem": "ENOSPC"}'\nexit 1\n`, { mode: 0o755 })
+    stand.fetchedAsks = program
+    stand.fetched = { from: VERSION, to: '9.9.9', program }
+    stand.restartWay = 'launcher'
+    await start()
+    await until(() => stand.watching.has('machines:me'))
+    const ask = () => stand.watching.get('machines:me')!({ wanted: [], upgrade: { state: 'asked', version: '9.9.9' } })
+    const told = () => stand.calls.filter((c) => c.name === 'machines:upgrading').map((c) => c.args)
+    ask()
+    await until(() => told().length === 2)
+    expect(told()).toEqual([
+      { state: 'working' },
+      {
+        state: 'failed',
+        why: 'The backend program that It 9.9.9 runs could not be fetched (ENOSPC), so nothing was changed. It takes about 200 MB on this machine’s disk. Make room for it, then request the update again.',
+      },
+    ])
+    expect(process.exitCode).toBeUndefined()
+    // Once there is room, the update asked for again goes through
+    writeFileSync(program, `#!/bin/sh\necho '{"fetched": true}'\n`, { mode: 0o755 })
+    ask()
+    try {
+      await until(() => told().length === 4)
+      expect(told()[3]).toEqual({ state: 'restarting', version: '9.9.9' })
+      expect(said).toContain('upgrade: the backend program of 9.9.9 was fetched in 0 seconds, while this version went on')
+    } finally {
+      process.exitCode = undefined
+    }
+  },
+)
 
 describe('an update, as it is counted', () => {
   const counted = () => stand.recorded.filter((r) => r.name.startsWith('upgrade.'))

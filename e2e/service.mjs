@@ -14,7 +14,7 @@
 import './node.mjs'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { holdBase } from '../packages/cli/test-ports.ts'
@@ -126,6 +126,28 @@ try {
     Boolean(up) && first.registered && first.running && Number.isInteger(first.pid),
     `${JSON.stringify(first)}\n${tail()}`,
   )
+
+  // ---------- what an update asks of the new program, while the service that is there runs ----------
+  // The backend program this version runs is here already, and one that runs cannot be removed on
+  // Windows. It can be given another name everywhere, and is then fetched as a newer one is.
+  const bin = path.join(home, 'backend', 'bin')
+  const file = existsSync(bin) && path.join(bin, readdirSync(bin)[0], `convex-local-backend${windows ? '.exe' : ''}`)
+  if (up && file && existsSync(file)) {
+    const aside = `${file}.aside`
+    const here = it(['service', 'fetch'])
+    renameSync(file, aside)
+    let got = it(['service', 'fetch'])
+    // A line that broke says nothing of It: once more
+    if (got.json?.problem === 'offline') got = it(['service', 'fetch'])
+    const same = existsSync(file) && readFileSync(file).equals(readFileSync(aside))
+    rmSync(file, { force: true, maxRetries: 20, retryDelay: 250 })
+    renameSync(aside, file)
+    check(
+      'asked as an update asks it, the program fetches its backend program where that is not here, and only there, while the service goes on',
+      here.json?.fetched === false && got.json?.fetched === true && same && stands().pid === first.pid && (await answers()),
+      `${here.said}\n${got.said}\n${tail()}`,
+    )
+  }
 
   /** The pictures of two pages nobody opened, drawn by the service or by the grid, checked as the cards show them. */
   const drawn = async (name, how, log = () => tail(64_000)) => {

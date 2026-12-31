@@ -49,6 +49,7 @@ import {
   listingBudget,
   loaded,
   nothingLeft,
+  programBeforehand,
   programsHere,
   type Running,
   removeCopies,
@@ -4048,6 +4049,80 @@ describe.skipIf(windows)('where the backend program is fetched from', () => {
       await release.close()
     }
   }, 30_000)
+
+  test('fetched beforehand, it is asked for only where it is not here yet, and what keeps it from being had is said as that', async () => {
+    const release = await place((_, res) => res.writeHead(502).end())
+    try {
+      process.env.IT_BACKEND_RELEASES = release.at
+      expect(await programBeforehand().catch((err) => err.code)).toBe('offline')
+      expect(release.heard).toHaveLength(1)
+      mkdirSync(path.dirname(programFile()), { recursive: true })
+      writeFileSync(programFile(), 'here already')
+      expect(await programBeforehand()).toBe(false)
+      expect(release.heard).toHaveLength(1)
+    } finally {
+      await release.close()
+    }
+  })
+
+  test('fetched beforehand, a line that brings nothing more is taken to be down, long before the time for fetching is over', async () => {
+    // Some bytes come from the release and then nothing, or nothing from the first, with the connection still open
+    for (const first of [100, 0]) {
+      globalThis.fetch = (async (_: unknown, init?: RequestInit) =>
+        new Response(
+          new ReadableStream({
+            start(to) {
+              if (first) to.enqueue(new Uint8Array(first))
+              init?.signal?.addEventListener('abort', () => to.error(init.signal!.reason))
+            },
+          }),
+        )) as typeof fetch
+      const began = performance.now()
+      expect([first, await programBeforehand(300).catch((err) => err.code)]).toEqual([first, 'offline'])
+      const took = performance.now() - began
+      expect(took).toBeGreaterThan(250)
+      expect(took).toBeLessThan(5000)
+    }
+    expect(existsSync(programFile())).toBe(false)
+  })
+
+  // Linux has a file that is always full, which stands here where the program is unpacked to
+  test.skipIf(process.platform !== 'linux')('a disk that is full as it is unpacked is said to be that, and an archive that is no good is not', async () => {
+    const archive = Buffer.from(zipSync({ 'convex-local-backend': new Uint8Array(3_000_000).map((_, i) => (i * i) % 251) }))
+    const other = Buffer.from(zipSync({ 'something-else': new Uint8Array(10) }))
+    const release = await place((req, res) => res.writeHead(200).end(req.url === '/other.zip' ? other : archive))
+    const file = inBackend('bin', 'a-release', 'convex-local-backend')
+    const code = (name: string, of: Buffer) =>
+      fetchProgram({ url: `${release.at}/${name}.zip`, sha256: sum(of), plain: true }, file).then(
+        () => 'put there',
+        (err) => err.code,
+      )
+    try {
+      mkdirSync(path.dirname(file), { recursive: true })
+      symlinkSync('/dev/full', `${file}.${process.pid}.part`)
+      expect(await code('archive', archive)).toBe('ENOSPC')
+      expect(readdirSync(path.dirname(file))).toEqual([])
+      expect(await code('other', other)).toBe('backend_program')
+      expect(await code('archive', archive)).toBe('put there')
+    } finally {
+      await release.close()
+    }
+  })
+
+  test('fetched by two at once, it is there for both where one of them could not put it there', async () => {
+    const release = await place((_, res) => {
+      mkdirSync(path.dirname(programFile()), { recursive: true })
+      writeFileSync(programFile(), 'put there by the other')
+      res.writeHead(502).end()
+    })
+    try {
+      process.env.IT_BACKEND_RELEASES = release.at
+      expect(await fetched(() => {})).toBe(programFile())
+      expect(readFileSync(programFile(), 'utf8')).toBe('put there by the other')
+    } finally {
+      await release.close()
+    }
+  })
 
   test('what a place on this machine answers with is followed nowhere else, and a place that does not have the release is said to be the one the variable names', async () => {
     const elsewhere = await place((_, res) => res.writeHead(200).end('somewhere else'))

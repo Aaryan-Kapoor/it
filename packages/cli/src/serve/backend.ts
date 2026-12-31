@@ -7,6 +7,7 @@
 import { type ChildProcess, type SpawnOptions, type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
+  appendFileSync,
   chmodSync,
   closeSync,
   copyFileSync,
@@ -287,6 +288,9 @@ export async function fetchProgram(
     // The program is the person's alone, to run as well as to read, whatever the file was made as
     chmodSync(part, 0o700)
     renameSync(part, file)
+  } catch (err) {
+    const full = err instanceof Problem && err.code === 'backend_program' ? noRoom(part) : undefined
+    throw full ? new Problem('There is no room on this disk for the backend program.', full, 'It takes about 200 MB. Make room for it, then try again.') : err
   } finally {
     rmSync(part, { force: true })
   }
@@ -340,6 +344,21 @@ function notTaken(err: unknown): Problem {
   if (code === 'ENOSPC' || code === 'EDQUOT')
     return new Problem('There is no room on this disk for the backend program.', code, 'It takes about 200 MB. Make room for it, then try again.')
   return new Problem(`The backend program could not be written to the disk${code ? ` (${code})` : ''}.`, code ?? 'backend_program')
+}
+
+/**
+ * Whether there is no room to write any more of a file, by the system's code for why: a full
+ * disk, or as much as this account may keep. The reader of an archive takes a write that failed
+ * for something wrong with the archive, so where one could not be unpacked this is asked of the
+ * disk itself, while the part that was written still takes its room.
+ */
+function noRoom(part: string): string | undefined {
+  try {
+    appendFileSync(part, Buffer.alloc(1024 * 1024))
+  } catch (err) {
+    const { code } = err as { code?: unknown }
+    if (code === 'ENOSPC' || code === 'EDQUOT') return code
+  }
 }
 
 /**
@@ -428,12 +447,55 @@ export async function program(say: (line: string) => void, signal?: AbortSignal,
     }
   const from = releases()
   say('backend: fetching the program')
-  await fetchProgram({ url: `${from.base}/${RELEASE}/${archive.name}`, sha256: archive.sha256, plain: from.plain }, file, signal, progress)
+  try {
+    await fetchProgram({ url: `${from.base}/${RELEASE}/${archive.name}`, sha256: archive.sha256, plain: from.plain }, file, signal, progress)
+  } catch (err) {
+    // Another fetch of the same program may have been done first, as an update's is that fetches
+    // it beforehand while a setup does: what that one put there was held to the same checksum,
+    // and on Windows it cannot be put there twice once it runs
+    if (!existsSync(file)) throw err
+  }
   say('backend: the program is in place')
   // The program that was here for another release is kept until this one has started on the
   // data and been heard from (see where the backend is said to have started): fetched and not
   // yet run, this one may still be refused, and the other is then the one that works.
   return file
+}
+
+/** How long the backend program is given to say its version, a virus scanner's first look at it included. */
+const FIRST_RUN_MS = 60_000
+/** How long the fetching may bring nothing before the line is taken to be down. A proxy may hold a file for as long as it looks it through. */
+const QUIET_MS = 3 * 60_000
+/**
+ * Fetches the backend program this version runs, where it is not on this machine yet, while
+ * whatever It is running here goes on. Nothing is stopped, and nothing of the data is touched:
+ * every release of the program has a folder of its own, and the one in use is removed only once
+ * the new one has started on the data. Says whether there was one to fetch.
+ *
+ * The program is then started once, only to say its version. A virus scanner looks a program
+ * through the first time it is started, which for one this large takes seconds, and that is done
+ * with before It waits for it. How that ends is of no matter: it is started again in earnest.
+ */
+export async function programBeforehand(quietMs: number = QUIET_MS): Promise<boolean> {
+  if (existsSync(programFile())) return false
+  const quiet = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const heard = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => quiet.abort(), quietMs)
+  }
+  // What comes from a place on this machine itself is not told of as it arrives
+  if (!releases().plain) heard()
+  let file: string
+  try {
+    file = await program(() => {}, quiet.signal, heard)
+  } catch (err) {
+    throw quiet.signal.aborted ? new Problem('Nothing more came of the backend program.', 'offline') : err
+  } finally {
+    clearTimeout(timer)
+  }
+  spawnSync(file, ['--version'], { stdio: 'ignore', timeout: FIRST_RUN_MS, killSignal: 'SIGKILL', windowsHide: true })
+  return true
 }
 
 /** The backend program's own name, on every system It runs on. */

@@ -1,7 +1,7 @@
 // A newer It: learning that one is out, and putting it in place of the one that is here. A
 // stand-in for the place releases are kept is on this machine, laid out as a release is, and
 // what stands for the program is a script that says its version as the program does.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -28,6 +28,17 @@ describe('the programs an update on Windows moved aside', () => {
         writeFileSync(path.join(dir, name), '')
       sweepOldPrograms(dir)
       expect(fs.readdirSync(dir).sort()).toEqual(['it-service.cmd', 'it.exe', 'it.exe.recovery.json', 'it.old.x.exe'])
+      // The program an update was fetching goes once that update is gone, and not while it is at work
+      const gone = spawnSync(process.execPath, ['-e', '']).pid
+      for (const by of [gone, process.pid, process.ppid])
+        for (const name of [`.it-upgrade-${by}`, `.it-upgrade-${by}.exe`]) writeFileSync(path.join(dir, name), '')
+      sweepOldPrograms(dir)
+      expect(
+        fs
+          .readdirSync(dir)
+          .filter((name) => name.startsWith('.it-upgrade-'))
+          .sort(),
+      ).toEqual([process.pid, process.ppid].flatMap((by) => [`.it-upgrade-${by}`, `.it-upgrade-${by}.exe`]).sort())
       // A folder that is not there is nothing to sweep
       expect(() => sweepOldPrograms(path.join(dir, 'missing'))).not.toThrow()
     } finally {
@@ -175,6 +186,29 @@ describe.skipIf(process.platform === 'win32')('a newer release', () => {
     expect(readFileSync(here(), 'utf8')).toBe(before)
     expect(existsSync(path.join(folder, 'LICENSE.md'))).toBe(false)
     expect(await fetchNewer({ program: here(), expectedVersion: '9.9.9' })).toMatchObject({ to: '9.9.9' })
+  })
+
+  test('is asked for what it needs once it has been tried and before anything is replaced, and what it lacks ends the update with nothing changed', async () => {
+    const before = readFileSync(here(), 'utf8')
+    const seen: unknown[] = []
+    const asking = async (fresh: string, to: string) => {
+      seen.push([to, await saysItIs(fresh), readFileSync(here(), 'utf8') === before, existsSync(path.join(folder, 'LICENSE.md'))])
+    }
+    const lacks = fetchNewer({
+      program: here(),
+      before: async (fresh, to) => {
+        await asking(fresh, to)
+        throw new Error('There is no room.')
+      },
+    })
+    await expect(lacks).rejects.toMatchObject({ message: 'There is no room.' })
+    expect(seen).toEqual([['9.9.9', '9.9.9', true, false]])
+    expect(readFileSync(here(), 'utf8')).toBe(before)
+    expect(fs.readdirSync(path.join(folder, 'bin'))).toEqual(['it'])
+    expect(existsSync(path.join(folder, 'LICENSE.md'))).toBe(false)
+    expect(await fetchNewer({ program: here(), before: asking })).toMatchObject({ to: '9.9.9' })
+    expect(seen[1]).toEqual(['9.9.9', '9.9.9', true, false])
+    expect(await saysItIs(here())).toBe('9.9.9')
   })
 
   test('is given up when the time for fetching it is over, though a little of it goes on coming, and can then be fetched again', async () => {
