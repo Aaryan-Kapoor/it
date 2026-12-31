@@ -1,9 +1,12 @@
 // What the person's shell would add to the background service's environment, asked of real
 // shells with files of their own in a home of their own.
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, test } from 'vitest'
+import { promisify } from 'node:util'
+import { build } from 'esbuild'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { added, loginShell, shellEnv, shellFlags } from './src/shell-env'
 
 const made: string[] = []
@@ -51,6 +54,133 @@ describe.skipIf(process.platform === 'win32' || !bash)('what bash would give a p
     expect(await shellEnv({ shell: bash!, self, env, timeoutMs: 400 })).toBeNull()
     expect(Date.now() - began).toBeLessThan(5000)
   })
+})
+
+describe.skipIf(process.platform === 'win32' || !bash)('what bash would give a program, where one of its files leaves a job running', () => {
+  // The job has the shell's own output, as `some-daemon &` has, and goes on writing to it
+  const JOB = 'while :; do echo still here; /bin/sleep 0.05; done &\necho $! > "$HOME/job"\n'
+  test.each([
+    ['.bashrc', { '.profile': PROFILE, '.bashrc': `${BASHRC}export MODEL_KEY=from-bashrc\n${JOB}` }, 'from-bashrc'],
+    ['.profile', { '.profile': `export MODEL_KEY=from-profile\n${JOB}` }, 'from-profile'],
+  ])(
+    'is known as soon as it is said, and taking it does not end the job that %s left',
+    async (_file, files, key) => {
+      const { home, self, env } = homeWith(files as Record<string, string>)
+      const job = () => Number(readFileSync(path.join(home, 'job'), 'utf8'))
+      try {
+        const began = Date.now()
+        const found = await shellEnv({ shell: bash!, self, env, timeoutMs: 5000 })
+        expect([found?.MODEL_KEY, Date.now() - began < 5000]).toEqual([key, true])
+        // Long enough for it to write again and again: an output closed on it would have ended it
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        expect(() => process.kill(job(), 0)).not.toThrow()
+      } finally {
+        try {
+          process.kill(job(), 'SIGKILL')
+        } catch {}
+      }
+    },
+    20_000,
+  )
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const until = async (is: () => boolean, forMs: number) => {
+    for (const end = Date.now() + forMs; !is() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 50))
+    return is()
+  }
+  /** Every process that wrote its number to the home's `left`, one line each. */
+  const left = (home: string) => readFileSync(path.join(home, 'left'), 'utf8').trim().split('\n').map(Number)
+
+  test.each([
+    ['a job that prints nothing', '/bin/sleep 60 &\necho $! >> "$HOME/left"\n'],
+    ['a job that goes on printing', 'while :; do echo still here; /bin/sleep 0.05; done &\necho $! >> "$HOME/left"\n'],
+    ['a shell that never ends', 'echo $$ >> "$HOME/left"\ntrap "/bin/sleep 60" EXIT\n'],
+  ])(
+    'asked again and again, %s is ended each time once the time allowed is up, and no output stays open',
+    async (_what, files) => {
+      const { home, self, env } = homeWith({ '.profile': `export MODEL_KEY=k\n${files}` })
+      const open = () => readdirSync('/dev/fd').length
+      const before = open()
+      try {
+        for (let n = 0; n < 3; n++) expect(await shellEnv({ shell: bash!, self, env, timeoutMs: 2500 })).toMatchObject({ MODEL_KEY: 'k' })
+        const pids = left(home)
+        expect(pids).toHaveLength(3)
+        await until(() => !pids.some(alive) && open() <= before, 6000)
+        expect({ alive: pids.filter(alive).length, stillOpen: Math.max(0, open() - before) }).toEqual({ alive: 0, stillOpen: 0 })
+      } finally {
+        for (const pid of left(home)) if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }
+    },
+    20_000,
+  )
+
+  const setsid = ['/usr/bin/setsid', '/bin/setsid'].find(existsSync)
+  test.skipIf(!setsid)(
+    'asked again and again, a job in a session of its own lives on, and no output stays open for it once the time allowed is up',
+    async () => {
+      const { home, self, env } = homeWith({ '.profile': `export MODEL_KEY=k\n${setsid} /bin/sleep 60 &\necho $! >> "$HOME/left"\n` })
+      const open = () => readdirSync('/dev/fd').length
+      const before = open()
+      try {
+        for (let n = 0; n < 3; n++) expect(await shellEnv({ shell: bash!, self, env, timeoutMs: 1500 })).toMatchObject({ MODEL_KEY: 'k' })
+        await until(() => open() <= before, 5000)
+        expect({ alive: left(home).filter(alive).length, stillOpen: Math.max(0, open() - before) }).toEqual({ alive: 3, stillOpen: 0 })
+      } finally {
+        for (const pid of left(home)) if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }
+    },
+    20_000,
+  )
+
+  test('a program that was given the shell’s number since is not signalled', async () => {
+    const { home, self, env } = homeWith({ '.profile': 'export MODEL_KEY=k\necho $$ > "$HOME/shell"\n/bin/sleep 60 &\necho $! >> "$HOME/left"\n' })
+    const shell = () => Number(readFileSync(path.join(home, 'shell'), 'utf8'))
+    const real = process.kill.bind(process)
+    const signalled: [number, unknown][] = []
+    // Whoever asks after the shell's number is told that a program has it, as where the system gave it out again
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal !== 0) signalled.push([pid, signal])
+      return pid === shell() && signal === 0 ? true : real(pid, signal)
+    })
+    try {
+      expect(await shellEnv({ shell: bash!, self, env, timeoutMs: 1000 })).toMatchObject({ MODEL_KEY: 'k' })
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      expect(signalled).toEqual([])
+    } finally {
+      kill.mockRestore()
+      for (const pid of left(home)) if (alive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  }, 20_000)
+
+  test('a program that asked ends as soon as it is done, and does not wait for the job', async () => {
+    const { home, self, env } = homeWith({ '.profile': 'export MODEL_KEY=k\n/bin/sleep 60 &\necho $! >> "$HOME/left"\n' })
+    const asking = path.join(home, 'asking.mjs')
+    await build({
+      entryPoints: [path.join(__dirname, 'src/shell-env.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: path.join(home, 'shell-env.mjs'),
+    })
+    writeFileSync(
+      asking,
+      `import { shellEnv } from './shell-env.mjs'\nconst found = await shellEnv(${JSON.stringify({ shell: bash, self, env, timeoutMs: 15_000 })})\nconsole.log(found.MODEL_KEY)\n`,
+    )
+    try {
+      const began = Date.now()
+      const { stdout } = await promisify(execFile)(process.execPath, [asking])
+      expect([stdout, Date.now() - began < 10_000]).toEqual(['k\n', true])
+    } finally {
+      for (const pid of left(home)) if (alive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  }, 20_000)
 })
 
 describe.skipIf(process.platform === 'win32' || !bash)('the shell that is asked', () => {
