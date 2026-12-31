@@ -100,8 +100,8 @@ export async function serve(say: (line: string) => void = (line) => void process
   keep()
   const keeping = setInterval(keep, KEEP_MS)
   launcherLooked(say)
-  // On Windows the program an update moved aside is removed once it has ended, which it has where this is the program that update put in its place
-  const program = process.platform === 'win32' ? standalone() : null
+  // What updates left beside the program goes: on Windows the one that was moved aside, once it has ended, and everywhere one that was fetched by an update which was ended
+  const program = standalone()
   if (program) sweepOldPrograms(path.dirname(program))
   let failed = false
   // Counting begins with the service where no command has begun it, so that a service that

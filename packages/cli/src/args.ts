@@ -123,7 +123,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
 const PARTS: Record<string, readonly string[]> = {
   network: ['on', 'off', 'tailscale', 'internet'],
   https: ['on', 'off'],
-  service: ['install', 'uninstall', 'status', 'logs'],
+  service: ['install', 'uninstall', 'status', 'logs', 'fetch'],
   telemetry: ['on', 'off', 'status'],
   updates: ['on', 'off'],
   runs: ['clear'],

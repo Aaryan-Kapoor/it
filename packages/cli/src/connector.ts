@@ -45,6 +45,7 @@ import {
   TAKES,
   TURN_ON_MS,
   TURNS_ON,
+  UPGRADE_MS,
   WAKE_MODES,
   WAKE_MOST,
   WAKES,
@@ -55,6 +56,7 @@ import {
 import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
 import { ADDONS } from './addons.generated'
 import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
+import { backendBeforehand } from './beforehand'
 import { ClaudeDiscovery, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
 import {
   DeliveryRecovery,
@@ -6913,6 +6915,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const upgradeAsked = async (version: string | undefined) => {
     if (upgradingNow) return
     upgradingNow = true
+    const began = performance.now()
     // Counted as asked for on the site, and then by how it went, under the reporting id there
     // was when it was asked for. The version the request names is not counted: only this one
     const counting = generation()
@@ -6929,7 +6932,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           'Refresh the Machines page and request the update again.',
         )
       // Its sentences are a person's, and one of them names the folder the program is in: that one is said here without the folder
-      const done = await fetchNewer({ expectedVersion: version, say: (line) => say(`upgrade: ${line.startsWith('Installed in ') ? 'installed' : line}`) })
+      const done = await fetchNewer({
+        expectedVersion: version,
+        say: (line) => say(`upgrade: ${line.startsWith('Installed in ') ? 'installed' : line}`),
+        // The rest of an update has two minutes before the site offers it to be tried again
+        before: (fresh, to) => backendBeforehand(fresh, to, { until: began + UPGRADE_MS - 2 * 60_000, say: (line) => say(`upgrade: ${line}`) }),
+      })
       if (!done) {
         recordUnder(counting, 'upgrade.current', { by: 'site', version: from })
         return void (await call('mutation', api.machines.upgrading, { state: 'none' }).catch(() => {}))

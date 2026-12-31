@@ -67,7 +67,14 @@ export function outcomesIn(printed: string): AddonOutcome[] | undefined {
  */
 export async function afterUpgrade(
   program: string,
-  how: { service: boolean; againWith: NodeJS.ProcessEnv; env: NodeJS.ProcessEnv; running: () => Promise<boolean>; run?: Runner },
+  how: {
+    service: boolean
+    againWith: NodeJS.ProcessEnv
+    env: NodeJS.ProcessEnv
+    running: () => Promise<boolean>
+    run?: Runner
+    say?: (line: string) => void
+  },
 ): Promise<AfterUpgrade> {
   const run = how.run ?? runProgram
   if (how.service) {
@@ -88,7 +95,13 @@ export async function afterUpgrade(
     const addons = outcomesIn(ran.said)
     return { started: ran.ok ? 'again' : 'failed', ...(why ? { why } : {}), ...(addons ? { addons } : {}) }
   }
-  if (await how.running()) return { started: 'by hand', running: true, addonsLater: true }
+  if (await how.running()) {
+    // The backend program it runs is fetched while the older It still answers, and not once that
+    // was stopped. However this ends, what is not here by then is fetched as the new one starts
+    how.say?.('Fetching what the new version runs beside itself, where that is not here yet…')
+    await run(program, ['service', 'fetch'], how.env)
+    return { started: 'by hand', running: true, addonsLater: true }
+  }
   // Read whether or not it ended well: it ends as a failure where an add-on could not be brought
   // up to date, and says which, beside the others it did bring up. Where it said nothing of
   // them, as a program that does not know the switch does not, It brings them up as it starts
