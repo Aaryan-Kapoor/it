@@ -2184,6 +2184,32 @@ interface ModeRow {
   timestamp?: unknown
   message?: { content?: unknown }
 }
+/**
+ * Whether the last line of a conversation's file is the one Claude Code writes as it closes, and it
+ * was a window that closed. That line is what the conversation has cost so far, for whoever opens
+ * it next. Every way of closing writes it last, a window's and that of `claude -p`, and a turn that
+ * goes on or has ended is followed by other lines. A Claude Code that was killed writes none, and one
+ * that comes to write something else is not known to have closed.
+ *
+ * What `claude -p` leaves is not told of as closed: a script or an agent may carry the
+ * conversation on a moment later with the next one, and work between the two. Each line of a turn
+ * says what wrote it, `cli` in a window, and `sdk-cli` for `claude -p`, also where an agent in a
+ * window began it.
+ */
+export function claudeWindowClosed(session: string, cwd: string, configDir: string): boolean {
+  const file = claudeRecord(session, cwd, configDir)
+  if (!file) return false
+  try {
+    const lines = tail(file, 256 * 1024).split('\n')
+    // Written whole, each line ends with a new one
+    if (lines.length < 2 || lines.at(-1) !== '' || (JSON.parse(lines.at(-2)!) as { type?: unknown }).type !== 'cost-state') return false
+    const turns = lines.findLast((line) => line.startsWith('{') && line.includes('"entrypoint":'))
+    return turns !== undefined && (JSON.parse(turns) as { entrypoint?: unknown }).entrypoint === 'cli'
+  } catch {
+    return false
+  }
+}
+
 /** The text of a turn's message, whichever shape Claude Code wrote it in. */
 function messageText(row: ModeRow): string {
   const content = row.message?.content

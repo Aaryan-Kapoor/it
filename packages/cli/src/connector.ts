@@ -60,7 +60,7 @@ import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
 import { ADDONS } from './addons.generated'
 import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
 import { backendBeforehand } from './beforehand'
-import { ClaudeDiscovery, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
+import { ClaudeDiscovery, claudeClosed, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
 import {
   DeliveryRecovery,
   eraseDeliveryRecovery,
@@ -171,6 +171,7 @@ import {
   claudeModeOf,
   claudeRefusesRoot,
   claudeRunMode,
+  claudeWindowClosed,
   claudeWroteAt,
   codexHolder,
   codexInterruptedAt,
@@ -4262,13 +4263,19 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const someoneThere = (click: Offered, offered = inbox) =>
     click.attended !== false ||
     offered.some((c) => c.id !== click.id && c.attended !== false && c.session?.harness === click.session?.harness && c.session?.id === click.session?.id)
-  /** Whether a conversation that is not listening is at work all the same, in a window It cannot see into: Claude Code wrote of it a moment ago. */
+  /**
+   * Whether a conversation that is not listening is at work all the same, in a window It cannot
+   * see into, or may go on in a moment, as one that a script carries on in steps: Claude Code wrote
+   * of it a moment ago, and what it wrote last and its own notes do not both show that a window
+   * closed it with that.
+   */
   const atWork = (session: { harness: string; id: string }, now: number) => {
     if (session.harness !== 'claude-code') return false
     const cwd = conversationFolder(session)
     const env = profileEnvironment(session.harness, conversationProfile(session), harnessEnv())
     const wrote = cwd && typeof env !== 'string' ? claudeWroteAt(session.id, cwd, claudeFolder(env)) : null
     if (wrote === null || now - wrote >= CLAUDE_QUIET_MS) return false
+    if (typeof env !== 'string' && claudeClosed(claudeFolder(env), session.id, wrote) && claudeWindowClosed(session.id, cwd!, claudeFolder(env))) return false
     // What this machine's own reopening of it wrote is not somebody at work in it
     const ours = ranUntil.get(follow(keyOf(session.harness, session.id)))
     return ours === undefined || wrote > ours + 3000

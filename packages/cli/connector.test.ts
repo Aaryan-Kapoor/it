@@ -3638,6 +3638,46 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(stand.codex[0]!.args).toContain('--thread=thread-1')
   })
 
+  // Claude Code wrote of the conversation a moment ago: which is a window at work, or one that was just closed
+  test.skipIf(process.platform === 'win32').each([
+    ['is reopened for at once where Claude Code has taken away its note of having it open', 'closed', true],
+    ['waits until it is quiet where that note is there', 'open', false],
+    ['waits until it is quiet where Claude Code keeps no notes', 'unknown', false],
+    ['waits until it is quiet where its note went before that, taken away by another Claude Code', 'lost', false],
+    ['waits until it is quiet where its note went just then and what it wrote last is a turn’s and not a closing', 'at work', false],
+    ['waits until it is quiet where it was closed with `claude -p`, which a script may carry on in a moment', 'a step', false],
+  ] as const)(
+    'a click for a Claude Code conversation that was written to a moment ago %s',
+    async (_, notes, atOnce) => {
+      const bin = mkdtempSync(path.join(os.tmpdir(), 'it-claude-bin-'))
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+      made.push(bin, folder)
+      writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncat > ${bin}/given\n`, { mode: 0o755 })
+      process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+      await start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] }, () =>
+        noteConversation({ harness: 'claude-code', id: CLAUDE_ID }, folder),
+      )
+      stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+      const claude = process.env.CLAUDE_CONFIG_DIR!
+      mkdirSync(path.join(claude, 'projects', 'here'), { recursive: true })
+      writeFileSync(
+        path.join(claude, 'projects', 'here', `${CLAUDE_ID}.jsonl`),
+        `{"type":"user","entrypoint":"${notes === 'a step' ? 'sdk-cli' : 'cli'}"}\n{"type":"${notes === 'at work' ? 'assistant' : 'cost-state'}"}\n`,
+      )
+      if (notes !== 'unknown') {
+        mkdirSync(path.join(claude, 'sessions'))
+        const sessionId = notes === 'open' ? CLAUDE_ID : randomUUID()
+        writeFileSync(path.join(claude, 'sessions', '1.json'), JSON.stringify({ pid: 1, sessionId, startedAt: Date.now(), kind: 'interactive' }))
+        if (notes === 'lost') utimesSync(path.join(claude, 'sessions'), new Date(), new Date(Date.now() - 5000))
+      }
+      offered(blocked(1))
+      if (atOnce) return until(() => existsSync(path.join(bin, 'given')), 8000)
+      await pause(8000)
+      expect(existsSync(path.join(bin, 'given'))).toBe(false)
+    },
+    40_000,
+  )
+
   test('what this machine gave up on for a conversation is tried again when that conversation is heard from, and It is asked to give back what was set aside', async () => {
     await start()
     stand.closed.add('thread-1')
