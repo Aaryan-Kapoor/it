@@ -288,10 +288,19 @@ let major = 0
 const ocPort = PORT + 10
 const ocUrl = `http://127.0.0.1:${ocPort}`
 
-/** Starts `opencode serve` in the working folder, and waits until it listens. */
-async function startOpenCode() {
+/**
+ * Starts `opencode serve` in the working folder, and waits until it listens. One that comes up just as
+ * another begins or ends its work on the same database, as the one that Auto-wake reopens does, is
+ * sometimes kept from it on Windows and ends at once. That is between the two of them, and it is started again.
+ */
+async function startOpenCode(tries = 3) {
   const one = start('opencode', opencodeBin, ['serve', '--hostname', '127.0.0.1', '--port', String(ocPort)])
   const listening = await until(() => /listening on http/.test(one.said()) || one.exited, 60_000, 100)
+  if (one.exited && tries > 1 && /disk I\/O error/.test(one.said())) {
+    console.log('  note  `opencode serve` could not have its database beside another OpenCode, and is started again')
+    await sleep(2000)
+    return startOpenCode(tries - 1)
+  }
   if (!listening || one.exited) throw new Error(`opencode serve did not start: ${one.said().slice(-800)}`)
   // OpenCode sets a folder up, and loads its plugins, when something first asks about it
   await ocPlugins()
