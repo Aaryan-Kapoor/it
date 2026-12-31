@@ -2658,6 +2658,37 @@ describe.skipIf(!program || windows)('enrolling this machine', () => {
     }
   }, 180_000)
 
+  test.skipIf(process.platform !== 'linux')(
+    'a setup just after the computer has started says that it waits until the network has set the clock, and begins no database before',
+    async () => {
+      // What Linux says of its clock: not set yet, three times over
+      const bin = path.join(scratch, 'a-clock-not-set')
+      const asked = path.join(bin, 'asked')
+      mkdirSync(bin)
+      writeFileSync(
+        path.join(bin, 'timedatectl'),
+        `#!/bin/sh\necho x >> '${asked}'\necho NTP=yes\nif [ "$(wc -l < '${asked}')" -gt 3 ]; then echo NTPSynchronized=yes; else echo NTPSynchronized=no; fi\n`,
+        { mode: 0o755 },
+      )
+      const before = process.env.PATH
+      process.env.PATH = `${bin}:${before}`
+      const up = vi.spyOn(os, 'uptime').mockReturnValue(20)
+      const heard: [line: string, begun: boolean][] = []
+      try {
+        const begun = await begin({ background: false, say: (line) => void heard.push([line, existsSync(database())]), name: 'the desk' })
+        expect([begun.enrolled, begun.own]).toEqual([true, true])
+        await begun.done()
+      } finally {
+        up.mockRestore()
+        process.env.PATH = before
+      }
+      expect(heard[0]).toEqual([expect.stringMatching(/just started.*Setup waits for that/), false])
+      expect(heard.filter(([line]) => line.includes('waits'))).toHaveLength(1)
+      expect(readFileSync(asked, 'utf8')).toBe('x\n'.repeat(4))
+    },
+    180_000,
+  )
+
   test('is not done with a key that was kept for joining an It on another machine, and that key is left where it is kept', async () => {
     const backend = await start(makeConfig())
     const elsewhere = { name: 'kept for something else', at: 'http://127.0.0.1:9', key: { ...KEY, d: 'bm90IGEga2V5' } }

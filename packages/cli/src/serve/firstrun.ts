@@ -12,6 +12,7 @@ import { keepPending, pendingFor, settleKept, settlePending } from '../login'
 import * as service from '../service'
 import { alone, asAdmin, program, startBackend } from './backend'
 import { makeConfig, programFile, readConfig, type ServiceConfig, unread } from './config'
+import { clockSet } from './time'
 
 export interface Begun {
   config: ServiceConfig
@@ -200,6 +201,8 @@ export async function begin(opts: {
       begun.trouble = 'It was registered as a background service, but it is not answering. Run `it service logs` to read why.'
   }
   if (!(await backendAnswers(config, 0))) {
+    // With the backend program run from here nothing else waits for the clock, as the service does
+    await clockSet(() => say('This computer has just started, and the network has not set its clock yet. Setup waits for that, for half a minute at the most.'))
     try {
       const own = await startBackend(config, () => {})
       begun.own = true

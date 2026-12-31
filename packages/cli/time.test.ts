@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest'
-import { askTime, BEHIND_MS, behindSaid, clockBehind, momentHere } from './src/serve/time'
+import { askTime, BEHIND_MS, behindSaid, clockBehind, clockSet, clockUnset, momentHere } from './src/serve/time'
 
 const NOW = Date.UTC(2026, 6, 29, 12, 0, 0)
 const HOUR = 3_600_000
@@ -48,4 +48,41 @@ test('the moment is said with its day where that is not today, and what to do wi
   expect(momentHere(now + 24 * HOUR, now)).toContain('2026')
   expect(behindSaid(now + HOUR, now)).toContain(momentHere(now + HOUR, now))
   expect(behindSaid(now + HOUR, now)).toMatch(/clock was set back.*set it right/)
+})
+
+test('a start just after that of the computer waits until the network has set the clock, no longer than it may, and not at all otherwise', async () => {
+  const on = new AbortController()
+  const run = async (more: Parameters<typeof clockSet>[2], signal = on.signal) => {
+    said = []
+    let asked = 0
+    const began = performance.now()
+    const answers = more?.asked ?? (async () => false)
+    const counted = () => {
+      asked++
+      return answers()
+    }
+    await clockSet(() => said.push('waits'), signal, { linux: true, up: 20, wait: 5, within: 200, ...more, asked: counted })
+    return { asked, said: said.length, took: performance.now() - began }
+  }
+  let left = 3
+  expect(await run({ asked: async () => left-- > 0 })).toMatchObject({ asked: 4, said: 1 })
+  // Never set, as with no network
+  const never = await run({ asked: async () => true })
+  expect(never.said).toBe(1)
+  expect(never.took).toBeGreaterThanOrEqual(190)
+  // Set already, or nothing is said of it
+  expect(await run({ asked: async () => false })).toMatchObject({ asked: 1, said: 0 })
+  // Long after the computer's start, and on another system, it is not even asked
+  expect(await run({ up: 600, asked: async () => true })).toMatchObject({ asked: 0, said: 0 })
+  expect(await run({ linux: false, asked: async () => true })).toMatchObject({ asked: 0, said: 0 })
+  // A service that is asked to stop meanwhile does
+  const stopped = new AbortController()
+  stopped.abort()
+  expect((await run({ within: 60_000, asked: async () => true }, stopped.signal)).took).toBeLessThan(5_000)
+})
+
+test('a command finds the clock still to be set only on a Linux computer that has just started and says so', async () => {
+  const no = { linux: true, up: 20, asked: async () => true }
+  expect(await clockUnset(no)).toBe(true)
+  for (const other of [{ linux: false }, { up: 181 }, { asked: async () => false }]) expect(await clockUnset({ ...no, ...other })).toBe(false)
 })

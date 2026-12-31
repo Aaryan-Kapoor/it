@@ -38,7 +38,7 @@ import { startOffline } from './offline'
 import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
 import { watchTask } from './task'
-import { askTime } from './time'
+import { askTime, clockSet } from './time'
 
 /** How often the file by which the service is asked to stop is looked for, which costs next to nothing. */
 const STOP_LOOK_MS = 100
@@ -267,6 +267,12 @@ async function here(
   let since = performance.now()
   await portsFree(config)
   tookSaid(say, 'ports_free', since)
+  since = performance.now()
+  await clockSet(
+    () => say('service: this computer has just started, and its clock is not set by the network yet; waiting for that up to 30 seconds (clock_not_set)'),
+    asked.signal,
+  )
+  tookSaid(say, 'clock_set', since)
   since = performance.now()
   const backend = await startBackend(config, say, asked.signal)
   tookSaid(say, 'backend_start', since)

@@ -172,7 +172,7 @@ import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
 import { funnelSaid, funnelWarning, inspectFunnel, servedAs, tailnetAddresses, tailnetName } from './serve/tailnet'
-import { behindSaid } from './serve/time'
+import { behindSaid, clockUnset, STARTS_ONCE_SET } from './serve/time'
 import * as service from './service'
 import {
   type AddonOutcome,
@@ -1681,6 +1681,8 @@ const runs = async (): Promise<boolean> => (await answers()) === 'it'
  */
 async function notRunning(found: Answers): Promise<Problem> {
   if (found === 'not let ask') return shutIn()
+  const waits = found === 'nothing' ? await waitsForClock() : undefined
+  if (waits) return waits
   const port = basePort()
   if (found === 'another program')
     return new Problem(
@@ -1704,6 +1706,9 @@ const notAnswering = (found: Answers): string => {
     ? `What answers at ${at} is another program, and not the It this machine joined. Check on the machine It runs on that It is running, and at which address, which \`it network\` says there.`
     : `The It this machine joined does not answer at ${at}.`
 }
+/** What is said where It has not started yet because this computer has only just, and its clock is not set: it starts by itself, where it is registered to. */
+const waitsForClock = async (): Promise<Problem | undefined> =>
+  !elsewhere() && (await clockUnset()) && service.installedHereOr(false) ? new Problem(STARTS_ONCE_SET.is, 'offline', STARTS_ONCE_SET.todo) : undefined
 /** A problem as one line, with what to do about it after what it is. */
 const inWords = (p: Problem): string => [p.message, p.hint].filter(Boolean).join(' ')
 /** Whether a connector answers on this machine, asked for a few seconds: one that was only just started needs a moment. */
@@ -5006,6 +5011,8 @@ function crashed(err: unknown): void {
  */
 async function withClock(p: Problem): Promise<Problem> {
   if (!['rate_limited', 'unavailable', 'timeout', 'error', 'offline'].includes(p.code)) return p
+  const waits = p.code === 'offline' ? await waitsForClock() : undefined
+  if (waits) return waits
   const until = (await connectorHealth().catch(() => null))?.clockBehind
   return typeof until === 'number' ? new Problem(p.message, p.code, [behindSaid(until), p.hint].filter(Boolean).join(' ')) : p
 }
