@@ -224,6 +224,13 @@ export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode, () => 
 }
 
 /**
+ * The parts of a command's words that `breakable` may break between, and the spaces. They are
+ * matched, and not split with a look behind: Safari before 16.4 refuses the whole of a script that
+ * has one.
+ */
+const PARTS = /\s+|(?:[^\s/?&=.]|[/?&=](?=\/)|\.(?![A-Za-z]))+[/?&=.]?|[/?&=.]/g
+
+/**
  * A command's words, with a place to break after each slash but the first of two, and after a dot or a mark of a query
  * that comes before more of an address, so that a long address goes onto the next line a part at
  * a time rather than at any letter. A part with a hyphen is kept whole: broken at its hyphen, it
@@ -234,8 +241,7 @@ export function breakable(text: string): ReactNode[] {
   const out: ReactNode[] = []
   let at = 0
   let spaced = true
-  for (const part of text.split(/(\s+)|(?<=[/?&=])(?!\/)|(?<=\.)(?=[A-Za-z])/)) {
-    if (!part) continue
+  for (const part of text.match(PARTS) ?? []) {
     // Each part is known by where it falls in the words, which no other part shares
     if (/^\s/.test(part)) out.push(part)
     else {
