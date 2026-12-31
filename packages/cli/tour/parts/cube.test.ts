@@ -177,6 +177,22 @@ describe('the cube', () => {
     page.close()
   })
 
+  test('turned again after it was solved, it says no longer that it is solved, until it comes home once more', async () => {
+    const page = await cube()
+    turn(page, 'right-column-down')
+    turn(page, 'top-row-right')
+    turn(page, 'top-row-left')
+    expect(page.$('#cube-done').hidden).toBe(true)
+    expect([count(page), page.$('#cube-turns').style.visibility]).toEqual(['1 turn back to solved', ''])
+    expect(page.$('#cube-ask').hidden).toBe(false)
+    key(page, '.')
+    key(page, ',')
+    expect([page.$('#cube-done').hidden, count(page)]).toEqual([true, '1 turn back to solved'])
+    turn(page, 'top-row-right')
+    expect([page.$('#cube-done').hidden, count(page)]).toEqual([false, 'Solved'])
+    page.close()
+  })
+
   test('is turned with the keys: the arrows go over the face in front and past its edge to the next, and Shift turns the row or the column', async () => {
     const page = await cube()
     const before = now(page).faces
@@ -443,6 +459,38 @@ describe('the cube where things move', () => {
     dice(...TWO)(w)
     w.matchMedia = () => ({ matches: false })
   }
+
+  for (const [how, turned] of [
+    ['a drag', (page: Page) => turn(page, 'middle-row-right')],
+    ['the keys', (page: Page) => key(page, 'ArrowRight', true)],
+  ] as const)
+    test(`asked while a layer turned with ${how} is still falling into place, the agent is asked once it has, and the cube is the person’s after`, async () => {
+      const page = await cube(moving)
+      await page.advance(2000)
+      turned(page)
+      await page.advance(60)
+      // Pressed twice, as a person does who sees nothing come of it
+      page.$('#cube-ask').click()
+      page.$('#cube-ask').click()
+      await page.advance(500)
+      expect(way(page)).toEqual(['top-row-left', 'right-column-up', 'middle-row-right'])
+      const sent = page.sentOf('turned')
+      expect(sent).toHaveLength(1)
+      await sent[0]!.accept()
+      await page.set({
+        cube: { request: sent[0]!.data.request, moves: sent[0]!.data.back.map((b: any) => ({ turn: b.turn, say: 'This one' })), say: 'Watch.' },
+      })
+      expect(page.read('cube').stage).toBe('answered')
+      expect([page.$('#cube-ask').disabled, page.$('#cube-mix').disabled, step(page)]).toEqual([false, false, 'Claude Code · turn 1 of 3'])
+      // The way back that is sent begins with the turn that was still being made
+      expect(sent[0]!.data.back.map((b: any) => b.turn)).toEqual(['middle-row-left', 'right-column-down', 'top-row-right'])
+      await page.advance(1200)
+      turn(page, 'middle-row-left')
+      await page.advance(500)
+      expect(way(page)).toEqual(['top-row-left', 'right-column-up'])
+      expect(page.errors).toEqual([])
+      page.close()
+    })
 
   test('a layer let go of falls home in its own time, the agent’s turns take theirs, and leaving the part stops them', async () => {
     const page = await cube(moving)

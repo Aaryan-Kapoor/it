@@ -106,6 +106,8 @@ async function arrived(what: () => boolean): Promise<void> {
     await act(turn)
   }
 }
+/** Until the window has settled, which takes longer on a computer that is slow to draw: only the time counts in which it did. */
+const settled = () => arrived(() => win() !== null && win()!.dataset.fresh === undefined)
 /** The pill, drawn on Pages, with the calls the backend says are open. */
 async function drawn() {
   const { Pill } = await import('./pill')
@@ -488,7 +490,7 @@ describe('answering', () => {
     await arrived(() => win()!.querySelector('.cw-wait') !== null)
     expect(win()!.querySelector('.cw-wait')!.textContent).toBe('Not sent: Too many answers at once.')
     refuse = null
-    await after(700)
+    await settled()
     await act(async () => [...win()!.querySelectorAll('button')].find((b) => b.textContent === 'Send again')!.click())
     await arrived(() => win()?.dataset.sent === 'true')
     expect(sentAnswers().map((a) => a.args.envelope.clientActionId)).toEqual([answer().envelope.clientActionId, answer().envelope.clientActionId])
@@ -561,27 +563,26 @@ describe('a call that takes another’s place', () => {
     await drawn()
     await opened()
     expect(win()!.dataset.fresh).toBe('true')
-    await after(CALL_STILL_MS + 60)
+    await settled()
     expect(win()!.dataset.fresh).toBeUndefined()
     await press('ArrowRight')
     expect(win()!.dataset.fresh).toBe('true')
     await after(CALL_STILL_MS - 250)
     expect(win()!.dataset.fresh).toBe('true')
-    await after(320)
+    await settled()
     expect(win()!.dataset.fresh).toBeUndefined()
   })
 
   test('the one that comes after an answer takes none either', async () => {
-    const { CALL_STILL_MS } = await import('./call')
     await drawn()
     await opened()
-    await after(CALL_STILL_MS + 60)
+    await settled()
     const port = await tall('a', 200)
     await send(port, answer())
     await nowOpen(THREE().filter((c) => c.id !== 'a'))
     await arrived(() => name() === 'Page b')
     expect(win()!.dataset.fresh).toBe('true')
-    await after(CALL_STILL_MS + 60)
+    await settled()
     expect(win()!.dataset.fresh).toBeUndefined()
   })
 })

@@ -2469,6 +2469,178 @@ describe('what setup says became of each add-on, and bringing the add-ons up to 
   })
 })
 
+describe('connecting several apps', () => {
+  /** Holds one command of a stand-in app back until it is let go, and says when it has begun. */
+  const holding = (bin: string, words: string) => {
+    let begun!: () => void
+    let letGo!: () => void
+    const began = new Promise<void>((resolve) => {
+      begun = resolve
+    })
+    const gone = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+    const real = fake.execFile.getMockImplementation()!
+    fake.execFile.mockImplementation((called: string, given: string[], ...rest: unknown[]) => {
+      if (called !== bin || given.map((word) => word.replace(/^"(.*)"$/, '$1')).join(' ') !== words) return real(called, given, ...rest)
+      begun()
+      void gone.then(() => real(called, given, ...rest))
+    })
+    return { began, letGo }
+  }
+
+  test('an app that takes its time keeps none of the others waiting, one that fails spoils none, and what became of each is told in one order', async () => {
+    failing = ['pi install '.concat(path.join(process.env.IT_HOME!, 'addons', 'pi'))]
+    const slow = holding('claude', `plugin install ${ID} --scope user`)
+    const { said, say } = lines()
+    const settled: string[] = []
+    const all = reconcile(['pi', 'hermes', 'codex', 'claude-code', 'opencode'], say, false, [], (h) => void settled.push(`${h.id} ${h.addon}`))
+    await slow.began
+    await vi.waitFor(() => expect(settled).toHaveLength(4), { timeout: 10_000 })
+    // All but the slow one are in, and noted as such, while it is still at work
+    expect(settled.sort()).toEqual(['codex needs_approval', 'hermes connected', 'opencode connected', 'pi error'])
+    for (const id of ['codex', 'hermes', 'opencode'] as const) expect(noted(id).installs[0]!.version).toBe(ADDONS[id]!.version)
+    expect(noted('claude-code').installs[0]!.version).toBe('installing')
+    slow.letGo()
+    expect(await all).toEqual([
+      { id: 'claude-code', did: 'installed', restart: true },
+      { id: 'codex', did: 'installed', restart: true },
+      { id: 'hermes', did: 'installed', restart: true },
+      { id: 'opencode', did: 'installed', restart: true },
+      { id: 'pi', did: 'failed', detail: expect.any(String) },
+    ])
+    expect(noted('claude-code').installs[0]!.version).toBe(ADDONS['claude-code']!.version)
+    // Every line says which app it is of, since they come as each app gets there
+    for (const line of said) expect(line).toMatch(/Claude Code|Codex|Hermes Agent|OpenCode|\bPi\b/)
+  }, 30_000)
+
+  test('an app is asked each thing once until something was done to it, and one that was just connected is not asked again how it stands', async () => {
+    vi.stubEnv('IT_HARNESSES', 'claude-code,codex,opencode')
+    const settled: Awaited<ReturnType<typeof detectAll>> = []
+    await reconcile(
+      ['claude-code', 'codex', 'opencode'],
+      () => {},
+      false,
+      [],
+      (h) => void settled.push(h),
+    )
+    const from = (id: string) => path.join(process.env.IT_HOME!, 'addons', id)
+    expect(commands('claude')).toEqual([
+      '--version',
+      'plugin list --json',
+      'plugin marketplace list --json',
+      // Asked once more right before one is added: see the test of one that comes in between
+      'plugin marketplace list --json',
+      `plugin marketplace add ${from('claude-code')}`,
+      'plugin list --json',
+      `plugin install ${ID} --scope user`,
+      'plugin list --json',
+    ])
+    expect(commands('codex').slice(0, 2)).toEqual(['--version', 'plugin list --marketplace it'])
+    expect(commands('codex').slice(2, 4).sort()).toEqual(['plugin list --marketplace it --json', 'plugin marketplace list --json'])
+    expect(commands('codex').slice(4)).toEqual([
+      'plugin marketplace list --json',
+      `plugin marketplace add ${from('codex')}`,
+      `plugin add ${ID}`,
+      'plugin list --marketplace it',
+    ])
+    expect(commands('opencode')).toEqual(['--version', 'debug paths'])
+    ran = []
+    expect(await detectAll(settled)).toEqual([...settled].sort((a, b) => a.id.localeCompare(b.id)))
+    expect(ran).toEqual([])
+    // One that is not among them is looked at
+    expect((await detectAll(settled.filter((h) => h.id !== 'opencode'))).map((h) => h.id)).toEqual(['claude-code', 'codex', 'opencode'])
+    expect([...new Set(ran.map((r) => r.bin))]).toEqual(['opencode'])
+  })
+
+  test('an app that will not stop when its time is up is ended, and said not to have been connected, with the others in', async () => {
+    const real = fake.execFile.getMockImplementation()!
+    const signals: unknown[] = []
+    let asked!: () => void
+    const stuck = new Promise<void>((resolve) => {
+      asked = resolve
+    })
+    fake.execFile.mockImplementation(
+      (bin: string, given: string[], options: { timeout: number }, done: (err: Error | null, out: string, err2: string) => void) => {
+        if (bin !== 'claude' || !given.join(' ').includes('install')) return real(bin, given, options, done)
+        asked()
+        // As a program that takes no notice of being asked: it ends by nothing but the last word
+        return {
+          kill: (signal: unknown) => {
+            signals.push(signal)
+            setImmediate(() => done(Object.assign(new Error('Command failed'), { killed: true }), '', ''))
+            return true
+          },
+        }
+      },
+    )
+    vi.stubEnv('IT_HARNESSES', 'claude-code,opencode')
+    const settled: string[] = []
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const all = reconcile(
+        ['claude-code', 'opencode'],
+        () => {},
+        false,
+        [],
+        (h) => void settled.push(`${h.id} ${h.addon}`),
+      )
+      await stuck
+      vi.advanceTimersByTime(60_000)
+      expect(signals).toEqual([])
+      vi.advanceTimersByTime(29_000)
+      expect(signals).toEqual([])
+      vi.advanceTimersByTime(1_000)
+      expect((await all).map((o) => [o.id, o.did])).toEqual([
+        ['claude-code', 'failed'],
+        ['opencode', 'installed'],
+      ])
+      expect(signals).toEqual(['SIGKILL'])
+      expect(settled.sort()).toEqual(['claude-code error', 'opencode connected'])
+      // Nothing is left ticking for the commands that ended in their time
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test.each([
+    ['claude-code', 'claude'],
+    ['codex', 'codex'],
+  ] as const)('a marketplace of It’s name that comes into %s right after it was looked for is not added over', async (id, bin) => {
+    const theirs = path.join(tmp, 'their-marketplace')
+    put(path.join(theirs, 'it-bridge/.claude-plugin/plugin.json'), JSON.stringify({ name: 'it-bridge', version: 'theirs' }))
+    const real = fake.execFile.getMockImplementation()!
+    fake.execFile.mockImplementation((called: string, given: string[], options: object, done: (...answer: unknown[]) => void) =>
+      real(called, given, options, (...answer: unknown[]) => {
+        done(...answer)
+        // The person adds one of their own the moment the first look for it was answered
+        const words = given.map((word) => word.replace(/^"(.*)"$/, '$1')).join(' ')
+        const has = kept[bin]?.get(folderOf(bin))
+        if (called === bin && words === 'plugin marketplace list --json' && has && !has.from) has.from = theirs
+      }),
+    )
+    await connect(id, () => {})
+    expect(commands(bin).filter((words) => words.startsWith('plugin marketplace add'))).toEqual([])
+    expect(kept[bin]!.get(folderOf(bin))!.from).toBe(theirs)
+  })
+
+  test('an answer that failed is asked for again, and each connecting asks afresh', async () => {
+    // The first list fails, as under a load, and the next goes through
+    const real = fake.execFile.getMockImplementation()!
+    let lists = 0
+    fake.execFile.mockImplementation((bin: string, given: string[], options: object, done: (err: Error | null, out: string, err2: string) => void) => {
+      if (bin === 'claude' && given.map((word) => word.replace(/^"(.*)"$/, '$1')).join(' ') === 'plugin list --json' && ++lists === 1)
+        return void setImmediate(() => done(new Error('busy'), '', 'busy'))
+      return real(bin, given, options, done)
+    })
+    expect((await connect('claude-code', () => {})).addon).toBe('connected')
+    // Turned off with Claude Code's own command since: seen by the next connecting, which leaves it so
+    kept.claude!.get(folderOf('claude'))!.on = false
+    expect((await connect('claude-code', () => {})).addon).toBe('disabled')
+  })
+})
+
 describe('managed plugin and marketplace ownership', () => {
   const apps = [
     {
@@ -2496,10 +2668,10 @@ describe('managed plugin and marketplace ownership', () => {
 
   const inspections = [
     ...apps.flatMap((app) => [
-      { ...app, command: app.list, reads: app.bin === 'claude' ? 2 : 0 },
+      { ...app, command: app.list, reads: app.bin === 'claude' ? 1 : 0 },
       { ...app, command: 'plugin marketplace list --json', reads: 0 },
     ]),
-    { id: 'openclaw' as const, bin: 'openclaw', command: 'plugins inspect it-bridge --json', reads: 3 },
+    { id: 'openclaw' as const, bin: 'openclaw', command: 'plugins inspect it-bridge --json', reads: 1 },
   ]
   test.each(inspections.flatMap((app) => [false, true].flatMap((forLog) => ['failure', 'malformed'].map((reply) => ({ ...app, forLog, reply })))))(
     '$bin keeps a no-op connection with background logging $forLog when an extra $command inspection would return $reply',

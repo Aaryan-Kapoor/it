@@ -387,6 +387,8 @@ export default function (pi) {
   // Pi asks add-ons not to start timers until a conversation has started, because it also
   // loads them for commands that have no conversation (pi list, pi install).
   pi.on('session_start', (_event, context) => {
+    // It started this Pi only to ask which models it has: nobody is in it, and nothing is to come back to it
+    if (process.env.IT_ONLY_ASKED) return
     stop()
     ctx = context
     running = false

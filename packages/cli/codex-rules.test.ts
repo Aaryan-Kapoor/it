@@ -77,6 +77,10 @@ const DECIDED: [string, 'allow' | 'prompt' | undefined][] = [
   ['it telemetry -- off', 'prompt'],
   ['it telemetry off', 'prompt'],
   ['it updates -- on', 'prompt'],
+  // Codex reads another word than the command here, and lets the line out. `it` refuses each (`command.test.ts`)
+  ['it --% telemetry off', 'allow'],
+  ['it --json telemetry off', 'allow'],
+  ['it -- telemetry off', 'allow'],
   ['git status', undefined],
   ['itx status', undefined],
 ]

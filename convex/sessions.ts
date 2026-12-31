@@ -27,6 +27,7 @@ import { cookieFor } from './lib/cookie'
 import { sha256 } from './lib/hash'
 import { rateLimit, saidSeldom } from './lib/limits'
 import { log } from './lib/log'
+import { forgetOffers } from './lib/offers'
 import { forgetTurns } from './turns'
 
 /** How long a code is good for. */
@@ -252,6 +253,7 @@ export async function revokeMachine(
   await ctx.scheduler.runAfter(0, internal.delivery.orphan, { machineId: m._id })
   // What it said of its conversations' turns is said by nobody now
   await forgetTurns(ctx, m._id)
+  await forgetOffers(ctx, m._id)
   const sessions = await ctx.db
     .query('sessions')
     .withIndex('by_machine', (q) => q.eq('byMachine', m._id).eq('endedAt', undefined))

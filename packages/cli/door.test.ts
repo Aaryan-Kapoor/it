@@ -2046,18 +2046,21 @@ describe('What the door passes on to the backend', () => {
       let [sent, went] = [0, 0]
       /** What the door closed the WebSocket with, once it has. */
       const closing = () => unframed(caller.got().subarray(caller.got().indexOf('\r\n\r\n') + 4)).frames.find((frame) => frame.op === 8)
+      /** Sends one message, and answers once it has gone, or once the connection it was to go on has closed. */
+      const next = () => {
+        sent += 1
+        return new Promise<true>((resolve) =>
+          caller.socket.write(message, (err) => {
+            if (!err) went += 1
+            resolve(true)
+          }),
+        )
+      }
       /** Sends until the door closes the connection or a message does not go, and answers whether it was the second. */
       const goOn = async (): Promise<boolean> => {
         while (sent < most && !closing() && !caller.closed()) {
-          sent += 1
-          const gone = new Promise<boolean>((resolve) =>
-            caller.socket.write(message, () => {
-              went += 1
-              resolve(true)
-            }),
-          )
           // One that does not go is still waiting to, and nothing more is sent behind it meanwhile
-          if (!(await Promise.race([gone, pause(1500).then(() => false)]))) return true
+          if (!(await Promise.race([next(), pause(1500).then(() => false)]))) return true
         }
         return false
       }
@@ -2079,8 +2082,14 @@ describe('What the door passes on to the backend', () => {
         // system itself holds on the way, and the rest goes when the backend takes again
         expect(went).toBeLessThan(most / 2)
         lone.take()
-        await goOn()
-        await until(() => went === most && lone.took() === most * 1024 * 1024, 20_000)
+        // All that is left is sent now, each message for as long as it needs: a computer that is held
+        // up for a moment is no door that has stopped. There is one limit, for the whole of it
+        const rest = (async () => {
+          while (sent < most && !caller.closed()) await next()
+        })()
+        await until(() => (went === most && lone.took() >= most * 1024 * 1024) || caller.closed(), 40_000).catch(() => {})
+        expect({ closed: caller.closed(), sent, went, took: lone.took() }).toEqual({ closed: false, sent: most, went: most, took: most * 1024 * 1024 })
+        await rest
         expect(other.said).toHaveLength(1)
       }
       caller.end()

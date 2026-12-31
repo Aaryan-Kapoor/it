@@ -216,7 +216,7 @@ describe('what the jobs are held to running', () => {
     expect(readFileSync(path.join(root, 'addons', 'claude-code', 'loads.test.ts'), 'utf8')).toContain('process.env.IT_CLAUDE_BINS')
   })
 
-  test('both browsers that pages are run in are installed before the unit tests, on every system, so that those tests are not skipped', () => {
+  test('the browsers that pages are run in are installed before the unit tests, on every system, so that those tests are not skipped', () => {
     const install = stepWith('test', 'npx playwright install')
     expect(install).toBeGreaterThan(-1)
     expect(stepWith('test', 'run: npm test')).toBeGreaterThan(install)
@@ -231,7 +231,13 @@ describe('what the jobs are held to running', () => {
     // The tests themselves say which browsers they are: the two that are installed
     const pages = readFileSync(path.join(root, 'packages', 'content', 'page.test.ts'), 'utf8')
     expect(pages).toMatch(/import \{[^}]*\bchromium\b[^}]*\bfirefox\b[^}]*\} from 'playwright'/)
-    expect(pages).not.toMatch(/\bwebkit\b/)
+    // And WebKit, which a step of its own installs on Linux, and where it is not installed is not asked for
+    expect(pages).toMatch(/process\.env\.IT_TEST_WEBKIT \? \(\[\['WebKit', webkit\]\]/)
+    const added = stepWith('test', 'npx playwright install --with-deps webkit')
+    expect(added).toBeGreaterThan(install)
+    expect(stepWith('test', 'run: npm test')).toBeGreaterThan(added)
+    expect(steps('test')[added]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && runner\.os == 'Linux' \}\}$/m)
+    expect(steps('test')[added]).toContain('echo "IT_TEST_WEBKIT=1" >> "$GITHUB_ENV"')
   })
 
   test('the door’s tests, the service’s, the content service’s, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
@@ -432,7 +438,13 @@ describe('what the jobs are held to running', () => {
     ])
       expect(stepWith('programs', text), text).toBeGreaterThan(-1)
     const started = [...jobs['programs-smoke'].join('\n').matchAll(/- os: (\S+)\n\s+program: (\S+)/g)].map((m) => `${m[1]} ${m[2]}`)
-    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe', 'ubuntu-latest it-linux-x64'])
+    expect(started).toEqual([
+      'macos-latest it-darwin-arm64',
+      'macos-15-intel it-darwin-x64',
+      'windows-latest it-windows-x64.exe',
+      'ubuntu-latest it-linux-x64',
+      'ubuntu-24.04-arm it-linux-arm64',
+    ])
     const installs = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')]
     expect(installs).toBeDefined()
     expect(installs).not.toMatch(/^ {8}if:/m)
@@ -440,7 +452,12 @@ describe('what the jobs are held to running', () => {
     const pasted = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"')]
     expect(pasted).toMatch(/^ {8}if: runner\.os != 'Windows'$/m)
     const service = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/service.mjs')]
-    expect(service).toMatch(/^ {8}if: runner\.os != 'Linux'$/m)
+    expect(service).toBeDefined()
+    expect(service).not.toMatch(/^ {8}if:/m)
+    // On Linux the runner's account is first given the systemd that is to keep the service
+    const systemd = stepWith('programs-smoke', 'loginctl enable-linger')
+    expect(systemd).toBeGreaterThan(-1)
+    expect(stepWith('programs-smoke', 'node e2e/service.mjs')).toBeGreaterThan(systemd)
     // On both Macs, what macOS makes of the program's signature is printed before the program is started. It must find the
     // one on the program for Apple silicon sound. An Intel program is meant to have none, which codesign ends as a failure for.
     const said = stepWith('programs-smoke', 'codesign -dv "./$PROGRAM"')
@@ -707,6 +724,34 @@ test('Defender’s scan is switched on in the Windows jobs that try It as a pers
   expect(new Set(said).size).toBe(1)
   // Where it is not on after all, that is a failure, and one that says it is not It's
   expect(said[0]).toMatch(/::error::Defender's scan could not be switched on[^\n]*This says nothing of It itself[^\n]*\n\s+exit 1/)
+})
+
+// Chromium has Windows draw the port of each connection by lot, and Windows refuses the last one,
+// 65535: any test in a browser there could fail by it, about once in 16,000 connections. So every
+// job that runs on Windows and starts a browser leaves that port out before it fetches the browser.
+test('the last port is left out in every Windows job that starts a browser, before the browser is there and in the same words in each', () => {
+  const folder = path.join(root, '.github', 'workflows')
+  const found = readdirSync(folder)
+    .filter((file) => /\.ya?ml$/.test(file))
+    .flatMap((file) => {
+      const text = readFileSync(path.join(folder, file), 'utf8').replace(/^\s*#.*\n/gm, '')
+      const each = text
+        .slice(text.indexOf('\njobs:\n') + 7)
+        .split(/^(?= {2}[a-z][a-z0-9-]*:$)/m)
+        .filter((job) => /\bwindows-/.test(job) && /playwright install/.test(job))
+      return each.map((job) => [`${file} ${/^ {2}([a-z0-9-]+):/.exec(job)[1]}`, job.split(/^(?= {6}- )/m).slice(1)])
+    })
+  expect(found.map(([job]) => job)).toEqual(expect.arrayContaining(['it.yml test', 'platforms.yml flow', 'platforms.yml service', 'published.yml upgrade']))
+  const said = found.map(([job, own]) => {
+    const at = own.findIndex((step) => /netsh int \$ip set dynamicport tcp start=49152 num=16383/.test(step))
+    expect(at, job).toBeGreaterThan(-1)
+    expect(at, job).toBeLessThan(own.findIndex((step) => /playwright install/.test(step)))
+    return own[at].trimEnd()
+  })
+  expect(new Set(said).size).toBe(1)
+  // For both kinds of address, and with the range that is then in force in the job's log
+  expect(said[0]).toContain('for ip in ipv4 ipv6; do\n')
+  expect(said[0]).toContain('netsh int $ip show dynamicport tcp\n')
 })
 
 // These run the two steps as they are written, with the runner's shell and its signals: those of

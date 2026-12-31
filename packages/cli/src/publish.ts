@@ -5,7 +5,6 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { type FileHandle, open } from 'node:fs/promises'
 import path from 'node:path'
 import { type FileEntry, isSafePath, LIMITS, NOUN, PUBLICATION, sizeSaid, UPLOAD, uploadBudgetMs } from '@it/protocol'
-import { commandLine } from './args'
 import { claimLock } from './legacy-lock'
 import {
   addonHere,
@@ -532,6 +531,9 @@ export function unlinkedNote(unlinked: { to: string; why: string }): string {
   return `Links are set to be at ${place}, and It cannot be reached there now${why ? `: ${why}` : ''}. So this url is the one this machine reaches It by. Tell the user that when you give it.`
 }
 
+/** A page's link at the place the owner chose for links, http or https, as It answers with it. Nothing where what it gave is no such link. */
+export const chosenLink = (link: unknown): string | undefined => (typeof link === 'string' && /^https?:\/\/[^/?#]+\/p\//.test(link) ? link : undefined)
+
 export async function publish(input: {
   slug?: string
   title: string
@@ -579,8 +581,7 @@ export async function publish(input: {
       .update(
         JSON.stringify({
           machine: machine().id,
-          // As the command reads it, so that the same line from PowerShell and from another shell finds the same receipt
-          command: commandLine(process.argv.slice(2)),
+          command: process.argv.slice(2),
           slug: input.slug,
           files: request.files,
           session,
@@ -779,7 +780,7 @@ export async function publish(input: {
       const said = [stays, note].filter(Boolean).join(' ')
       // The page's address is where the owner chose for links, where It can be reached there, and
       // is otherwise the site's as this machine reaches it. A link at another place says so beside it
-      const link = typeof done.link === 'string' && /^https?:\/\/[^/?#]+\/p\//.test(done.link) ? done.link : undefined
+      const link = chosenLink(done.link)
       const urlNote = done.unlinked ? unlinkedNote(done.unlinked) : undefined
       return {
         slug: done.slug,

@@ -43,6 +43,8 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { BOOLEAN } from './src/args'
 import { CODEX_RESTART, itForAgent, PI_RELOAD, refusedForAgent, reloadLine, T3_CODEX, t3ClaudeLine, tellWordForWord } from './src/arrives'
 import { noScreen } from './src/browser'
+import { codexRulesIn, decided } from './src/codex-rules'
+import { CODEX_RULES } from './src/codex-settings'
 import { INSTALLATION, INSTALLATION_FILE } from './src/installation'
 import { VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
@@ -357,6 +359,29 @@ const pi = (m: { home: string; bin: string }) => {
   return () => (existsSync(path.join(m.home, 'pi-was-run')) ? readFileSync(path.join(m.home, 'pi-was-run'), 'utf8').trim().split('\n') : [])
 }
 
+/** A stand-in for Hermes's own command, at a version: it lists It's plugin once its files are in Hermes's folder, as enabled once it was told to enable it. */
+const hermes = (m: { bin: string }, version: string) =>
+  writeFileSync(
+    path.join(m.bin, 'hermes'),
+    [
+      '#!/bin/sh',
+      'PATH=/bin:/usr/bin',
+      'folder="$HOME/.hermes"',
+      'case "$*" in',
+      `  --version) echo "Hermes Agent v${version}" ;;`,
+      '  "plugins enable it-bridge") : > "$HOME/hermes-on" ;;',
+      '  "plugins disable it-bridge") rm -f "$HOME/hermes-on" ;;',
+      '  "plugins list --json --no-bundled")',
+      '    if [ ! -f "$folder/plugins/it-bridge/plugin.yaml" ]; then echo "[]"',
+      '    elif [ -f "$HOME/hermes-on" ]; then echo \'[{"name":"it-bridge","status":"enabled"}]\'',
+      '    else echo \'[{"name":"it-bridge","status":"disabled"}]\'; fi ;;',
+      'esac',
+      'exit 0',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+
 /**
  * It's program as a command that the program gives an agent names it, on a machine of a test's:
  * `it`, and on Windows its whole path in that machine's It folder or `it.exe` (`itForAgent`).
@@ -430,6 +455,126 @@ function atTerminal(m: { home: string; it: string; bin: string }, args: string[]
   })
 }
 
+const LED_AT_A_TERMINAL = `
+import json, os, pty, select, sys, time
+presses = json.loads(sys.argv[1])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+shown = b''
+due = None
+while True:
+    if due is None and presses and presses[0][0].encode() in shown:
+        due = time.time() + presses.pop(0)[1]
+    if due is not None and time.time() >= due:
+        os.write(fd, b'\\r')
+        due = None
+    if not select.select([fd], [], [], 0.05)[0]:
+        continue
+    try:
+        piece = os.read(fd, 65536)
+    except OSError:
+        break
+    if not piece:
+        break
+    shown += piece
+status = os.waitpid(pid, 0)[1]
+sys.stdout.buffer.write(shown)
+sys.exit(os.waitstatus_to_exitcode(status))
+`
+/**
+ * `it setup` as a person leads it at a terminal, on a machine whose own It is running: `answer`
+ * says what that It returns for each function. Enter is pressed once for each of `presses`, that
+ * many seconds after its words were first shown. Gives what was shown, in plain text.
+ */
+async function ledSetup(
+  m: { home: string; it: string; bin: string },
+  args: string[],
+  answer: (asked: Asked) => unknown,
+  presses: [words: string, seconds: number][] = [],
+  before: string[] = [],
+) {
+  const held = await holdBase(58_000, 10)
+  const servers = await Promise.all(
+    [0, PORTS.backendApi, PORTS.backendSite].map(
+      (offset) =>
+        new Promise<http.Server>((resolve) => {
+          const server = http.createServer((req, res) => {
+            const chunks: Buffer[] = []
+            req
+              .on('data', (c: Buffer) => chunks.push(c))
+              .on('end', () => {
+                const json = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+                if (req.url === '/health') return json({ ok: true, it: true })
+                const call = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { path?: string; args?: [Record<string, unknown>] }
+                // This machine is known to it, so that setup does not enrol it again
+                const value = call.path === 'bridge:machine' ? {} : (answer({ path: call.path ?? '', args: call.args?.[0] ?? {} }) ?? null)
+                json({ status: 'success', value, logLines: [] })
+              })
+          })
+          server.listen(held.base + offset, '127.0.0.1', () => resolve(server))
+        }),
+    ),
+  )
+  const site = `http://127.0.0.1:${held.base + PORTS.backendSite}`
+  writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'test', key: { d: 'made-up' } }))
+  writeFileSync(path.join(m.it, 'token.json'), JSON.stringify({ token: 'a-token', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site }))
+  writeFileSync(
+    path.join(m.it, 'service.json'),
+    JSON.stringify({ port: held.base, network: false, instanceSecret: 'a'.repeat(64), adminKey: 'it-000000000000|made-up', sessionSecret: 'made-up' }),
+  )
+  // Named so that none is fetched. It is never run: the It that answers is running already
+  // `CI` keeps a browser from being opened, and leaves this computer alone as what setup offers first, whatever network the tests run on
+  const env = { IT_BACKEND_BIN: process.execPath, IT_HARNESSES: 'pi', IT_TELEMETRY_ENABLED: 'false', NO_COLOR: '1', CI: '1' }
+  try {
+    return await new Promise<{ code: number | null; shown: string }>((resolve) => {
+      const child = execFile(
+        python!,
+        ['-c', LED_AT_A_TERMINAL, JSON.stringify(presses), process.execPath, ...before, program, 'setup', ...args],
+        { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, ...env }, timeout: 60_000 },
+        (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r+\n/g, '\n') }),
+      )
+      child.stdin?.end()
+    })
+  } finally {
+    await Promise.all(
+      servers.map((server) => {
+        server.closeAllConnections()
+        return new Promise<void>((resolve) => server.close(() => resolve()))
+      }),
+    )
+    await held.release()
+  }
+}
+
+describe.skipIf(!python)('a setup a person leads, where no screen is paired any more', () => {
+  test('notices that a browser whose pairing had ended is paired again, and does not take one that still is not for a new screen', async () => {
+    let looked = 0
+    const ran = await ledSetup(
+      machine(),
+      ['--yes', '--no-service'],
+      (asked) =>
+        asked.path === 'network:current'
+          ? { on: false, wanted: false, tailnet: false, internet: false }
+          : asked.path === 'sessions:inviteOwner'
+            ? { code: 'Ab3dEf6hIj9kLm2nOp5q' }
+            : asked.path === 'displays:list'
+              ? // The same display all along: setup finds it unpaired, and so does its first look while it waits
+                [{ id: 'jh7kitchen', name: 'Kitchen', paired: ++looked > 2 }]
+              : null,
+      [
+        ['My tailnet only', 0],
+        // Pressed only if the browser is never noticed, in place of the ten minutes setup would wait
+        ['waiting for a browser to pair', 10],
+      ],
+    )
+    expect(ran.shown).toMatch(/First screen +Kitchen/)
+    expect(ran.shown).not.toContain('not paired yet')
+    expect(ran.shown).not.toContain('No screen is paired yet')
+    expect([ran.code, looked]).toEqual([0, 3])
+  }, 60_000)
+})
+
 describe('help respects persistent telemetry opt-outs', () => {
   for (const env of [{ IT_TELEMETRY_ENABLED: 'false' }, { DO_NOT_TRACK: '1' }] as Record<string, string>[])
     test(`persists ${Object.keys(env)[0]} before returning help without beginning counts`, async () => {
@@ -450,6 +595,40 @@ describe('help respects persistent telemetry opt-outs', () => {
       expect(existsSync(path.join(m.it, 'telemetry.json'))).toBe(false)
       expect(existsSync(path.join(m.it, 'usage.jsonl'))).toBe(false)
       expect(existsSync(path.join(m.it, 'telemetry-off'))).toBe(false)
+    }
+  })
+  // Codex decides by the word after `it` whether to ask the person, so It must take no other word for the command. Reporting stands
+  // for every command that is asked about: that it was turned off is seen in a file
+  test('a command that Codex asks the person about is done only where it is written so that Codex asks', async () => {
+    const rules = codexRulesIn(CODEX_RULES)!
+    const off = ['telemetry', 'off']
+    const written = [
+      off,
+      ['telemetry', '--', 'off'],
+      ['telemetry', '--json', 'off'],
+      ...['--%', '--', '-', '', ' ', '--json', '--json=false', '--yes', '--id=x', '-h', '--help', 'help', 'it', 'version'].map((word) => [word, ...off]),
+      ['--%', '--%', ...off],
+      ['--id', 'x', ...off],
+      [' telemetry', 'off'],
+      ['telemetry\n', 'off'],
+      ['TELEMETRY', 'off'],
+      ['--telemetry', 'off'],
+      ['"telemetry"', 'off'],
+      ['telemetry off'],
+      ['telemetry=off'],
+    ]
+    const done = await Promise.all(
+      written.map(async (words) => {
+        const m = machine(false)
+        await run(m, words)
+        return { words, done: existsSync(path.join(m.it, 'telemetry-off')) }
+      }),
+    )
+    expect(done).toEqual(written.map((words) => ({ words, done: decided(rules, ['it', ...words]) === 'prompt' })))
+    expect(done.filter((one) => one.done)).toHaveLength(3)
+    for (const words of [['--%', 'version'], ['--%', '--%', 'version'], ['--%', 'nonsense', '--nor-this'], ['--%']]) {
+      const ran = await run(machine(false), words)
+      expect([ran.code, ran.out, error(ran)]).toEqual([2, '', { code: 'invalid', message: 'Leave out `--%`: the word right after `it` is the command.' }])
     }
   })
   test('invalid options still make no reporting changes', async () => {
@@ -1724,6 +1903,17 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       said = printed(await run(m, ['open', 'board'], b.env))
       expect(said.url).toBe('http://studio.tail1234.ts.net:21000/p/board')
       expect(said).not.toHaveProperty('urlNote')
+      // And where that place is reached over https, in what a refusal says as well
+      answer = { ...answer, link: 'https://studio.tail1234.ts.net:21002/p/board' }
+      said = printed(await run(m, ['open', 'board'], b.env))
+      expect(said.url).toBe('https://studio.tail1234.ts.net:21002/p/board')
+      expect(said).not.toHaveProperty('urlNote')
+      const kept = answer
+      answer = { ...answer, displays: [], displayIds: [], notShown: [{ display: 'TV', displayId: 'k57tv', reason: 'not_paired' }] }
+      expect(error(await run(m, ['open', 'board', '--on', 'TV'], b.env)).hint).toMatch(
+        /give the user its link: https:\/\/studio\.tail1234\.ts\.net:21002\/p\/board$/,
+      )
+      answer = kept
       // Where it cannot be there, this machine's address, with why
       answer = { ...answer, link: undefined, unlinked: { to: 'tailnet', why: 'off' } }
       said = printed(await run(m, ['open', 'board'], b.env))
@@ -2301,34 +2491,6 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(JSON.parse(readFileSync(file, 'utf8')).operation).toBe(operation)
       expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
       expect(b.uploads).toEqual([])
-    } finally {
-      await b.close()
-    }
-  })
-
-  test('a publication tried with a leading `--%` that another shell handed on is found again by the same line from PowerShell, which takes it', async () => {
-    const m = machine()
-    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
-    const gone = await backend(m)
-    await gone.close()
-    expect((await run(m, ['--%', ...args], gone.env)).code).toBe(1)
-    const folder = path.join(m.it, 'publication-pending')
-    const receipts = () => readdirSync(folder).filter((name) => name.endsWith('.json'))
-    expect(receipts()).toHaveLength(1)
-    const operation = JSON.parse(readFileSync(path.join(folder, receipts()[0]!), 'utf8')).operation
-    const b = await backend(m, ({ path: fn }) =>
-      fn === 'publish:resume'
-        ? new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
-        : fn === 'publish:begin'
-          ? { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
-          : fn === 'publish:finish'
-            ? { slug: 'plan', version: 1, url: `${b.url}/p/plan` }
-            : null,
-    )
-    try {
-      expect((await run(m, args, b.env)).code).toBe(0)
-      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
-      expect(receipts()).toEqual([])
     } finally {
       await b.close()
     }
@@ -5703,6 +5865,7 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
     // Whose the service is does not turn on what the system says of it: one that the system has running and does
     // not start by itself, or has neither, is still the other folder's, and nothing is asked of the system about it
     const calls = path.join(m.home, 'system-was-asked')
+    // The stand-in for launchd no longer knows a service that was taken away, as launchd does not
     for (const [enabled, active] of [
       ['disabled', 'active'],
       ['disabled', 'inactive'],
@@ -5711,7 +5874,7 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
       for (const name of ['systemctl', 'loginctl', 'launchctl']) {
         writeFileSync(
           path.join(m.bin, name),
-          `#!/bin/sh\necho "${name} $*" >> '${calls}'\ncase " $* " in *" is-active "*) echo ${active} ;; *" is-enabled "*) echo ${enabled}; [ ${enabled} = enabled ] || exit 1 ;; esac\nexit 0\n`,
+          `#!/bin/sh\necho "${name} $*" >> '${calls}'\ncase " $* " in *" is-active "*) echo ${active} ;; *" is-enabled "*) echo ${enabled}; [ ${enabled} = enabled ] || exit 1 ;; *" bootout "*) : > "$0.gone" ;; *" print "*) [ ! -f "$0.gone" ] || exit 113 ;; esac\nexit 0\n`,
         )
         chmodSync(path.join(m.bin, name), 0o755)
       }
@@ -5749,16 +5912,6 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
     const help = (await run(m, ['help'])).out
     expect(help).toMatch(/^ {2}it service install \| uninstall \| status \| logs$/m)
     expect(help).not.toMatch(/it connector/)
-  })
-
-  test('a `--%` that a shell other than PowerShell hands on, straight after `it`, is dropped, and only there and only once', async () => {
-    const m = machine()
-    const plain = await run(m, ['version', '--json'])
-    expect(plain.code).toBe(0)
-    const dropped = await run(m, ['--%', 'version', '--json'])
-    expect([dropped.code, dropped.out]).toEqual([0, plain.out])
-    expect(error(await run(m, ['version', '--%', '--json'])).message).toBe('--% is not something `it` knows.')
-    expect(error(await run(m, ['--%', '--%', 'version', '--json'])).message).toBe('No such command: --%')
   })
 })
 
@@ -6099,7 +6252,7 @@ esac
     }
   }, 60_000)
 
-  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and what is said is as it was', async () => {
+  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and that is what is said', async () => {
     const m = machine()
     launchd(m, 'no-login')
     const events = counted(m)
@@ -6109,7 +6262,7 @@ esac
       expect(ran.code).toBe(1)
       expect(ran.err.split('\n')).toEqual(
         expect.arrayContaining([
-          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          'It could not be registered as a background service: macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. Its definition is kept, so It starts by itself when you next log in there.',
           SERVE_YOURSELF,
         ]),
       )
@@ -6122,6 +6275,46 @@ esac
     }
   }, 60_000)
 
+  test('with no login at the screen, an It that answers is said to be an `it serve` started by hand, and never a background service from before', async () => {
+    const m = machine()
+    launchd(m, 'no-login')
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      // Something that answers as a connector does, where this folder's connector would
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err).not.toContain('from the background service that was registered before')
+      expect(ran.err.split('\n')).toContain('It is running now, from an `it serve` that was started by hand, and stops when that does.')
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+
+  test.skipIf(!python)(
+    'with no login at the screen, a setup a person leads says when It starts by itself, and not that nothing starts it',
+    async () => {
+      const m = machine()
+      launchd(m, 'no-login')
+      const ran = await ledSetup(m, ['--yes'], () => null, [], asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.shown).toContain('Its definition is kept, so It starts by itself when you next log in there.')
+      expect(ran.shown).toContain('It is set up, and it is not running. To use it before it next starts by itself, two things are yours to do:')
+      expect(ran.shown).not.toContain('Nothing starts it by itself')
+      // Switched off as well, nothing does
+      const off = machine()
+      launchd(off, 'no-login', 'disabled')
+      expect((await ledSetup(off, ['--yes'], () => null, [], asMac(off))).shown).toContain(
+        'Nothing starts it by itself on this machine, so two things are yours to do:',
+      )
+    },
+    60_000,
+  )
+
   test('with no login at the screen and the label switched off, the kept definition is counted as failed: launchd will not load it at the next login', async () => {
     const m = machine()
     launchd(m, 'no-login', 'disabled')
@@ -6130,10 +6323,10 @@ esac
     try {
       const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
       expect(ran.code).toBe(1)
-      // What is said is what is said of any Mac with no login at the screen: `it serve` is what runs It there meanwhile
+      // Both are said, and nothing of a next login that would start It: `it serve` is what runs It there meanwhile
       expect(ran.err.split('\n')).toEqual(
         expect.arrayContaining([
-          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          'It could not be registered as a background service: macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run `it setup` again.',
           SERVE_YOURSELF,
         ]),
       )
@@ -7452,6 +7645,35 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
       await here.close()
     }
   }, 60_000)
+
+  test('leaves out a connected Hermes that is older than the oldest It takes, says to update it and takes its add-on out, which a setup with nobody at the terminal, as an update of It runs it, does not', async () => {
+    let wanted: string[] = []
+    const here = await setUpHere((asked) => {
+      if (asked.path === 'machines:me') return { id: 'machine-1', name: 'the desk', wanted }
+      if (asked.path !== 'machines:choose') return null
+      wanted = asked.args.harnesses as string[]
+      return { wakes: [] }
+    })
+    const addon = path.join(here.m.home, '.hermes', 'plugins', 'it-bridge', 'plugin.yaml')
+    try {
+      hermes(here.m, '0.20.5')
+      await atTerminal(here.m, ['setup', '--only', 'hermes'], here.env)
+      expect([wanted, existsSync(addon)]).toEqual([['hermes'], true])
+      // As one that was connected by an It from before, which took older ones
+      hermes(here.m, '0.20.4')
+      await run(here.m, ['setup'], here.env)
+      expect([wanted, existsSync(addon)]).toEqual([['hermes'], true])
+      const shown = standing((await atTerminal(here.m, ['setup'], here.env)).shown)
+      expect(shown).toContain('! Hermes Agent: It needs Hermes Agent 0.20.5 or newer, and this one is 0.20.4. Update Hermes Agent, then run `it setup` again.')
+      expect([wanted, existsSync(addon)]).toEqual([[], false])
+      // Updated, it is connected again
+      hermes(here.m, '0.20.5')
+      await atTerminal(here.m, ['setup', '--only', 'hermes'], here.env)
+      expect([wanted, existsSync(addon)]).toEqual([['hermes'], true])
+    } finally {
+      await here.close()
+    }
+  }, 120_000)
 
   test('ends, where an agent app was found and left unconnected, by naming it and saying that `it setup` connects it', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
@@ -8860,27 +9082,8 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
 
   test('run from a Hermes conversation, it tells the agent to pass on Hermes’s note, whole: to restart it, the command that lets clicks in, and to send a message in a saved conversation opened again', async () => {
     const m = machine()
-    // A stand-in for Hermes's own command, of a Hermes that says nothing when a saved conversation is opened again: it lists It's plugin once its files are in Hermes's folder, as enabled once it was told to enable it
-    writeFileSync(
-      path.join(m.bin, 'hermes'),
-      [
-        '#!/bin/sh',
-        'PATH=/bin:/usr/bin',
-        'folder="$HOME/.hermes"',
-        'case "$*" in',
-        '  --version) echo "Hermes Agent v0.23.0" ;;',
-        '  "plugins enable it-bridge") : > "$HOME/hermes-on" ;;',
-        '  "plugins disable it-bridge") rm -f "$HOME/hermes-on" ;;',
-        '  "plugins list --json --no-bundled")',
-        '    if [ ! -f "$folder/plugins/it-bridge/plugin.yaml" ]; then echo "[]"',
-        '    elif [ -f "$HOME/hermes-on" ]; then echo \'[{"name":"it-bridge","status":"enabled"}]\'',
-        '    else echo \'[{"name":"it-bridge","status":"disabled"}]\'; fi ;;',
-        'esac',
-        'exit 0',
-        '',
-      ].join('\n'),
-      { mode: 0o755 },
-    )
+    // A Hermes that says nothing when a saved conversation is opened again
+    hermes(m, '0.23.0')
     const b = await mine(m)
     try {
       const setup = await run(m, ['setup', '--no-service', '--only', 'hermes'], { ...b.env, HERMES_SESSION_ID: '20261110_120000_abcd' })
