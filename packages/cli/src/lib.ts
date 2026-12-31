@@ -38,7 +38,7 @@ import { added, shellEnv } from './shell-env'
 
 export { home, inHome } from './home'
 
-export const VERSION = '0.1.51'
+export const VERSION = '0.1.52'
 export const api: any = anyApi
 
 /** A failure the person or agent can act on. `hint` says what to do next. */
