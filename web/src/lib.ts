@@ -899,3 +899,6 @@ export const SETUP_CONNECTS: string[] = HARNESSES.filter((id) => id !== 'opencla
 
 /** Whether this browser reached the site at a name that only means the machine It runs on. */
 export const onThatMachine = (): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+
+/** What is said of a file that a person chose and that is no longer what it was, or no longer there. */
+export const fileChanged = (name: string): string => `${theirs(name)} was changed, moved or deleted after it was chosen, so it cannot be sent. Choose it again.`

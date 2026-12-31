@@ -18,7 +18,7 @@ import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { aMoment, backendFailed } from './backend'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
+import { api, backendNow, backendTakes, displayKey, fileChanged, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { listsWait } from './quietly'
 import { heldToken } from './session'
@@ -37,6 +37,8 @@ export const UNSENT_DAYS = 7
 const MAX_AGE_MS = UNSENT_DAYS * 86400_000
 /** A click saved this recently is still its page's to send. */
 const FRESH_MS = 10_000
+/** How long a tab leaves alone what another has just kept, where the browser has locks: the other has asked for its lock, and may be given it a moment later. */
+const LOCK_COMES_MS = 1000
 /** How long a tab's hold on a click it is sending lasts without being renewed, and how often it is renewed. */
 const HOLD_MS = 15_000
 const HOLD_EVERY_MS = 5_000
@@ -46,7 +48,11 @@ const MAX_FILE_BYTES = 2 * LIMITS.actionFilesBytes
 const BYTES_ALONE_MS = 60_000
 /** What the site sends for a page: the page's envelope with its data as JSON text. */
 export type Sent = Omit<ActionEnvelope, 'payload'> & { payload: string }
-/** What a file a click carries is, as it is kept with the click and as It takes it: its bytes are kept apart. */
+/**
+ * What a file a click carries is, as it is kept with the click and as It takes it: its bytes are
+ * kept apart. Its checksum is empty until it is made, which takes a while for a large file: the
+ * click is kept before that, and the checksums are made by the tab that sends it.
+ */
 export interface Carried {
   name: string
   type: string
@@ -84,6 +90,8 @@ interface Entry {
   madeWithin?: number
   /** Its page has finished with it and left it here to be sent when it can be. */
   left?: boolean
+  /** For how long a file of it could be neither read nor sent, as counted in `stillUnreadable`, and when that was last found. */
+  unreadable?: { ms: number; last: number }
   /** Which sending of the click this is, made when a page sent it: what became of it is said only of that sending. */
   sending?: string
   /**
@@ -207,8 +215,33 @@ function changed(): void {
   // A count held in this page because the browser would not keep it is offered to it again
   for (const [user, counts] of givenUpHeld) keepGivenUp(user, counts)
   changes++
-  for (const fn of watchers) fn()
+  untold = true
+  // Once for all that changed until then
+  behindWhatWaits(() => {
+    if (!untold) return
+    untold = false
+    for (const fn of watchers) fn()
+  })
 }
+let untold = false
+/**
+ * Runs something once the site has heard what its pages have sent it by now. What was pressed is
+ * written down as it is heard, and to draw the site for the first of several presses can take
+ * longer than a tab has left: those behind it would be lost with the tab. So neither the drawing
+ * nor the keeping of a file goes before them. It is not a timer, for which a tab that was just left
+ * waits a second. One channel serves the tab for as long as it is there, and each message in it runs
+ * what has waited longest, so that where one were lost the next would make it good.
+ */
+function behindWhatWaits(run: () => void): void {
+  waitBehind.push(run)
+  if (!row) {
+    row = new MessageChannel()
+    row.port1.onmessage = () => waitBehind.shift()?.()
+  }
+  row.port2.postMessage(null)
+}
+const waitBehind: (() => void)[] = []
+let row: MessageChannel | undefined
 watchPending(changed)
 /** Another tab of this browser has kept a click or let go of one, or given one up, which the browser says to every other tab. */
 const elsewhere = (e: StorageEvent): void => {
@@ -258,6 +291,8 @@ function noteNotYet(key: string, err: unknown): void {
 // The files of the clicks this tab is sending at this moment, as the page gave them. Those of a
 // click that was kept are in IndexedDB as well, and read from there by whichever tab sends it later.
 const inHand = new Map<string, Blob[]>()
+/** Those among them whose files this browser is still keeping, so that they are not saved here yet. */
+const beingKept = new Set<string>()
 /** Lets go of the files kept for a click, which has gone from here. */
 function letGoOfBytes(key: string): void {
   inHand.delete(key)
@@ -268,8 +303,8 @@ function letGoOfBytes(key: string): void {
 /**
  * Lets go of the files kept for clicks that are not kept any more: their click was answered,
  * dropped, or let go of with the rest of what a person had here, in this tab or in another. The
- * files of a click are kept a moment before the click is, so files that have been alone for only
- * that moment are left. With `whose`, every file of that person's goes at once, and with `all`
+ * files of a click may be kept a moment before the click is, as a tab of an older site keeps them,
+ * so files that have been alone for only that moment are left. With `whose`, every file of that person's goes at once, and with `all`
  * every file there is.
  */
 export async function tidyBytes(whose?: { person: string } | 'all'): Promise<void> {
@@ -385,18 +420,31 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   }
   if (!mine()) throw new Error('This browser’s pairing has ended.')
   // Its files first, all of them, under the click's own id: the click is sent only once It has them
-  const attachment = e.files?.length ? await attach(convex, e, key, replayOf(e), mine, waiting) : undefined
+  let attachment: Id<'attachments'> | undefined
+  if (e.files?.length)
+    try {
+      attachment = await attach(convex, e, key, replayOf(e), mine, waiting)
+    } catch (err) {
+      if (!filesGone.has(err as object) || !mine()) throw err
+      // A browser that was ended before it had written down that a click was sent brings it back
+      // without its files, and the person is not told to do again what It has. So It is asked: the
+      // click with no deadline and no files is confirmed where it is there, and never taken anew
+      return deliver(convex, callOf({ ...e, replayUntil: undefined })).catch((said) => {
+        throw settled(said) ? err : said
+      })
+    }
   // One with files takes them there while it waits, as what comes before it may have files too
   if (e.files?.length) await turn?.ready()
   if (!mine()) throw new Error('This browser’s pairing has ended.')
   const call = callOf(e, attachment)
-  const { kind, args } = { ...call, args: { ...call.args, ...turn?.going(call) } } as typeof call
-  return kind === 'submit'
+  return deliver(convex, { ...call, args: { ...call.args, ...turn?.going(call) } } as typeof call)
+}
+const deliver = (convex: ConvexReactClient, { kind, args }: Call) =>
+  kind === 'submit'
     ? convex.mutation(api.actions.submit, args)
     : kind === 'message'
       ? convex.mutation(api.actions.message, args)
       : convex.mutation(api.workspaces.message, args)
-}
 /** What a click's place in its page's line says as it is sent (`sendNow`). */
 interface Turn {
   /** Settled once it may go. */
@@ -693,7 +741,11 @@ async function asItCloses(token: string, path: string, args: object): Promise<un
   }
 }
 if (typeof window !== 'undefined') {
+  window.addEventListener('pageshow', () => {
+    leaving = false
+  })
   window.addEventListener('pagehide', (e) => {
+    leaving = true
     sendAsItCloses()
     if (!e.persisted) endHolds()
   })
@@ -735,6 +787,7 @@ async function attach(
   for (let tries = 0; ; tries++) {
     const came = cameThrough
     try {
+      if (files.some((f) => !f.sha256)) await summed(e, key, files, mine)
       const taken = await convex.action(api.files.prepare, {
         ...to,
         clientActionId: e.envelope.clientActionId,
@@ -748,17 +801,27 @@ async function attach(
       if (!mine()) throw new Error('This browser’s pairing has ended.')
       const here = inHand.get(key)
       const bytes = here ?? (await kept_().get(key))
-      if (!bytes || bytes.length !== files.length)
-        throw new ConvexError({ code: 'invalid', message: 'The files of this action are not kept in this browser any more, so it cannot be sent.' })
+      if (!bytes || bytes.length !== files.length) throw notKept()
       // Only those It does not have whole yet
       for (const n of taken.missing ?? files.map((_, i) => i + 1)) {
         if (!mine()) throw new Error('This browser’s pairing has ended.')
         if (!bytes[n - 1] || !files[n - 1]) continue
+        const { file, can } = await readyToSend(key, n, bytes[n - 1]!, files[n - 1]!.name)
+        // Reading it can take a while, as where it is fetched from a cloud folder
+        if (!mine()) throw new Error('This browser’s pairing has ended.')
+        bytes[n - 1] = file
+        if (can) countUnreadable(e, key)
         const before = files.slice(0, n - 1).reduce((t, f) => t + f.size, 0)
         const total = files.reduce((t, f) => t + f.size, 0)
         // How far a message's files have got is shown under it while they go; a page's click shows its own
         const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard, !here, nth, mine)) === 'again') break
+        // Sent also where it could not be read: WebKit does not read a file whose date alone has changed, and sends it whole
+        const sent = await upload(n, file, files[n - 1]!, taken.grant!, heard, !here, nth, mine).catch((err) => {
+          if (!can && !settled(err)) stillUnreadable(e, key, files[n - 1]!.name, waiting())
+          throw err
+        })
+        countUnreadable(e, key)
+        if (sent === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -818,6 +881,73 @@ const within = (bytes: number): number => (cameThrough ? PART.longestMs : upload
 function wasCutOff(began: number): void {
   cutAt = performance.now()
   partNow = cutAt - began >= uploadBudgetMs(0) ? PART.least : Math.max(PART.least, Math.floor(partNow / 2))
+}
+
+/**
+ * For how long a file that can be neither read nor sent is tried until it is taken for gone: while
+ * the page that sent it is there to be told, and once it was left, when nobody waits for an answer
+ * and a disk or a folder that is away may yet come back.
+ */
+const UNREADABLE_MS = 60_000
+const UNREADABLE_LEFT_MS = 3600_000
+/** Whether both ends of a file can be read, or an empty one at all, so that one shorter than it was when it was chosen is told as well. */
+async function endsOf(file: Blob): Promise<'there' | 'shorter' | 'unreadable'> {
+  try {
+    for (const end of file.size ? [file.slice(0, 1), file.slice(-1)] : [file]) if ((await readSoon(end)).byteLength < Math.min(1, file.size)) return 'shorter'
+    return 'there'
+  } catch {
+    return 'unreadable'
+  }
+}
+/**
+ * What the browser keeps of a file this tab has in hand. Where that is the bytes themselves, they
+ * are what was chosen, whatever became of the file on the device.
+ */
+async function copyOf(key: string, n: number): Promise<Blob | undefined> {
+  if (!inHand.has(key)) return undefined
+  const all = await kept_()
+    .get(key)
+    .catch(() => null)
+  return all?.[n - 1]
+}
+/**
+ * A file as it can be sent now, and whether it could be read. What a browser holds of a file that
+ * was chosen, in the tab and often in what it keeps as well, is where it is on the device, and not
+ * its bytes: once the file is changed, moved or deleted there is nothing to send, and an upload of
+ * it fails as one does for want of a connection. So it is looked at first. One shorter than it was
+ * has changed, and is the click's end.
+ */
+async function readyToSend(key: string, n: number, file: Blob, name: string): Promise<{ file: Blob; can: boolean }> {
+  const how = await endsOf(file)
+  if (how === 'there') return { file, can: true }
+  const other = await copyOf(key, n)
+  if (other && (await endsOf(other)) === 'there') return { file: other, can: true }
+  if (how === 'shorter') throw new ConvexError({ code: 'invalid', message: fileChanged(name) })
+  return { file, can: false }
+}
+/**
+ * A file could be neither read nor sent. It may have changed, but a browser gives the same reason
+ * where another program holds the file for a moment, or its disk is away. That is waited out as
+ * any trouble is, and is the click's end once it has gone on for long enough. Only the time in
+ * which it was tried counts, and it is kept with the click, for the next tab to go on from: of
+ * each wait between two tries no more than the longest there is, and nothing where it was so much
+ * longer that the device slept, the site was closed, or the clock was set.
+ */
+function stillUnreadable(e: Entry, key: string, name: string, waiting: boolean): void {
+  const now = Date.now()
+  const longest = waiting ? 30_000 : 300_000
+  const { ms, last } = e.unreadable ?? { ms: 0, last: now }
+  const gap = now - last
+  countUnreadable(e, key, { ms: ms + (gap > 0 && gap <= 3 * longest ? Math.min(gap, longest) : 0), last: now })
+  if (e.unreadable!.ms >= (waiting ? UNREADABLE_MS : UNREADABLE_LEFT_MS)) throw new ConvexError({ code: 'invalid', message: fileChanged(name) })
+}
+/** Keeps that count with a click that is kept here, or lets go of it once its file could be read or sent. */
+function countUnreadable(e: Entry, key: string, so?: Entry['unreadable']): void {
+  if (!so && !e.unreadable) return
+  e.unreadable = so
+  try {
+    if (localStorage.getItem(key) !== null) localStorage.setItem(key, JSON.stringify(e))
+  } catch {}
 }
 
 /**
@@ -1039,6 +1169,13 @@ export function sendingProgress(user: string, artifactId: string, clientActionId
   return p && p.total > 0 ? p.sent / p.total : undefined
 }
 
+/** The refusals that say so, for which It is asked whether it has the click already (`send`). */
+const filesGone = new WeakSet<object>()
+function notKept() {
+  const said = new ConvexError({ code: 'invalid', message: 'The files of this action are not kept in this browser any more, so it cannot be sent.' })
+  filesGone.add(said)
+  return said
+}
 const cannotSend = () =>
   new ConvexError({ code: 'unavailable', message: 'The file could not be sent. Check the connection: it is kept, and sent again when it can be.' })
 const notJustNow = () => new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now.' })
@@ -1073,8 +1210,45 @@ async function refused(answered: Response, bytes: number, began: number): Promis
 /** What each file a page gave is, as It is to take it: a name, a kind, a size and a checksum. */
 export async function carried(files: Blob[]): Promise<Carried[]> {
   const out: Carried[] = []
-  for (const file of files) out.push({ name: nameOf(file), type: fileType(file.type), size: file.size, sha256: await sha256Of(file) })
+  for (const file of files) out.push({ ...described(file), sha256: await sha256Of(file) })
   return out
+}
+/** The same with no checksum yet, for which nothing has to be read. */
+const described = (file: Blob): Carried => ({ name: nameOf(file), type: fileType(file.type), size: file.size, sha256: '' })
+/**
+ * Makes the checksums that a click was kept without, and keeps them with it, so that whoever sends
+ * it later does not make them again. In the tab it was made in a file that cannot be read, there
+ * or where the browser keeps it, is the click's end, and the person is told at once, while they
+ * can still choose another. Of a click that was left it is trouble like any other: its disk may
+ * be back later.
+ */
+async function summed(e: Entry, key: string, files: Carried[], mine: () => boolean): Promise<void> {
+  const here = inHand.get(key)
+  const bytes = here ?? (await kept_().get(key))
+  if (!bytes || bytes.length !== files.length) throw notKept()
+  for (const [i, f] of files.entries()) {
+    if (f.sha256) continue
+    try {
+      f.sha256 = await sha256Of(bytes[i]!)
+    } catch (err) {
+      if (!here) {
+        stillUnreadable(e, key, f.name, false)
+        throw cannotSend()
+      }
+      const other = await copyOf(key, i + 1)
+      const sum = other && (await sha256Of(other).catch(() => ''))
+      if (sum) {
+        // It is sent from there as well
+        here[i] = other
+        f.sha256 = sum
+      } else throw new ConvexError({ code: 'invalid', message: (err as { message?: string } | undefined)?.message || 'This file could not be read.' })
+    }
+    if (!mine()) throw new Error('This browser’s pairing has ended.')
+    // Only where it is still kept: what was let go of meanwhile is not kept again
+    try {
+      if (localStorage.getItem(key) !== null) localStorage.setItem(key, JSON.stringify(e))
+    } catch {}
+  }
 }
 /** The name a page gave a file, or one made from its kind where it gave none, as a picture drawn on a canvas has none. */
 function nameOf(file: Blob): string {
@@ -1160,7 +1334,25 @@ function onward(line: Line): void {
     line.move = r
   })
 }
-const isConnected = (convex: ConvexReactClient): boolean => convex.connectionState().isWebSocketConnected
+/**
+ * For how long the oldest thing asked over a connection may have no answer before the connection
+ * itself is taken for dead: a line can end without a word, and is said to be there until the client
+ * library has heard nothing for a minute. Whatever has no answer after that, on a connection that
+ * still stands, is stuck by itself.
+ */
+const SILENT_MS = 3000
+const SILENT_MOST_MS = 65_000
+let unanswered: { what: string | null; since: number } = { what: null, since: 0 }
+/** Whether It can be reached, as far as is known: there is a connection, and what is asked over it is answered. */
+function isReached(convex: ConvexReactClient): boolean {
+  const { isWebSocketConnected, connectionCount, timeOfOldestInflightRequest: asked } = convex.connectionState()
+  if (!isWebSocketConnected) return false
+  // Measured on this connection, since what had no answer on the one before is asked again on it
+  const what = asked ? `${connectionCount} ${asked.getTime()}` : null
+  if (what === null || what !== unanswered.what) unanswered = { what, since: Date.now() }
+  const ms = Date.now() - unanswered.since
+  return ms < SILENT_MS || ms > SILENT_MOST_MS
+}
 /** Takes a place at the end of a page's line, at once. */
 function joinLine(id: string, clientActionId: string): { line: Line; place: Place; leave: () => void } {
   let line = lines.get(id)
@@ -1211,11 +1403,11 @@ const movedAt = new Map<string, number>()
 const hasMoved = (id: string, at = Date.now()): void => void movedAt.set(id, at)
 /**
  * How long something has waited for what is before it, once it has waited since `since`: none at
- * all where something went meanwhile, and no time without a connection, nor any that a sleeping
- * tab did not see go by.
+ * all where something went meanwhile, and no time without a connection that answers, nor any that
+ * a sleeping tab did not see go by.
  */
 const waitedNow = (convex: ConvexReactClient, id: string, waited: number, since: number): number =>
-  (movedAt.get(id) ?? 0) >= since ? 0 : waited + (isConnected(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0)
+  (movedAt.get(id) ?? 0) >= since ? 0 : waited + (isReached(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0)
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
 function slowDown(id: string, line: Line, ms: number): void {
   if (line.over) return
@@ -1441,6 +1633,7 @@ export function outboxBelongsTo(user: string | null, under: string | null = null
   retry.clear()
   // And what was being sent was being sent as them: if they come back, it is theirs to send again
   sending.clear()
+  begun.clear()
   draining.clear()
 }
 
@@ -1453,6 +1646,11 @@ interface Locks {
   request<T>(name: string, options: { ifAvailable?: boolean }, work: (lock: unknown) => Promise<T>): Promise<T>
 }
 const locks = (): Locks | undefined => (typeof navigator === 'undefined' ? undefined : (navigator as unknown as { locks?: Locks }).locks)
+// The first lock a tab asks for is given late in Chrome, which first finds out whether the site may have any: a tab
+// beside that heard of a click as it was kept would have its lock before the tab it was made in. So one is asked for now
+void locks()
+  ?.request(`${PREFIX}first`, { ifAvailable: true }, async () => {})
+  .catch(() => {})
 
 // Clicks this browser would not store (its storage is full, or switched off) and that have not
 // been answered yet, each by when it was made. They exist only in this tab, and the page's bar
@@ -1589,11 +1787,67 @@ async function sendOperation(
     return sendNow(convex, user, artifactId, envelope, key, made, turn, () => true, undefined, operation, files, which)
   }
   try {
-    return await (locks()?.request(key, {}, work) ?? work())
+    return await underLock(key, newEntry(user, artifactId, envelope, operation, files, made, turn.at, which), work)
   } finally {
     turn.leave()
     release()
   }
+}
+
+/** A click as it is first kept here, under the pairing this browser has now: with what its files are, and no checksums of them yet. */
+const newEntry = (
+  user: string,
+  artifactId: string,
+  envelope: Sent,
+  operation: Operation | undefined,
+  files: Blob[],
+  made: Made,
+  at: number,
+  which?: string,
+): Entry => ({
+  user,
+  artifactId,
+  envelope,
+  operation,
+  format: 2,
+  session,
+  at,
+  ...(made === undefined ? {} : { madeAt: made.at, madeWithin: made.within }),
+  ...(files.length ? { files: files.map(described) } : {}),
+  held: Date.now() + HOLD_MS,
+  ...(which === undefined ? {} : { sending: which }),
+})
+/** The tab is being closed, or goes to another address. */
+let leaving = false
+/** The clicks this tab has kept and is to send once their lock is given, which is counted as sending them (`sending`). */
+const begun = new Set<string>()
+/**
+ * Does the sending of a click while holding its lock, where the browser has locks. The lock is given
+ * a moment after it is asked for, and the tab may go in that moment: so the click is kept at once, for
+ * the next tab to send. It is asked for first, so that a tab that hears of the click as it is
+ * kept finds it spoken for. One that cannot be kept now is left to its sending, which says why.
+ */
+function underLock<T>(key: string, entry: Entry, work: () => Promise<T>): Promise<T> {
+  const shared = locks()
+  if (!shared) return work()
+  const done = shared.request(key, {}, work)
+  if (theirs(entry.user) && !sending.has(key) && !tooMany(entry.user, entry.artifactId, key)) {
+    try {
+      if (localStorage.getItem(key) === null) {
+        localStorage.setItem(key, JSON.stringify(entry))
+        begun.add(key)
+        sending.add(key)
+        changed()
+      }
+    } catch {}
+  }
+  return done.finally(() => {
+    if (!begun.delete(key)) return
+    sending.delete(key)
+    // The lock was refused, and whoever sent it is told so: it is not sent later behind their back.
+    // Where it was refused because the tab is going, nobody is told, and it stays for the next one
+    if (theirs(entry.user) && !leaving) drop(key)
+  })
 }
 
 // What was kept in this browser was let go of: everything, or what was one person's where the
@@ -1735,7 +1989,6 @@ export async function submit(
   // What became of an earlier sending under this key was of that sending, and not of this one, nor is what becomes of one still going
   finals.delete(key)
   const which = newSending(key)
-  const shared = locks()
   const pairing = thisPairing()
   // Its place in the page's line, taken now for the same reason: what is made after it goes after it
   const turn = { ...joinLine(lineOf(user, artifactId), envelope.clientActionId), at: madeNow() }
@@ -1746,7 +1999,9 @@ export async function submit(
   }
   // Waiting for another tab's lock remains pending work under the original pairing.
   try {
-    const taken = (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
+    const taken = (await underLock(key, newEntry(user, artifactId, envelope, undefined, files, made, turn.at, which), work)) as {
+      actionId: string
+    }
     passedRefusal(user, artifactId, refusedBefore)
     return taken
   } catch (err) {
@@ -1788,6 +2043,20 @@ function checked(envelope: Sent, files: Blob[]): void {
     throw new Error('That is not an action this page can send.')
 }
 
+/**
+ * Whether there is no room for one more. Too many already unsent means something is wrong, and one more
+ * would only push an older one out. One page may hold only part of what the browser keeps, so it
+ * cannot crowd out the rest. Those this browser could not keep, which wait in this tab alone, are
+ * counted with them, and so are those let in a moment ago whose files are still being kept, and
+ * that are not yet either.
+ */
+function tooMany(user: string, artifactId: string, key: string): boolean {
+  const waiting = entries(user).filter(([saved]) => saved !== key)
+  const waitingAll = waiting.length + unsavedAll(user) + admittingFor(user)
+  const waitingHere = waiting.filter(([, e]) => e.artifactId === artifactId).length + unsaved(user, artifactId) + admittingFor(user, artifactId)
+  return waitingAll >= MAX || waitingHere >= MAX_PER_PAGE
+}
+
 async function sendNow(
   convex: ConvexReactClient,
   user: string,
@@ -1808,39 +2077,24 @@ async function sendNow(
   const pairing = thisPairing()
   const mine = () => stillPairedFor(user, pairing)
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  // What its files are, which It takes them by, is read from them before anything is kept. Their
-  // bytes are kept apart from the click and before it: a click kept here always has its files
-  const what = files.length > 0 && !entries(user).some(([saved]) => saved === key) ? await carried(files) : undefined
-  if (!mine()) throw new Error('This browser’s pairing has ended.')
   // What is kept here for the person may be let go of while the click is on its way, and from
   // then on nothing of it is kept again: not by the hold, not for later, whatever becomes of the click
   const began = timesLetGo(user)
   const letGo = () => timesLetGo(user) !== began || entry.session !== session
-  if (sending.has(key)) throw new Error('This request is already waiting for confirmation.')
+  // Kept by this sending already, as it asked for the lock
+  const early = begun.delete(key)
+  if (sending.has(key) && !early) throw new Error('This request is already waiting for confirmation.')
   const prior = entries(user).find(([saved]) => saved === key)?.[1]
   // Reusing an identity also reuses its payload, deadline and when it was done, including legacy entries.
-  const entry: Entry = prior ?? {
-    user,
-    artifactId,
-    envelope,
-    operation,
-    format: 2,
-    session,
-    at: turn.at,
-    ...(made === undefined ? {} : { madeAt: made.at, madeWithin: made.within }),
-    ...(what ? { files: what } : {}),
-  }
+  const entry: Entry = prior ?? newEntry(user, artifactId, envelope, operation, files, made, turn.at)
+  /** Its files are this sending's to keep: it was not kept from before, with files of its own. */
+  const withFiles = files.length > 0 && (early || !prior)
   entry.held = Date.now() + HOLD_MS
+  // A page is there to be told again, and what was counted while none was is not held against it
+  entry.unreadable = undefined
   // What is sent now is this sending, kept from before or not: what becomes of it is said of this one
   if (which !== undefined) entry.sending = which
-  // Too many already unsent means something is wrong, and one more would only push an older one
-  // out. One page may hold only part of what the browser keeps, so it cannot crowd out the rest.
-  // Those this browser could not keep, which wait in this tab alone, are counted with them, and
-  // so are those let in a moment ago whose files are still being kept, and that are not yet either.
-  const waiting = entries(user).filter(([saved]) => saved !== key)
-  const waitingAll = waiting.length + unsavedAll(user) + admittingFor(user)
-  const waitingHere = waiting.filter(([, e]) => e.artifactId === artifactId).length + unsaved(user, artifactId) + admittingFor(user, artifactId)
-  if (waitingAll >= MAX || waitingHere >= MAX_PER_PAGE)
+  if (!early && tooMany(user, artifactId, key))
     throw new Error(
       // With It there, the page has sent faster than It answers, and the connection is not to blame
       convex.connectionState().isWebSocketConnected
@@ -1849,82 +2103,99 @@ async function sendNow(
     )
   let kept = false
   /** What its files come to, which wait in this tab's memory if this browser will not keep them. */
-  const inMemory = what ? files.reduce((n, f) => n + f.size, 0) : 0
+  const inMemory = withFiles ? files.reduce((n, f) => n + f.size, 0) : 0
   // Its place is taken now, before anything is waited for, and given up once it is counted as kept or as in this tab, or is refused
   const admitted = unkeptKey(user, artifactId)
   admitting.set(admitted, (admitting.get(admitted) ?? 0) + 1)
+  let waits = true
+  const counted = () => {
+    if (!waits) return
+    waits = false
+    const left = (admitting.get(admitted) ?? 1) - 1
+    if (left > 0) admitting.set(admitted, left)
+    else admitting.delete(admitted)
+  }
+  /** Keeps the hold on it up, so that the tab beside this one leaves it alone however long that takes. */
+  const hold = () => {
+    entry.held = Date.now() + HOLD_MS
+    try {
+      if (!letGo() && mine() && localStorage.getItem(key) !== null) localStorage.setItem(key, JSON.stringify(entry))
+    } catch {}
+  }
+  let keeping: ReturnType<typeof setInterval> | undefined
+  /** Whether the click itself is kept: it goes again where its files are not. */
+  let written = early && prior !== undefined
+  /** Lets go of it and of its files: the person is told now, and it is not sent later behind their back. */
+  const refuse = (why: string): never => {
+    sending.delete(key)
+    if (written) forget(key)
+    else letGoOfBytes(key)
+    changed()
+    throw new Error(why)
+  }
   try {
     // Noted as being sent before it is kept, so that whatever is told of the change finds it so
     sending.add(key)
-    if (what) inHand.set(key, files)
-    // The bytes first, where this browser will keep them. Where it will not, the click is not kept
-    // either, and is sent from this tab while it is open, as a click is that cannot be kept. Files
-    // take room of their own: past so many bytes of the person's unsent, counted with what every
-    // other tab keeps in the same step as these are kept, the person is told now
-    let bytesKept = !what
+    // The click first, at once, and then the bytes of its files, which are kept apart from it and may
+    // take seconds, since some browsers copy them. Where the tab goes meanwhile the next one finds the
+    // click without them, and says that it was not sent. Where this browser will not keep the
+    // files, the click is not kept either, and is sent from this tab while it is open, as a click is
+    // that cannot be kept. Files take room of their own: past so many bytes of the person's unsent,
+    // counted with what every other tab keeps in the same step as these are kept, the person is told now
+    let bytesKept = !withFiles
     let room: 'kept' | 'full' = 'kept'
-    if (what)
+    if (withFiles) {
+      inHand.set(key, files)
+      if (!written)
+        try {
+          put(key, JSON.stringify(entry))
+          written = true
+        } catch {}
+      if (written) counted()
+      keeping = setInterval(hold, HOLD_EVERY_MS)
+      beingKept.add(key)
       try {
+        await new Promise<void>(behindWhatWaits)
         room = await kept_().put(key, files, { under: `${PREFIX}${user}.`, most: MAX_FILE_BYTES })
         bytesKept = room === 'kept'
       } catch {}
-    if (room === 'full') {
-      sending.delete(key)
-      inHand.delete(key)
-      throw new Error('Too many files are still waiting to be sent from this browser. Check the connection, and send this again once they have gone.')
+      beingKept.delete(key)
+      changed()
     }
+    if (room === 'full') refuse('Too many files are still waiting to be sent from this browser. Check the connection, and send this again once they have gone.')
     // Keeping the bytes takes a moment, in which the pairing may have ended or what is kept here
-    // been let go of, and what was kept for the person cleared away with this click not yet among
-    // it. Then nothing of it is kept now: its bytes go again, and no record of it is written back
-    if (what && (!mine() || letGo())) {
-      sending.delete(key)
-      letGoOfBytes(key)
-      throw new Error('This browser’s pairing has ended.')
-    }
+    // been let go of, and what was kept for the person cleared away. Then nothing of it is kept now:
+    // its bytes go again, and no record of it is written back
+    if (withFiles && (!mine() || letGo())) refuse('This browser’s pairing has ended.')
     try {
       if (!bytesKept) throw new Error('its files could not be kept')
-      put(key, JSON.stringify(entry))
+      if (!written) put(key, JSON.stringify(entry))
       kept = true
     } catch {
       // This browser will not store it (its storage is full, or switched off). Without a
       // connection it could only sit in memory and be lost with the tab, so the person is told
       // now, while they can still do something about it. With one it is sent, and until it is
       // answered the page's bar says that it is not saved here and the tab must stay open.
-      if (!convex.connectionState().isWebSocketConnected) {
-        sending.delete(key)
-        letGoOfBytes(key)
-        throw new Error('This could not be saved or sent. Check the connection and try again.')
-      }
+      if (!convex.connectionState().isWebSocketConnected) refuse('This could not be saved or sent. Check the connection and try again.')
       // Files that wait in this tab's memory alone take room there: past so many bytes, the person is told now
-      if (unkeptBytes + inMemory > MAX_UNKEPT_FILE_BYTES) {
-        sending.delete(key)
-        letGoOfBytes(key)
-        throw new Error('Too many files are still waiting to be sent from this tab. Send this again once they have gone.')
-      }
+      if (unkeptBytes + inMemory > MAX_UNKEPT_FILE_BYTES)
+        refuse('Too many files are still waiting to be sent from this tab. Send this again once they have gone.')
+      if (written) localStorage.removeItem(key)
       unkeptBytes += inMemory
       unkept.set(unkeptKey(user, artifactId), [...(unkept.get(unkeptKey(user, artifactId)) ?? []), entry.at])
       changed()
     }
   } finally {
-    const left = (admitting.get(admitted) ?? 1) - 1
-    if (left > 0) admitting.set(admitted, left)
-    else admitting.delete(admitted)
+    clearInterval(keeping)
+    counted()
   }
   const release = holdPending(user)
   // Only now that it is kept: the site draws itself anew for this. What a notification asked is answered
   // wherever the person is, on Pages too, which goes by the lists
   const listsMayGo = operation?.kind === 'answer' ? () => {} : listsWait()
   let keep = false
-  // The hold is kept up for as long as this tab is sending the click, so that the tab beside it
-  // leaves it alone however long that takes
-  const holding = kept
-    ? setInterval(() => {
-        entry.held = Date.now() + HOLD_MS
-        try {
-          if (!letGo() && mine() && localStorage.getItem(key) !== null) localStorage.setItem(key, JSON.stringify(entry))
-        } catch {}
-      }, HOLD_EVERY_MS)
-    : undefined
+  // For as long as this tab is sending it
+  const holding = kept ? setInterval(hold, HOLD_EVERY_MS) : undefined
   const { line, place } = turn
   // Those kept by an earlier tab, or by another, that were made on this page before this go before it
   const left = () => (mine() && !letGo() ? goBefore(user, artifactId, key, entry.at, false) : [])
@@ -2074,8 +2345,10 @@ async function sendNow(
           keep = true
           throw err
         }
-        // Refused for good once the page that sent it had gone: nobody was told, so the person is told now
-        if ((lost || !stillThere()) && settled(err) && !letGo()) givenUp(entry)
+        // Refused for good once the page that sent it had gone: nobody was told, so the person is told now.
+        // One with files may be refused long after it was made, and in a tab nobody looks at the bar has stopped saying so by the time they do
+        const unseen = entry.files?.length && document.visibilityState === 'hidden'
+        if ((lost || !stillThere() || unseen) && settled(err) && !letGo()) givenUp(entry)
         // Told it came too fast, while the page that sent it is there: it waits its turn and
         // goes as It takes it, however many come before it. The person did click, and the
         // page and the browser between them never keep more waiting than they may
@@ -2228,6 +2501,13 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
       }
       // Where the browser has locks, whether another tab has it is known by asking for its lock below
       const shared = locks()
+      // Kept a moment ago: the tab it was made in has asked for its lock, and may not have it yet
+      const age = Date.now() - entry.at
+      if (shared && !entry.left && Math.abs(age) < LOCK_COMES_MS) {
+        stepped.set(key, entry.at + LOCK_COMES_MS)
+        sooner(LOCK_COMES_MS - age)
+        continue
+      }
       if (!shared && !entry.left && entry.held !== undefined && entry.held > Date.now()) {
         stepped.set(key, entry.held)
         sooner(entry.held - Date.now())
@@ -2407,6 +2687,7 @@ const ON_ITS_WAY_MS = 4000
 export function onItsWayUntil(user: string, artifactId: string): number | null {
   const kept = entries(user).filter(([, e]) => e.artifactId === artifactId && !e.refused)
   if (kept.some(([key]) => !sending.has(key))) return null
-  const made = [...kept.map(([, e]) => e.at), ...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
+  // Not said to be saved, as one that is not on its way is, while its files are still being kept
+  const made = [...kept.map(([key, e]) => (beingKept.has(key) ? Date.now() : e.at)), ...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
   return made.length ? Math.min(...made) + ON_ITS_WAY_MS : null
 }

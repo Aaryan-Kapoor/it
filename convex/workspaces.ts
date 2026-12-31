@@ -868,7 +868,8 @@ export const message = mutation({
     const c = await requireOwner(ctx, args.expectedSession)
     const ws = await ownWorkspace(ctx, c.user._id, args.key)
     const typed = args.text.trim()
-    if (!typed && args.attachment === undefined) fail('invalid', 'There is nothing to send.')
+    // With no deadline it is only asked whether It has it already, by a browser that has not its files any more
+    if (!typed && args.attachment === undefined && args.replayUntil !== undefined) fail('invalid', 'There is nothing to send.')
     if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
     const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
     await replayAllowed(ctx, c, page._id, args.clientActionId, args.replayUntil, args.behind)

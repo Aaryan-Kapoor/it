@@ -201,6 +201,16 @@ describe('the files of a click', () => {
     expect(content.calls).toEqual([])
   })
 
+  test('are asked for again later where a checksum is not made yet, as a tab of an older site asks beside the one that kept the click, and nothing is recorded', async () => {
+    const { t, prepare } = await fixture()
+    expect(await code(prepare('click-unsummed', [PHOTO, { ...SHEET, sha256: '' }]))).toBe('unavailable')
+    expect([await t.run((ctx) => ctx.db.query('attachments').collect()), await bytesHeld(t), content.calls]).toEqual([[], 0, []])
+    // Which says nothing of a checksum that is none
+    expect(await code(prepare('click-wrong-sum', [{ ...PHOTO, sha256: 'none' }]))).toBe('invalid')
+    // Once they are made it is the same click
+    expect(await prepare('click-unsummed', [PHOTO, SHEET])).toMatchObject({ stored: false, grant: expect.any(String) })
+  })
+
   test('keep the name the page gave as a name and nothing more, and a kind as a kind', async () => {
     const { t, prepare } = await fixture()
     await prepare('click-names', [
