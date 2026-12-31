@@ -160,7 +160,7 @@ it tour answer <the action's id> '{"ideas":[{"name":"<two to four words>","line"
 
 Build it now, small and whole. The person is watching the seconds count, and the page has told them that a page takes a minute or two.
 
-1. Write one page of plain HTML, CSS and JavaScript that works the moment it opens and fetches nothing from anywhere. `It` is in the page already: `It.action("name", data)` sends you what they do, `It.onState((state) => …)` hears what you set with `it patch`, `data-it-bind="key"` puts a value of the state into an element, and `It.store.set(key, value)` with `It.store.get(key)`, read inside `It.onState`, keeps what the page itself changes. Make it look like the thing it is, put the project's real things on it and not samples, and give it a place for your answers. Give it the colours of the page they have just been on, so that their first page is plainly of a piece with it: begin its style with the line below, set the page on `--paper` and what stands on it on `--card` with a `--line` border and round corners, and make each button a dark pill at least 44 pixels high. Keep it under two hundred lines: a small page that works now is worth more than a grand one in five minutes. That is all a page like this needs, so read nothing more first: `it help page` is for a page that wants a camera, a file or a player.
+1. Write one page of plain HTML, CSS and JavaScript that works the moment it opens and fetches nothing from anywhere. `It` is in the page already: `It.action("name", data)` sends you what they do, `It.onState((state) => …)` hears what you set with `it patch`, `data-it-bind="key"` puts a value of the state into an element, and `It.store.set(key, value)` with `It.store.get(key)`, read inside `It.onState`, keeps what the page itself changes: draw right after setting it. Make it look like the thing it is, put the project's real things on it and not samples, and give it a place for your answers. Give it the colours of the page they have just been on, so that their first page is plainly of a piece with it: begin its style with the line below, set the page on `--paper` and what stands on it on `--card` with a `--line` border and round corners, and make each button a dark pill at least 44 pixels high. Keep it under two hundred lines: a small page that works now is worth more than a grand one in five minutes. That is all a page like this needs, so read nothing more first: `it help page` is for a page that wants a camera, a file or a player.
 
 ```css
 :root{color-scheme:light dark;--paper:#f3efe6;--card:#fffdf8;--ink:#1c1a16;--soft:#6d685d;--line:#e2dbcc;--accent:#17805a}@media(prefers-color-scheme:dark){:root{--paper:#100f0d;--card:#1a1916;--ink:#f4f0e7;--soft:#aaa497;--line:#2f2c27;--accent:#3ecf93}}
@@ -290,8 +290,7 @@ If it says that `drawing.png` is there already, that file is the person's: save 
 Then draw back, in the same form, adding to their drawing and not starting your own in a corner, and say on the board what you saw. Your lines are drawn in green. `agent_strokes` is the whole of what you have drawn, so give all of it each time:
 
 ```sh
-it set tour-whiteboard agent_strokes '[{"points":[[0.55,0.30],[0.75,0.30],[0.75,0.55],[0.55,0.55],[0.55,0.30]],"width":4}]'
-it set tour-whiteboard note "saw a house, and gave it a neighbour"
+it patch tour-whiteboard '{"agent_strokes":[{"points":[[0.55,0.30],[0.75,0.30],[0.75,0.55],[0.55,0.55],[0.55,0.30]],"width":4}],"note":"saw a house, and gave it a neighbour"}'
 ```
 
 **Say:** one sentence about what they drew. Not "I received your drawing". If it is a house, say that it is a house. If you cannot tell what it is, say so cheerfully. This one sentence is the whole point of the page. They may draw and send again: answer each one.

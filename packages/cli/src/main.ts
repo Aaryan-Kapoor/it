@@ -1122,7 +1122,7 @@ export const asleepNext = (claude: string | undefined, it = itForAgent()): strin
   `It’s add-on is not running in this conversation yet, so the page says that it cannot be heard, and It keeps what the person does on it. Write the person one message that gives them the link to the page, and in that same message tell them this, word for word: “${reloadLine(claude)}” Then end your turn, and do not run \`${it} wait\`: Claude Code loads the add-on only once your reply is over. From then on what the person does arrives here by itself, as a message that begins [It], what was kept first.`
 
 async function published(
-  done: { slug: string; version: number; url: string; note?: string; urlNote?: string; unclaimedLeft?: 'unanswered' | 'older' },
+  done: { slug: string; version: number; url: string; note?: string; urlNote?: string; pictures?: string; unclaimedLeft?: 'unanswered' | 'older' },
   a: Args,
   fresh = false,
   tour = false,
@@ -1144,6 +1144,8 @@ async function published(
     // Why the url is not at the place the owner chose for links, where It cannot be reached there just now
     ...(done.urlNote ? { urlNote: done.urlNote } : {}),
     ...(done.note ? { note: done.note } : {}),
+    // That its pictures are far larger than any screen shows them, and what to do about it
+    ...(done.pictures ? { pictures: done.pictures } : {}),
     // A page that was just made is one the person has no way to yet, but for a display that
     // happens to be open: the agent is told, each time, to put its address in the chat. Said
     // by the command and not left to the skill, which an agent has read once and long ago

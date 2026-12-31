@@ -510,6 +510,26 @@ function sendsBack(files: Gathered[]): boolean {
   return files.some((f) => f.sends)
 }
 
+/** From what size a picture is taken for one as a camera or a large screen made it: one of 1600 pixels is well under this. And how much of a page such pictures may be. */
+const LARGE_PICTURE = { one: 1.5 * 1024 * 1024, all: 10 * 1024 * 1024 } as const
+/** The line a phone is reckoned to have, in bits a second. */
+const PHONE = 20_000_000
+/**
+ * What the agent is told where a page's pictures are far larger than any screen shows them: a
+ * page is given out as it was made, and nothing else would tell it what that costs whoever opens
+ * the page on a phone. Only where some of them were sent just now, so that it is told once and
+ * not each time the page is published again with them.
+ */
+function picturesNote(files: Gathered[], sent: Gathered[]): string | undefined {
+  const large = (f: Gathered) => /\.(png|jpe?g|webp|avif|bmp|tiff?)$/i.test(f.entry.path) && f.entry.size > LARGE_PICTURE.one
+  const pictures = files.filter(large)
+  const bytes = pictures.reduce((n, f) => n + f.entry.size, 0)
+  if (bytes <= LARGE_PICTURE.all || !sent.some(large)) return undefined
+  const seconds = (bytes * 8) / PHONE
+  const long = seconds < 120 ? `${Math.round(seconds)} seconds` : `${Math.round(seconds / 60)} minutes`
+  return `${pictures.length === 1 ? 'A picture on this page is' : `${pictures.length} pictures on this page come to`} ${sizeSaid(bytes)}, which takes a phone about ${long} to load (at ${PHONE / 1_000_000} Mbps), each time the page is opened. Unless the user wants them at full size, make JPEG or WebP copies of at most 1600 pixels on the longer side, leave the user’s own files as they are, use the copies with loading="lazy", and publish again.`
+}
+
 /** The place the owner chose for links, as the agent is told of it. */
 const LINK_PLACE: Record<string, string> = { tailnet: 'It’s name on the tailnet', network: 'It’s address on the network' }
 /** Why It cannot be reached at that place just now, by the backend's word for it. */
@@ -552,7 +572,7 @@ export async function publish(input: {
   itsOwn?: boolean
   /** The built-in tour step, whose ownership and state are checked by the backend. */
   tour?: string
-}): Promise<{ slug: string; version: number; url: string; note?: string }> {
+}): Promise<{ slug: string; version: number; url: string; note?: string; pictures?: string }> {
   const bytes = input.files.reduce((n, f) => n + f.entry.size, 0)
   if (bytes > LIMITS.versionBytes) throw new Problem(`A ${NOUN.one} is at most ${sizeSaid(LIMITS.versionBytes)}.`, 'limit')
   const asked = sessionAsked()
@@ -671,6 +691,7 @@ export async function publish(input: {
       // older It says nothing of that, and is sent everything.
       const have = new Set(begun.have)
       const queue = input.files.filter((_, i) => !have.has(i))
+      const sent = [...queue]
       const to = throughDoor(begun.upload.url)
       const far = elsewhere()
       // The small ones first, so that as many go together as can, and the large ones after them
@@ -782,12 +803,14 @@ export async function publish(input: {
       // is otherwise the site's as this machine reaches it. A link at another place says so beside it
       const link = chosenLink(done.link)
       const urlNote = done.unlinked ? unlinkedNote(done.unlinked) : undefined
+      const pictures = input.itsOwn ? undefined : picturesNote(input.files, sent)
       return {
         slug: done.slug,
         version: done.version,
         url: link ?? throughDoor(done.url),
         ...(said ? { note: said } : {}),
         ...(urlNote ? { urlNote } : {}),
+        ...(pictures ? { pictures } : {}),
         ...(claimed === 'unanswered' || claimed === 'older' ? { unclaimedLeft: claimed } : {}),
       }
     },

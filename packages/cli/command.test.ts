@@ -1076,6 +1076,52 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
+  test('an agent is told once where the pictures of its page are far larger than a screen shows them, and never of small ones', async () => {
+    const m = machine()
+    let has = false
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'artifacts:get') return { title: 'Trip' }
+      if (fn === 'publish:begin')
+        return {
+          artifactId: 'artifact-1',
+          slug: 'trip',
+          version: 2,
+          upload: { url: `${b.url}/upload/`, grant: 'a-grant' },
+          have: has ? (args.files as { path: string }[]).flatMap((f, i) => (f.path === 'index.html' ? [] : [i])) : [],
+        }
+      return fn === 'publish:finish' ? { slug: 'trip', version: 2, url: 'https://site.example/p/trip' } : null
+    })
+    const MB = 1024 * 1024
+    let pages = 0
+    /** What an update of a page with files of these sizes says of its pictures. */
+    const told = async (files: Record<string, number>) => {
+      const dir = path.join(m.home, `trip-${++pages}`)
+      mkdirSync(dir)
+      writeFileSync(path.join(dir, 'index.html'), '<p>trip</p>')
+      for (const [name, size] of Object.entries(files)) writeFileSync(path.join(dir, name), Buffer.alloc(size))
+      const ran = await run(m, ['update', 'trip', '--dir', dir], b.env)
+      expect(ran.code).toBe(0)
+      return printed(ran).pictures
+    }
+    const many = (count: number, size: number, end = 'jpg') => Object.fromEntries(Array.from({ length: count }, (_, i) => [`p${i}.${end}`, size]))
+    try {
+      const photos = many(8, 6 * MB)
+      expect(await told(photos)).toBe(
+        '8 pictures on this page come to 48 MB, which takes a phone about 20 seconds to load (at 20 Mbps), each time the page is opened. Unless the user wants them at full size, make JPEG or WebP copies of at most 1600 pixels on the longer side, leave the user’s own files as they are, use the copies with loading="lazy", and publish again.',
+      )
+      expect(await told({ 'map.PNG': 12 * MB })).toMatch(/^A picture on this page is 12 MB, which takes a phone about 5 seconds to load/)
+      // The page is published again with the same pictures, which It has: they are not told of again
+      has = true
+      expect(await told(photos)).toBeUndefined()
+      has = false
+      // As the advice leaves them, however many there are, and a few large ones, and what is no picture
+      for (const files of [many(40, MB), many(300, 100 * 1024), many(3, 3 * MB), many(2, 12 * MB, 'mp4'), many(2, 12 * MB, 'gif'), { 'data.json': 20 * MB }])
+        expect(await told(files)).toBeUndefined()
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
   test('a file It says it has already is not sent, and a page it has all of is finished with nothing sent', async () => {
     const m = machine()
     let has = ['big.js', 'app.js']
