@@ -171,6 +171,8 @@ describe.each(BROWSERS)('a tap while a menu is open, in %s', (_name, type) => {
       await opensActions(tab, 'Plan')
       await tab.getByRole('button', { name: 'Delete Plan', exact: true }).tap()
       const question = tab.locator('.modal-panel.asking')
+      // It slides in, and a finger that comes down on it meanwhile lifts from what lies below by then
+      await question.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((slides) => slides.finished)))
       await question.getByRole('button', { name: button, exact: true }).tap()
       await question.waitFor({ state: 'detached' })
       expect((await read(tab)).asked).toEqual(asked)
