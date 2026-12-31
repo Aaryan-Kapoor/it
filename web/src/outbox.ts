@@ -18,7 +18,7 @@ import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { aMoment, backendFailed } from './backend'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
+import { api, backendNow, backendTakes, displayKey, fileChanged, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { listsWait } from './quietly'
 import { heldToken } from './session'
@@ -90,6 +90,8 @@ interface Entry {
   madeWithin?: number
   /** Its page has finished with it and left it here to be sent when it can be. */
   left?: boolean
+  /** For how long a file of it could be neither read nor sent, as counted in `stillUnreadable`, and when that was last found. */
+  unreadable?: { ms: number; last: number }
   /** Which sending of the click this is, made when a page sent it: what became of it is said only of that sending. */
   sending?: string
   /**
@@ -804,11 +806,22 @@ async function attach(
       for (const n of taken.missing ?? files.map((_, i) => i + 1)) {
         if (!mine()) throw new Error('This browser’s pairing has ended.')
         if (!bytes[n - 1] || !files[n - 1]) continue
+        const { file, can } = await readyToSend(key, n, bytes[n - 1]!, files[n - 1]!.name)
+        // Reading it can take a while, as where it is fetched from a cloud folder
+        if (!mine()) throw new Error('This browser’s pairing has ended.')
+        bytes[n - 1] = file
+        if (can) countUnreadable(e, key)
         const before = files.slice(0, n - 1).reduce((t, f) => t + f.size, 0)
         const total = files.reduce((t, f) => t + f.size, 0)
         // How far a message's files have got is shown under it while they go; a page's click shows its own
         const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard, !here, nth, mine)) === 'again') break
+        // Sent also where it could not be read: WebKit does not read a file whose date alone has changed, and sends it whole
+        const sent = await upload(n, file, files[n - 1]!, taken.grant!, heard, !here, nth, mine).catch((err) => {
+          if (!can && !settled(err)) stillUnreadable(e, key, files[n - 1]!.name, waiting())
+          throw err
+        })
+        countUnreadable(e, key)
+        if (sent === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -868,6 +881,68 @@ const within = (bytes: number): number => (cameThrough ? PART.longestMs : upload
 function wasCutOff(began: number): void {
   cutAt = performance.now()
   partNow = cutAt - began >= uploadBudgetMs(0) ? PART.least : Math.max(PART.least, Math.floor(partNow / 2))
+}
+
+/**
+ * For how long a file that can be neither read nor sent is tried until it is taken for gone: while
+ * the page that sent it is there to be told, and once it was left, when nobody waits for an answer
+ * and a disk or a folder that is away may yet come back.
+ */
+const UNREADABLE_MS = 60_000
+const UNREADABLE_LEFT_MS = 3600_000
+/** Whether both ends of a file can be read, or an empty one at all, so that one shorter than it was when it was chosen is told as well. */
+async function endsOf(file: Blob): Promise<'there' | 'shorter' | 'unreadable'> {
+  try {
+    for (const end of file.size ? [file.slice(0, 1), file.slice(-1)] : [file]) if ((await readSoon(end)).byteLength < Math.min(1, file.size)) return 'shorter'
+    return 'there'
+  } catch {
+    return 'unreadable'
+  }
+}
+/**
+ * A file as it can be sent now, and whether it could be read. What a browser holds of a file that
+ * was chosen, in the tab and often in what it keeps as well, is where it is on the device, and not
+ * its bytes: once the file is changed, moved or deleted there is nothing to send, and an upload of
+ * it fails as one does for want of a connection. So it is looked at first. One shorter than it was
+ * has changed, and is the click's end.
+ */
+async function readyToSend(key: string, n: number, file: Blob, name: string): Promise<{ file: Blob; can: boolean }> {
+  const how = await endsOf(file)
+  if (how === 'there') return { file, can: true }
+  // Where the browser kept the bytes themselves, they are what was chosen, whatever became of the file
+  if (inHand.has(key)) {
+    const all = await kept_()
+      .get(key)
+      .catch(() => null)
+    const other = all?.[n - 1]
+    if (other && (await endsOf(other)) === 'there') return { file: other, can: true }
+  }
+  if (how === 'shorter') throw new ConvexError({ code: 'invalid', message: fileChanged(name) })
+  return { file, can: false }
+}
+/**
+ * A file could be neither read nor sent. It may have changed, but a browser gives the same reason
+ * where another program holds the file for a moment, or its disk is away. That is waited out as
+ * any trouble is, and is the click's end once it has gone on for long enough. Only the time in
+ * which it was tried counts, and it is kept with the click, for the next tab to go on from: of
+ * each wait between two tries no more than the longest there is, and nothing where it was so much
+ * longer that the device slept, the site was closed, or the clock was set.
+ */
+function stillUnreadable(e: Entry, key: string, name: string, waiting: boolean): void {
+  const now = Date.now()
+  const longest = waiting ? 30_000 : 300_000
+  const { ms, last } = e.unreadable ?? { ms: 0, last: now }
+  const gap = now - last
+  countUnreadable(e, key, { ms: ms + (gap > 0 && gap <= 3 * longest ? Math.min(gap, longest) : 0), last: now })
+  if (e.unreadable!.ms >= (waiting ? UNREADABLE_MS : UNREADABLE_LEFT_MS)) throw new ConvexError({ code: 'invalid', message: fileChanged(name) })
+}
+/** Keeps that count with a click that is kept here, or lets go of it once its file could be read or sent. */
+function countUnreadable(e: Entry, key: string, so?: Entry['unreadable']): void {
+  if (!so && !e.unreadable) return
+  e.unreadable = so
+  try {
+    if (localStorage.getItem(key) !== null) localStorage.setItem(key, JSON.stringify(e))
+  } catch {}
 }
 
 /**
@@ -1150,7 +1225,10 @@ async function summed(e: Entry, key: string, files: Carried[], mine: () => boole
     try {
       f.sha256 = await sha256Of(bytes[i]!)
     } catch (err) {
-      if (!here) throw cannotSend()
+      if (!here) {
+        stillUnreadable(e, key, f.name, false)
+        throw cannotSend()
+      }
       throw new ConvexError({ code: 'invalid', message: (err as { message?: string } | undefined)?.message || 'This file could not be read.' })
     }
     if (!mine()) throw new Error('This browser’s pairing has ended.')
@@ -2000,6 +2078,8 @@ async function sendNow(
   /** Its files are this sending's to keep: it was not kept from before, with files of its own. */
   const withFiles = files.length > 0 && (early || !prior)
   entry.held = Date.now() + HOLD_MS
+  // A page is there to be told again, and what was counted while none was is not held against it
+  entry.unreadable = undefined
   // What is sent now is this sending, kept from before or not: what becomes of it is said of this one
   if (which !== undefined) entry.sending = which
   if (!early && tooMany(user, artifactId, key))
@@ -2253,8 +2333,10 @@ async function sendNow(
           keep = true
           throw err
         }
-        // Refused for good once the page that sent it had gone: nobody was told, so the person is told now
-        if ((lost || !stillThere()) && settled(err) && !letGo()) givenUp(entry)
+        // Refused for good once the page that sent it had gone: nobody was told, so the person is told now.
+        // One with files may be refused long after it was made, and in a tab nobody looks at the bar has stopped saying so by the time they do
+        const unseen = entry.files?.length && document.visibilityState === 'hidden'
+        if ((lost || !stillThere() || unseen) && settled(err) && !letGo()) givenUp(entry)
         // Told it came too fast, while the page that sent it is there: it waits its turn and
         // goes as It takes it, however many come before it. The person did click, and the
         // page and the browser between them never keep more waiting than they may

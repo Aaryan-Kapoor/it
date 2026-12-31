@@ -10,6 +10,7 @@ import { inMemory, keepBytesIn } from './kept'
 import { backendNow, forgetAll, keepFor, learnClock, learnTakes } from './lib'
 import {
   drain,
+  givenUpFor,
   messageWorkspace,
   onItsWayUntil,
   outboxBelongsTo,
@@ -22,6 +23,7 @@ import {
   watchOutbox,
   workspaceOutbox,
 } from './outbox'
+import { theirs } from './theirs'
 
 const envelope = (id: string, payload = '{"photo":{"file":1}}'): Sent => ({ v: 1, clientActionId: id, name: 'receipt', payload, contentVersion: 1 })
 const photo = (size = 5000, name = 'receipt.jpg') => new File([new Uint8Array(size).fill(7)], name, { type: 'image/jpeg' })
@@ -31,7 +33,12 @@ let connected = true
 const ANY_ROOM = { under: '', most: Number.POSITIVE_INFINITY }
 const MB = 1024 * 1024
 /** A file that says it is so large, and holds nothing: the room a browser keeps for files is counted by what they say of themselves. */
-const sized = (size: number, name: string) => Object.defineProperty(new File([], name), 'size', { value: size }) as File
+const sized = (size: number, name: string) => {
+  const file = Object.defineProperty(new File([], name), 'size', { value: size }) as File
+  // Its first byte and its last are there to be read, as those of a file that is as it was chosen
+  file.slice = (from = 0, to = size) => new Blob([new Uint8Array((from < 0 ? size + from : from) + 1 === to ? 1 : 0)])
+  return file
+}
 
 /**
  * Stands in for It: the backend, which takes a click's files and then the click, and the door,
@@ -935,6 +942,185 @@ describe('a click with files', () => {
     expect(b.state.uploads.map((u) => u.n)).toEqual([1, 2])
     expect(b.state.submitted).toHaveLength(1)
     expect(stored()).toEqual([])
+  })
+
+  describe('whose file is no longer what was chosen', () => {
+    /** A file on the device, as a browser holds one: its bytes are read from there each time, and the copy it keeps is the same reference. */
+    const onDevice = (name = 'report.pdf') => {
+      const bytes = new Uint8Array(300).fill(7)
+      const file = new File([bytes], name, { type: 'application/pdf' })
+      const disk = { state: 'there' as 'there' | 'unreadable' | 'shorter', reads: 0 }
+      file.slice = (from = 0, to = bytes.length) => {
+        const [a, z] = [from < 0 ? bytes.length + from : from, Math.min(to, bytes.length)]
+        return {
+          size: z - a,
+          arrayBuffer: async () => {
+            disk.reads++
+            if (disk.state === 'unreadable') throw new DOMException('The requested file could not be read.', 'NotReadableError')
+            return bytes.slice(a, disk.state === 'shorter' ? Math.min(z, 100) : z).buffer
+          },
+        } as Blob
+      }
+      return { file, disk }
+    }
+    /**
+     * What becomes of the file once it was chosen, read for its checksum and kept, and before any of
+     * it is sent; and whether an upload of it then fails, as it mostly does. Settled once it has.
+     */
+    const changedTo = (b: ReturnType<typeof it>, disk: ReturnType<typeof onDevice>['disk'], state: 'unreadable' | 'shorter', uploads: 'fail' | 'go' = 'fail') =>
+      new Promise<void>((done) => {
+        b.state.prepare = () => {
+          b.state.prepare = () => null
+          disk.state = state
+          if (uploads === 'fail') b.state.door = () => 'offline'
+          done()
+          return null
+        }
+      })
+    const told = (sent: Promise<unknown>) =>
+      sent.then(
+        () => 'sent',
+        (err) => (err as ConvexError<{ code: string; message: string }>).data,
+      )
+    const GONE = {
+      code: 'invalid',
+      message: `${theirs('report.pdf')} was changed, moved or deleted after it was chosen, so it cannot be sent. Choose it again.`,
+    }
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }))
+    afterEach(() => void vi.useRealTimers())
+
+    test('fails after a minute, not hours, its page told why; nothing of it is kept, and what was done after it goes, once and in order', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      const changed = changedTo(b, disk, 'unreadable')
+      let first: unknown
+      void told(submit(b.client, 'alice', 'page1', envelope('click-gone-0001'), () => true, undefined, [file])).then((r) => (first = r))
+      const after = [submit(b.client, 'alice', 'page1', envelope('click-after-001')), submit(b.client, 'alice', 'page1', envelope('click-after-002'))]
+      await changed
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(first).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(first).toEqual(GONE)
+      await Promise.all(after)
+      expect(b.state.submitted.map((s) => (s.envelope as { clientActionId: string }).clientActionId)).toEqual(['click-after-001', 'click-after-002'])
+      expect([b.state.uploads, stored(), bytes.held.size]).toEqual([[], [], 0])
+    })
+
+    test('that cannot be read for a moment is sent once it can, however often that happens', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      const changed = changedTo(b, disk, 'unreadable')
+      let sent: unknown
+      void told(submit(b.client, 'alice', 'page1', envelope('click-held-0001'), () => true, undefined, [file])).then((r) => (sent = r))
+      await changed
+      await vi.advanceTimersByTimeAsync(40_000)
+      // It can be read again, and the connection goes instead: that starts the counting anew
+      let away = 5
+      b.state.door = () => (away-- > 0 ? 'offline' : 200)
+      disk.state = 'there'
+      await vi.advanceTimersByTimeAsync(3 * 60_000)
+      expect(sent).toBe('sent')
+      expect(b.state.uploads.map((u) => u.bytes)).toEqual([300])
+    })
+
+    test('that is shorter than it was fails at once, with nothing sent of it', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      const changed = changedTo(b, disk, 'shorter')
+      const sent = told(submit(b.client, 'alice', 'page1', envelope('click-short-001'), () => true, undefined, [file]))
+      await changed
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await sent).toEqual(GONE)
+      expect([b.state.uploads, stored()]).toEqual([[], []])
+    })
+
+    test('is sent all the same where the browser sends what it does not read, as WebKit does once only its date changed', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      const changed = changedTo(b, disk, 'unreadable', 'go')
+      const sent = told(submit(b.client, 'alice', 'page1', envelope('click-touch-001'), () => true, undefined, [file]))
+      await changed
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await sent).toBe('sent')
+    })
+
+    test('is waited for as long after a sleep as before it, and is told on the site where its tab was hidden', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      const changed = changedTo(b, disk, 'unreadable')
+      const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      let first: unknown
+      void told(submit(b.client, 'alice', 'page1', envelope('click-slept-001'), () => true, undefined, [file])).then((r) => (first = r))
+      await changed
+      await vi.advanceTimersByTimeAsync(5000)
+      // An hour set back, as a clock may be, holds up nothing
+      vi.setSystemTime(Date.now() - 3600_000)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(first).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(first).toEqual(GONE)
+      expect(givenUpFor('alice')).toEqual({ clicks: 1, messages: 0 })
+      seen.mockRestore()
+    })
+
+    test('is sent all the same where the browser kept its bytes themselves', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      const changed = changedTo(b, disk, 'unreadable', 'go')
+      const put = bytes.put
+      // One byte more than the file has, to tell it by
+      bytes.put = async (key, _files, room) => put(key, [new Blob([new Uint8Array(301).fill(7)])], room)
+      const sent = told(submit(b.client, 'alice', 'page1', envelope('click-bytes-001'), () => true, undefined, [file]))
+      await changed
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await sent).toBe('sent')
+      expect(b.state.uploads.map((u) => u.bytes)).toEqual([301])
+    })
+
+    test('left by its page is tried for an hour, which it keeps count of for the next tab, and the person is then told of it as of any that could not be sent', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      let there = true
+      b.state.door = () => 'offline'
+      const done = submit(b.client, 'alice', 'page1', envelope('click-left-0001'), () => there, undefined, [file]).catch(() => 'left')
+      await vi.waitFor(() => expect(disk.reads).toBeGreaterThan(0))
+      await vi.advanceTimersByTimeAsync(500)
+      there = false
+      disk.state = 'unreadable'
+      // However often it is tried meanwhile, as it is each time the connection comes back
+      for (let k = 0; k < 20; k++) {
+        void drain(b.client, 'alice')
+        await vi.advanceTimersByTimeAsync(2000)
+      }
+      expect(JSON.parse(localStorage.getItem(stored()[0]!)!).unreadable.ms).toBeGreaterThan(30_000)
+      // By now a try comes every five minutes. A night in which the device slept counts for nothing
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      vi.setSystemTime(Date.now() + 8 * 3600_000)
+      await vi.advanceTimersByTimeAsync(20 * 60_000)
+      expect([stored().length, givenUpFor('alice')]).toEqual([1, null])
+      await vi.advanceTimersByTimeAsync(25 * 60_000)
+      expect(await done).toBe('left')
+      expect(givenUpFor('alice')).toEqual({ clicks: 1, messages: 0 })
+      expect([stored(), bytes.held.size, b.state.submitted.length]).toEqual([[], 0, 0])
+    })
+
+    test('left by its page is sent, as it was chosen, where its disk is back after a while', async () => {
+      const b = it()
+      const { file, disk } = onDevice()
+      let there = true
+      b.state.door = () => 'offline'
+      const done = submit(b.client, 'alice', 'page1', envelope('click-disk-0001'), () => there, undefined, [file]).catch(() => 'left')
+      await vi.waitFor(() => expect(disk.reads).toBeGreaterThan(0))
+      await vi.advanceTimersByTimeAsync(500)
+      there = false
+      disk.state = 'unreadable'
+      await vi.advanceTimersByTimeAsync(40 * 60_000)
+      disk.state = 'there'
+      b.state.door = () => 200
+      await vi.advanceTimersByTimeAsync(6 * 60_000)
+      expect(await done).toBe('left')
+      expect([b.state.uploads.map((u) => u.bytes), b.state.submitted.length, stored(), givenUpFor('alice')]).toEqual([[300], 1, [], null])
+    })
   })
 
   test('stays kept, files and all, when its page goes while there is no connection, and is sent once it is back, from what was kept', async () => {
