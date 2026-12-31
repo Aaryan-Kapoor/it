@@ -171,7 +171,7 @@ try {
   browser = one.browser
   browsers.push(one)
   await one.page.goto(`${APP}/p/${slug}`)
-  const frame = one.page.frameLocator('.mount iframe')
+  const frame = one.page.frameLocator('.mount iframe:not([data-away])')
   await frame.locator('#go').waitFor({ timeout: 30_000 })
 
   // Idle: the click starts a turn by itself

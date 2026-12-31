@@ -5,7 +5,7 @@
 // pages before it ends the session.
 import { getFunctionName } from 'convex/server'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { version } from '../package.json'
 
 // ---------- the stand-in backend ----------
@@ -35,7 +35,11 @@ const client = {
     return () => void linkHearers.delete(fn)
   },
   /** What is watched beside what is drawn, by function, for as long as it is. */
-  watchQuery: (fn: unknown) => ({
+  watchQuery: (fn: unknown, args?: unknown) => ({
+    localQueryResult: () => {
+      const said = watched[getFunctionName(fn as never)]
+      return typeof said === 'function' ? said(args) : said
+    },
     onUpdate: () => {
       const name = getFunctionName(fn as never)
       keptAsked.push(name)
@@ -47,6 +51,17 @@ const client = {
 const unasked = new Set<string>()
 /** What the site goes on asking for though nothing on the screen does. */
 const keptAsked: string[] = []
+/** Whether the page that was left is kept, where a test is of that: null for as It is shipped. */
+const keeps = vi.hoisted(() => ({ pages: null as boolean | null }))
+vi.mock('@it/protocol', async (original) => {
+  const its = await original<typeof import('@it/protocol')>()
+  return {
+    ...its,
+    get KEEPS_PAGES() {
+      return keeps.pages ?? its.KEEPS_PAGES
+    },
+  }
+})
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
@@ -59,7 +74,7 @@ vi.mock('convex/react', () => ({
     }
     unasked.delete(getFunctionName(fn as never))
     const said = watched[getFunctionName(fn as never)]
-    return typeof said === 'function' ? said() : said
+    return typeof said === 'function' ? said(args) : said
   },
 }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -4337,6 +4352,88 @@ test.each([
     'page-1',
     'replacement',
   ])
+})
+
+test.each([
+  ['in the owner’s browser', true],
+  ['but not on a paired screen, which whoever comes next is at', false],
+] as const)('the page that was left a moment ago is there still as its card is pressed again, and no showing is asked for, %s', async (_, owner) => {
+  keeps.pages = true
+  onTestFinished(() => {
+    keeps.pages = null
+  })
+  const takes = ['mounts.openPage']
+  answers['displays:register'] = () => ({ ...DISPLAY, takes })
+  answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+  answers['mounts:openPage'] = () => ({ mountId: 'mount-1', version: 1, ticket: 'ticket-1' })
+  cookie = CODES[owner ? 'ownercode00000000001' : 'screencode0000000002']!
+  const page = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
+  watched['artifacts:list'] = [page]
+  watched['artifacts:get'] = page
+  watched['state:live'] = { revision: 0, whole: true, state: '{}', kept: [] }
+  await start()
+  const press = async (what: string) => {
+    await act(async () => host.querySelector<HTMLElement>(what)!.click())
+    await settle()
+  }
+  await press('.card-preview')
+  const frame = host.querySelector<HTMLIFrameElement>('.mount iframe')!
+  const inside = frame.contentWindow!
+  const says = (data: unknown) => window.dispatchEvent(new MessageEvent('message', { source: inside, origin: 'null', data }))
+  let doc = 0
+  // The document in it, as It's script answers for it
+  inside.postMessage = ((data: any, _to: string, ports: MessagePort[] = []) => {
+    if (data.type === 'it:who') queueMicrotask(() => says({ type: 'it:here', nonce: data.nonce, doc: `doc-${doc}` }))
+    if (data.type === 'it:gone') queueMicrotask(() => says({ type: 'it:hello', doc: `doc-${++doc}`, live: true, rests: true }))
+    const port = ports[0]
+    if (!port) return
+    port.onmessage = (m) => {
+      if (m.data.type === 'it:rest') says({ type: 'it:rested' })
+      if (m.data.type === 'it:wake') port.postMessage({ type: 'it:woken', requestId: m.data.requestId })
+    }
+  }) as never
+  await act(async () => void says({ type: 'it:hello', doc: 'doc-0', live: true, rests: true }))
+  await act(async () => void frame.dispatchEvent(new Event('load')))
+  await settle()
+  await press('.back-btn')
+  if (!owner) return expect(host.querySelector('.mount iframe')).toBeNull()
+  expect([host.querySelectorAll('.mount iframe').length, host.querySelector('[data-resting] iframe') === frame, document.title]).toEqual([1, true, 'It'])
+  // Nothing of the site's is kept around it, where it would be found in the place of what is in sight
+  expect(host.querySelectorAll('.page-bar, .page-nav-said')).toHaveLength(0)
+  host.querySelector<HTMLElement>('.card-preview')!.focus()
+  await press('.card-preview')
+  expect([host.querySelector('.page-held:not([data-resting]) iframe') === frame, frame.dataset.away, document.title]).toEqual([true, undefined, 'Plan · It'])
+  expect(host.querySelectorAll('.page-bar')).toHaveLength(1)
+  // The keyboard goes to the page's name, as it does where one is opened
+  await act(() => tick(60))
+  expect(document.activeElement?.className).toContain('page-title')
+  expect(names().filter((n) => n.startsWith('mounts:'))).toEqual(['mounts:openPage'])
+  // Gone on from to another, the tab has that one's name, and its own again as it is come back to
+  const list = { ...page, id: 'page-2', slug: 'list', title: 'List' }
+  watched['artifacts:get'] = ({ slug }: { slug: string }) => (slug === 'list' ? list : page)
+  const go = async (to: string) => {
+    await act(async () => {
+      history.pushState(null, '', to)
+      dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await settle()
+  }
+  await go('/p/list')
+  expect([document.title, host.querySelector('[data-resting] iframe') === frame]).toEqual(['List · It', true])
+  await go('/p/plan')
+  expect([document.title, host.querySelector('.page-held:not([data-resting]) iframe') === frame]).toEqual(['Plan · It', true])
+  // Signed out from another screen, the browser shows nothing of it any more
+  await press('.back-btn')
+  watched['displays:mine'] = { ...DISPLAY, epoch: 1 }
+  const { createElement } = await import('react')
+  const { App } = await import('./app')
+  await act(async () => root.render(createElement(App)))
+  expect(host.querySelector('.mount iframe')).toBeNull()
+  // Opened anew from its card, with all that It knows of it there at once, the keyboard is on its name too
+  host.querySelector<HTMLElement>('.card-preview')!.focus()
+  await press('.card-preview')
+  await act(() => tick(60))
+  expect(document.activeElement?.className).toContain('page-title')
 })
 
 test.each(['visible', 'off', 'changed', 'hidden'])('a card starts the page clock at the click, before its details arrive (%s)', async (scenario) => {

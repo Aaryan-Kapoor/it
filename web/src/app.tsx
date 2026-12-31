@@ -83,7 +83,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBroughtOver, sayDeleted, useUnreachable, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, pageAsked, sayBroughtOver, sayDeleted, useUnreachable, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
@@ -91,6 +91,7 @@ import { guardPresses } from './press'
 import { dropPushHere, hearTaps, mendPush, turnOffPush } from './push'
 import { keepAsking, listsBack, listsToo, pageBeforeLists, useKept, useListsNow, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
+import { isResting, OpenPages } from './resting'
 import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession, wasScreen } from './session'
 import { Displays, Settings } from './settings'
@@ -746,6 +747,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const askAhead = useCallback(
     (path: string, page: { id: string; version: number | null }) => {
       if (page.version === null) return
+      // The page that was open a moment ago is there still, and needs no showing of its own
+      if (isResting(path)) return
       const timing = pageTiming()
       const request = askForPage(convex, page.id as Id<'artifacts'>, () => here.current && (location.pathname === path || clicked.current?.path === path))
       // The person may leave before the view takes the request and handles its failure.
@@ -1521,10 +1524,16 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
   return (
     <div className="shell" data-view={showing ? 'page' : 'site'}>
-      {showing && (
-        <>
-          {notices}
-          <div className="page-container">
+      {showing && notices}
+      <OpenPages
+        path={showing ? path : null}
+        // Another pairing of this display, a sign-out from elsewhere and a lock each end what was shown here
+        scope={JSON.stringify([scope, lockedTo ?? null])}
+        // Only in the owner's own browser: on a paired screen, whoever comes next is somebody else
+        asks={owner && slug && lockedTo === undefined ? [api.artifacts.get, pageAsked(slug, service?.functions === 'current')] : null}
+      >
+        {showing && (
+          <>
             <p className="paper-note">
               Only what fits on one sheet is printed from here. To print all of a longer page, ask its agent for a button that prints the page.
             </p>
@@ -1558,9 +1567,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                 </>
               ) : null}
             </Guard>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </OpenPages>
       {(!showing || keepGrid) && (
         <Activity mode={showing ? 'hidden' : 'visible'}>
           <Site at={showing ? null : onGrid ? '/' : path}>

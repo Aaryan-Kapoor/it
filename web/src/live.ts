@@ -32,6 +32,10 @@ export interface LiveState {
   whole: () => SiteToPage | null
   /** Hears each message that brings the page's frame up to date. Returns how to stop hearing. */
   listen: (hear: (message: SiteToPage) => void) => () => void
+  /** Calls back once it is known what changed since this was last looked at, which is at once where it is known now. Returns how to stop waiting. */
+  once: (then: () => void) => () => void
+  /** What It is asked for it, as it stands now. */
+  asks: () => [query: typeof api.state.live, args: Record<string, unknown>]
 }
 
 /** A page's state, kept up to date by what changed, for the frames that show it. */
@@ -44,6 +48,15 @@ export function useLiveState(artifactId: Id<'artifacts'>): LiveState {
   const held = useRef<Held | null>(null)
   const heldFor = useRef(artifactId)
   const hearers = useRef(new Set<(message: SiteToPage) => void>())
+  /** Whether It has answered since this came into view, and who waits for that. */
+  const known = useRef(false)
+  const waits = useRef(new Set<() => void>())
+  useEffect(
+    () => () => {
+      known.current = false
+    },
+    [],
+  )
   if (heldFor.current !== artifactId) {
     heldFor.current = artifactId
     held.current = null
@@ -75,6 +88,9 @@ export function useLiveState(artifactId: Id<'artifacts'>): LiveState {
       now.revision = answer.revision
       tell({ type: 'it:changed', revision: answer.revision, ...(answer.state !== undefined ? { state: now.agent } : {}), kept })
     }
+    known.current = true
+    for (const then of [...waits.current]) then()
+    waits.current.clear()
     // Asked from here on for what changes after this
     if (held.current && answer.revision !== since) setAsked({ artifactId, since: held.current.revision })
   }, [answer, artifactId, since])
@@ -88,5 +104,17 @@ export function useLiveState(artifactId: Id<'artifacts'>): LiveState {
     return () => void hearers.current.delete(hear)
   }, [])
   const revision = useCallback(() => held.current?.revision, [])
-  return useMemo(() => ({ revision, whole, listen }), [revision, whole, listen])
+  const once = useCallback((then: () => void) => {
+    if (known.current) {
+      then()
+      return () => {}
+    }
+    waits.current.add(then)
+    return () => void waits.current.delete(then)
+  }, [])
+  const asks = useCallback(
+    (): ReturnType<LiveState['asks']> => [api.state.live, { artifactId, ...(held.current ? { since: held.current.revision } : {}) }],
+    [artifactId],
+  )
+  return useMemo(() => ({ revision, whole, listen, once, asks }), [revision, whole, listen, once, asks])
 }

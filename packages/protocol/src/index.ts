@@ -2358,13 +2358,30 @@ export const WHO_MS = 5000
  */
 export const STORE_EVERY_MS = 50
 
+/**
+ * Whether the page that was open last is kept out of sight for a while, in case the person comes back
+ * to it (web/src/resting.tsx, packages/runtime/src/rest.ts). While it is false, each page is opened afresh
+ * every time, and nothing of this runs, on the site or in a page.
+ */
+export const KEEPS_PAGES: boolean = false
+
 export type PageToSite =
   /**
    * `doc` names the document that is asking, so that asking twice is answered once. With `live`
    * its script can take a newer version's styles where it stands (`it:version`): a document
-   * that does not say so is never asked to, and is shown afresh as it always was.
+   * that does not say so is never asked to, and is shown afresh as it always was. With `rests` its
+   * script knows how to rest out of sight (`it:rest`): one that does not say so is never kept.
    */
-  | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string; live?: true }
+  | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string; live?: true; rests?: true }
+  /**
+   * The answer to `it:rest`, posted on the window, since the channel is closed by then: the document
+   * is still, and can stay as it is out of sight (`it:rested`), or it is not (`it:stirs`). It says the
+   * latter later on as well, where it does anything by itself while it rests.
+   */
+  | { type: 'it:rested' }
+  | { type: 'it:stirs' }
+  /** The answer to `it:wake`: the page has been handed everything that was sent before that. */
+  | { type: 'it:woken'; requestId: string }
   /**
    * The still copy's picture of the page (`it:shoot`), as its pixels alone, or `ok: false` where
    * it drew none, with why: `scripted`, `active`, `custom` and `empty` for a page whose look is
@@ -2575,6 +2592,15 @@ export interface Sound {
 }
 
 export type SiteToPage =
+  /**
+   * The page goes from the screen, and its frame is kept for a while in case the person comes back.
+   * The last that is sent over a channel: what is answered goes on the window. Back at the page, the
+   * site tells the frame that its channel is gone (`it:gone`), and the document asks for another.
+   * `small`: the browser does not say how much memory there is, and only a small page is to rest.
+   */
+  | { type: 'it:rest'; small?: true }
+  /** Sent to a document that rested, after the state: the page is put in front of the person once it is answered (`it:woken`), so that nothing old is seen. */
+  | { type: 'it:wake'; requestId: string }
   /** The page's whole state. */
   | { type: 'it:state'; state: unknown; revision: number }
   /** Asks a still copy of the page for its picture of itself, `width` by `height`, which it answers with `it:shot`. */

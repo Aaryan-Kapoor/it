@@ -412,7 +412,7 @@ const siteBack = async (tab) => {
   if ((await tab.evaluate(showsItsView).catch(() => false)) !== true) return false
   const slug = /^\/p\/([^/]+)$/.exec(new URL(tab.url()).pathname)?.[1]
   if (slug === undefined) return true
-  const frame = shownFrame(tab)
+  const frame = await shownFrame(tab)
   const id = await frame?.evaluate(() => (typeof window.It?.action === 'function' ? window.It.id : null)).catch(() => null)
   return typeof id === 'string' && id === decodeURIComponent(slug)
 }
@@ -847,16 +847,19 @@ const reachable = (i) => Boolean(i.socket) || i.port > 0
  * frame: it is whatever the site gave the frame, away from the site's own, and ends in the
  * version and the page's first file.
  */
-const shownFrame = (p, site = APP) =>
-  p
-    .frames()
-    // The still copy the site draws a page's picture from, for a moment after the page opens, is not the page shown
-    .filter((f) => f.name() !== 'it-still')
-    .filter((f) => /^https?:\/\//.test(f.url()) && new URL(f.url()).origin !== site && /\/v\/\d+\/index\.html$/.test(new URL(f.url()).pathname))
-    .at(-1)
+const shownFrame = async (p, site = APP) => {
+  // Of the page that is in sight. The one that was open before it may be kept in the tab, out of
+  // sight, and the still copy the site draws a page's picture from is in no page's place
+  const boxes = await p.$$('.mount iframe:not([data-away])').catch(() => [])
+  for (const box of boxes.reverse()) {
+    const f = await box.contentFrame().catch(() => null)
+    if (f && /^https?:\/\//.test(f.url()) && new URL(f.url()).origin !== site && /\/v\/\d+\/index\.html$/.test(new URL(f.url()).pathname)) return f
+  }
+  return undefined
+}
 /** The same, for where a page has already been seen to be shown: a tab that has none stops the run with a sentence. */
-const frameOf = (p, site = APP) => {
-  const frame = shownFrame(p, site)
+const frameOf = async (p, site = APP) => {
+  const frame = await shownFrame(p, site)
   if (!frame) throw new Error(`no page is shown in the tab at ${new URL(p.url()).pathname}`)
   return frame
 }
@@ -871,9 +874,9 @@ const frameOf = (p, site = APP) => {
 async function pageIn(p, { id, version, site = APP, ms = 20_000 } = {}) {
   let got = 'the site had put no frame there'
   const frame = await until(async () => {
-    if ((await p.locator('.mount iframe[data-shown="true"]').count()) !== 1) return undefined
+    if ((await p.locator('.mount iframe[data-shown="true"]:not([data-away])').count()) !== 1) return undefined
     got = 'the site called its frame shown, and no page had loaded in it at a showing’s address'
-    const f = shownFrame(p, site)
+    const f = await shownFrame(p, site)
     if (!f) return undefined
     got = 'a page had loaded in the frame, and It was not there in it'
     const is = await f.evaluate(() => (typeof window.It?.action === 'function' ? { id: window.It.id, version: window.It.version } : null))
@@ -882,7 +885,10 @@ async function pageIn(p, { id, version, site = APP, ms = 20_000 } = {}) {
     if ((id !== undefined && is.id !== id) || (version !== undefined && is.version !== version)) return undefined
     // During an update the old frame can be the one marked shown while the new one already
     // knows its version. Wait for the handover before checking the replacement's controls.
-    if (version !== undefined && !(await p.locator('.mount iframe').evaluateAll((frames) => frames.length === 1 && frames[0].dataset.shown === 'true'))) {
+    if (
+      version !== undefined &&
+      !(await p.locator('.mount iframe:not([data-away])').evaluateAll((frames) => frames.length === 1 && frames[0].dataset.shown === 'true'))
+    ) {
       got += ', but the site had not finished replacing the previous frame'
       return undefined
     }
@@ -1303,10 +1309,10 @@ const connectorOf = async (h) => {
 // The page that takes the microphone and the camera (e2e/fixtures/recorder)
 const recSlug = `${slug}-recorder`
 const recorderDir = path.join(root, 'e2e/fixtures/recorder')
-const recOut = (tab) => tab.frameLocator('.mount iframe').locator('#out')
+const recOut = (tab) => tab.frameLocator('.mount iframe:not([data-away])').locator('#out')
 /** Presses one of the page's buttons, as a person does, and says what the page then shows. */
 const recPressed = async (tab, button, shows) => {
-  await tab.frameLocator('.mount iframe').locator(button).click()
+  await tab.frameLocator('.mount iframe:not([data-away])').locator(button).click()
   await recOut(tab).filter({ hasText: shows }).waitFor({ timeout: 30_000 })
   return recOut(tab).textContent()
 }
@@ -1639,7 +1645,7 @@ async function pages({ B, one, page, stranger }) {
     )
   })
   await page.goto(`${APP}/p/${slug}`)
-  const frame = page.frameLocator('.mount iframe')
+  const frame = page.frameLocator('.mount iframe:not([data-away])')
   const frameUrl = (await pageIn(page, { id: slug })).url()
   check('the page shows inside the site', await frame.locator('h1').isVisible())
   // Where pages are shown, as the site was reached: read off the frame the page is in
@@ -1650,7 +1656,7 @@ async function pages({ B, one, page, stranger }) {
     frameUrl,
   )
   /** Runs something in whichever frame the first tab is showing a page in now. */
-  const inShown = (fn, arg) => frameOf(page).evaluate(fn, arg)
+  const inShown = async (fn, arg) => (await frameOf(page)).evaluate(fn, arg)
   check(
     'its own script, stylesheet and image load',
     await until(() =>
@@ -1666,7 +1672,7 @@ async function pages({ B, one, page, stranger }) {
     await until(() => inShown((first) => document.getElementById('status').textContent === first, `${PRIVATE_MARK}waiting`)),
   )
   // The frame the site made, and what the browser was told with each answer for it
-  const framed = await page.locator('.mount iframe').evaluate((f) => ({ src: f.src, sandbox: f.getAttribute('sandbox') ?? '' }))
+  const framed = await page.locator('.mount iframe:not([data-away])').evaluate((f) => ({ src: f.src, sandbox: f.getAttribute('sandbox') ?? '' }))
   const refusedThere = [
     await plain(`${pages}/`),
     await plain(`${pages}/v/1/index.html`),
@@ -1863,7 +1869,7 @@ async function pages({ B, one, page, stranger }) {
     {
       says: refusedWith(404),
       of: exactly(`${pages}/s/[a showing’s address]/v/2/index.html`),
-      showing: showingOf(frameOf(page).url()),
+      showing: showingOf((await frameOf(page)).url()),
       because: 'a page asked for the first file of another version',
     },
     { says: mayNotLeave(`${APP}/p/${slug}`), because: 'a page tried to take its tab elsewhere' },
@@ -1945,7 +1951,7 @@ async function pages({ B, one, page, stranger }) {
   // The other page keeps something and speaks on the channel, and listens there itself on a
   // second channel of its own, which is told whatever any document of its origin says. Once it
   // has heard itself, what it said has gone to everyone it goes to.
-  const theOtherHeardItself = await frameOf(beside).evaluate(
+  const theOtherHeardItself = await (await frameOf(beside)).evaluate(
     () =>
       new Promise((resolve) => {
         localStorage.setItem('kept', 'by the other page')
@@ -1960,7 +1966,7 @@ async function pages({ B, one, page, stranger }) {
     {
       says: refusedWith(404),
       of: exactly(`${pages}/s/[a showing’s address]/v/1/only-here.js`),
-      showing: showingOf(frameOf(page).url()),
+      showing: showingOf((await frameOf(page)).url()),
       because: 'a page asked for another page’s file at its own address',
     },
   ])
@@ -1984,7 +1990,7 @@ async function pages({ B, one, page, stranger }) {
     }
   })
   askedForTheOthers()
-  const theOthersOwn = await frameOf(beside).evaluate(() => window.onlyHere === true && fetch('only-here.js').then((r) => r.status))
+  const theOthersOwn = await (await frameOf(beside)).evaluate(() => window.onlyHere === true && fetch('only-here.js').then((r) => r.status))
   // What leaves a page says nothing of where it is shown. The page asks for something at
   // another address, which is a listener of the run's own on this machine, in each way a page
   // may: a fetch, a picture, and a link that is followed in a window of its own. And what the
@@ -2071,7 +2077,7 @@ async function pages({ B, one, page, stranger }) {
   /** Clicks something in the page as a person would, and gives what the tab that opened shows: where it is, whether that is a showing's address, its origin, and whether it has an opener. */
   const tabFrom = async (selector) => {
     const opened = one.context.waitForEvent('page', { timeout: 15_000 }).catch(() => null)
-    await page.frameLocator('.mount iframe').locator(selector).click()
+    await page.frameLocator('.mount iframe:not([data-away])').locator(selector).click()
     const tab = await opened
     if (!tab) return { opened: false }
     await tab.waitForLoadState('load').catch(() => {})
@@ -2095,7 +2101,7 @@ async function pages({ B, one, page, stranger }) {
     plainTab.at === `${out}/plain` &&
       plainTab.origin === out &&
       plainTab.opener === false &&
-      SHOWING.test(frameOf(page).url()) &&
+      SHOWING.test((await frameOf(page)).url()) &&
       pageAfter.links === true &&
       pageAfter.it === true &&
       pageAfter.rel === 'noopener noreferrer',
@@ -2206,8 +2212,8 @@ async function pages({ B, one, page, stranger }) {
   }, out)
   /** Clicks where something in the page is drawn, as a person would. */
   const clickOn = async (selector) => {
-    await page.frameLocator('.mount iframe').locator(selector).scrollIntoViewIfNeeded()
-    const box = await page.frameLocator('.mount iframe').locator(selector).boundingBox()
+    await page.frameLocator('.mount iframe:not([data-away])').locator(selector).scrollIntoViewIfNeeded()
+    const box = await page.frameLocator('.mount iframe:not([data-away])').locator(selector).boundingBox()
     await page.mouse.click(box.x + 20, box.y + box.height / 2)
   }
   const closedOpened = one.context.waitForEvent('page', { timeout: 15_000 }).catch(() => null)
@@ -2221,12 +2227,12 @@ async function pages({ B, one, page, stranger }) {
   const closedAfter = await linking.evaluate(() => document.getElementById('links-out') !== null).catch(() => false)
   check(
     'a plain link inside a closed shadow root that a script made opens in an ordinary tab of its own with no opener, and the page stays as it was',
-    closedSeen?.at === `${out}/closed` && closedSeen.opener === false && closedAfter === true && SHOWING.test(frameOf(page).url()),
+    closedSeen?.at === `${out}/closed` && closedSeen.opener === false && closedAfter === true && SHOWING.test((await frameOf(page)).url()),
     JSON.stringify({ closedSeen, closedAfter }),
   )
   // The one declared in markup takes the frame itself to the other site. The site's policy
   // refuses it, and the browser says so in the site's console
-  const shownBefore = frameOf(page).url()
+  const shownBefore = (await frameOf(page)).url()
   const declaredOpened = one.context.waitForEvent('page', { timeout: 5000 }).catch(() => null)
   const backAgain = await provoking(
     one,
@@ -2240,7 +2246,7 @@ async function pages({ B, one, page, stranger }) {
     async () => {
       await clickOn('#closed-declared')
       return until(async () => {
-        const now = shownFrame(page)
+        const now = await shownFrame(page)
         if (!now || now.url() === shownBefore || !SHOWING.test(now.url())) return undefined
         return (await now.evaluate(() => typeof window.It?.action === 'function').catch(() => false)) ? now.url() : undefined
       }, 20_000)
@@ -2343,7 +2349,7 @@ async function pages({ B, one, page, stranger }) {
         if (!bar) return false
         const atBar = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2)
         const below = document.elementFromPoint(innerWidth / 2, (bar.bottom + innerHeight) / 2)
-        return Boolean(atBar?.closest('.page-nav')) && below?.matches('.mount iframe') === true
+        return Boolean(atBar?.closest('.page-nav')) && below?.matches('.mount iframe:not([data-away])') === true
       })
     /** Whether the page reads It as fullscreen, by It and by what any web page reads. */
     const pageSaysFullscreen = () => inShown(() => window.It.isFullscreen && document.fullscreenElement === document.documentElement)
@@ -2620,7 +2626,10 @@ async function pages({ B, one, page, stranger }) {
   // half a minute: so the page is shown afresh, which forgets it, is waited for from the site alone,
   // and its action is sent through Chromium's own protocol, as a script of the page's with nobody there
   await page.reload()
-  await until(async () => (await page.locator('.mount iframe[data-shown="true"]').count()) === 1 && shownFrame(page) !== undefined, 20_000)
+  await until(
+    async () => (await page.locator('.mount iframe[data-shown="true"]:not([data-away])').count()) === 1 && (await shownFrame(page)) !== undefined,
+    20_000,
+  )
   await page.locator('.page-title').click()
   const sentQuietly = `window.It.action('auto', { note: ${JSON.stringify(`${PRIVATE_MARK}nobody clicked`)} })`
   // Only Chromium has that protocol, and only Chromium says anything of one frame: elsewhere the
@@ -2631,7 +2640,7 @@ async function pages({ B, one, page, stranger }) {
     .newCDPSession(page)
     .catch(() => null)
   if (noGesture) {
-    const shownAt = shownFrame(page).url()
+    const shownAt = (await shownFrame(page)).url()
     const find = (tree) => (tree.frame.url === shownAt ? tree.frame.id : (tree.childFrames ?? []).map(find).find(Boolean))
     const frameId = find((await noGesture.send('Page.getFrameTree')).frameTree)
     const { executionContextId } = await noGesture.send('Page.createIsolatedWorld', { frameId, worldName: 'e2e-no-gesture' })
@@ -2764,7 +2773,7 @@ async function pages({ B, one, page, stranger }) {
   // The browser takes what the run does in the page for the person's own, for five seconds. So
   // the page is told here what to do and does it seven seconds on, a moment after the click
   await closing.page
-    .frameLocator('.mount iframe')
+    .frameLocator('.mount iframe:not([data-away])')
     .locator('#approve')
     .evaluate((button) => {
       setTimeout(() => button.focus(), 7000)
@@ -2830,7 +2839,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   try {
     await watching.goto(`${APP}/p/${pslug}`)
     await pageIn(watching, { id: pslug })
-    const inPlayers = (fn, arg) => frameOf(watching).evaluate(fn, arg)
+    const inPlayers = async (fn, arg) => (await frameOf(watching)).evaluate(fn, arg)
     const hosted = watching.locator('.mount > .embeds iframe')
     const placed = watching.locator('.mount > .embeds .embed')
     const YOUTUBE = 'https://www.youtube.com/embed/stand-in'
@@ -2872,7 +2881,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
     /** How far, in pixels, a hosted frame is from its place in the page, at whichever edge is furthest. */
     const offBy = async (id, which) => {
-      const frameBox = await watching.locator('.mount > iframe').boundingBox()
+      const frameBox = await watching.locator('.mount > iframe:not([data-away])').boundingBox()
       const slot = await inPlayers((one) => {
         const r = document.getElementById(one).getBoundingClientRect()
         return { x: r.x, y: r.y, width: r.width, height: r.height }
@@ -3039,7 +3048,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   writeFileSync(sheetAt, `item,amount\nsoup ${PRIVATE_MARK}bowl,4.50\n`)
   /** Picks files on the page and presses one of its buttons, as a person does, and says what the page then shows. */
   const sentFrom = async (tab, button, files) => {
-    const f = tab.frameLocator('.mount iframe')
+    const f = tab.frameLocator('.mount iframe:not([data-away])')
     await f.locator('#pick').setInputFiles(files)
     await f.locator(button).click()
     await f.locator('#out', { hasText: /^(accepted|refused)/ }).waitFor({ timeout: 90_000 })
@@ -3145,8 +3154,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const offline = during(away, [
     { says: /ERR_INTERNET_DISCONNECTED/, of: exactly(`${APP}/upload/1`), times: 200, may: true, because: 'a file was sent with no connection' },
   ])
-  await away.page.frameLocator('.mount iframe').locator('#pick').setInputFiles(photoAt)
-  await away.page.frameLocator('.mount iframe').locator('#original').click()
+  await away.page.frameLocator('.mount iframe:not([data-away])').locator('#pick').setInputFiles(photoAt)
+  await away.page.frameLocator('.mount iframe:not([data-away])').locator('#original').click()
   const keptInBrowser = (tab) =>
     tab.evaluate(async () => {
       const clicks = Object.keys(localStorage).filter((name) => name.startsWith('it.outbox.'))
@@ -3306,7 +3315,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   /** What the page says of the sound it was given: how many pieces, how loud the loudest was, and how loud the stream it made of them has been. */
   const soundHeard = () =>
     page
-      .frameLocator('.mount iframe')
+      .frameLocator('.mount iframe:not([data-away])')
       .locator('body')
       .evaluate(() => {
         const said = (id) => document.getElementById(id).textContent
@@ -3332,7 +3341,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     (await page.locator('.page-nav > [role="status"]').allTextContents()).find((words) => / (?:is|are) (?:live|paused) to /.test(words)) ?? ''
   await page.goto(`${APP}/p/${recSlug}`)
   await pageIn(page, { id: recSlug })
-  await page.frameLocator('.mount iframe').locator('#mic').click()
+  await page.frameLocator('.mount iframe:not([data-away])').locator('#mic').click()
   const mediaQuestion = page.locator('.media-ask')
   await mediaQuestion.waitFor({ timeout: 15_000 })
   const questionSaid = await mediaQuestion.textContent()
@@ -3436,7 +3445,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await mediaRow.getByRole('button', { name: 'Take back' }).click()
   await page.goto(`${APP}/p/${recSlug}`)
   await pageIn(page, { id: recSlug })
-  await page.frameLocator('.mount iframe').locator('#mic').click()
+  await page.frameLocator('.mount iframe:not([data-away])').locator('#mic').click()
   const mediaAskedAgain = await mediaQuestion.waitFor({ timeout: 15_000 }).then(
     () => true,
     () => false,
@@ -3456,7 +3465,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const otherConversation = { extraEnv: { IT_HARNESS: 'claude-code', IT_SESSION: `${slug}-another-conversation` } }
   await page.goto(`${APP}/p/${recSlug}`)
   await pageIn(page, { id: recSlug })
-  await page.frameLocator('.mount iframe').locator('#mic').click()
+  await page.frameLocator('.mount iframe:not([data-away])').locator('#mic').click()
   await mediaQuestion.waitFor({ timeout: 15_000 })
   await mediaQuestion.getByRole('button', { name: 'Allow', exact: true }).click()
   const hearingBefore = await recOut(page)
@@ -3499,7 +3508,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const photoOpen = async () => {
     await page.goto(`${APP}/p/${camSlug}`)
     await pageIn(page, { id: camSlug })
-    await page.frameLocator('.mount iframe').locator('#photo').click()
+    await page.frameLocator('.mount iframe:not([data-away])').locator('#photo').click()
     await mediaQuestion.waitFor({ timeout: 15_000 })
     await mediaQuestion.getByRole('button', { name: 'Allow', exact: true }).click()
     return cameraView.waitFor({ timeout: 15_000 }).then(
@@ -3538,13 +3547,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // The camera live to the page, for the conversation that has it now: the page is sent the
   // camera's pictures, and its own video element shows the stream it makes of them
   const liveRow = page.locator('.page-nav .media-cam')
-  const liveView = page.frameLocator('.mount iframe').locator('#view')
+  const liveView = page.frameLocator('.mount iframe:not([data-away])').locator('#view')
   /** How big the page's own video element says its picture is, and how many pictures the page was given. */
   const liveShown = () =>
     liveView.evaluate((v) => ({ width: v.videoWidth, height: v.videoHeight, pictures: Number(document.getElementById('frames').textContent) }))
   /** Waits until the page has been given more pictures than it had, and its video element shows them. */
   const livePictures = async (after = 0) => until(async () => ((s) => (s.width > 0 && s.pictures > after + 10 ? s : undefined))(await liveShown()), 20_000, 250)
-  await page.frameLocator('.mount iframe').locator('#live').click()
+  await page.frameLocator('.mount iframe:not([data-away])').locator('#live').click()
   const liveAsked = await mediaQuestion.waitFor({ timeout: 15_000 }).then(
     () => mediaQuestion.textContent(),
     () => '',
@@ -3569,7 +3578,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   // The microphone opens live beside the live camera, and the camera goes on giving the page pictures all the while
   const picturesBeforeSound = (await liveShown()).pictures
-  await page.frameLocator('.mount iframe').locator('#mic').click()
+  await page.frameLocator('.mount iframe:not([data-away])').locator('#mic').click()
   // Allowed the camera alone, the page is asked about the microphone in the bar first, with the camera's chip still there
   const askedForTheMic = await mediaQuestion.waitFor({ timeout: 15_000 }).then(
     async () => ({ said: await mediaQuestion.textContent(), cameraChip: await liveRow.count() }),
@@ -3718,7 +3727,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       if (doc) window.parent.postMessage({ type: 'it:here', nonce: e.data.nonce, doc }, '*')
     })
   })
-  const anotherFrame = () => camTab.frameLocator('.mount iframe')
+  const anotherFrame = () => camTab.frameLocator('.mount iframe:not([data-away])')
   const anotherChip = camTab.locator('.page-nav .media-cam')
   const anotherSaid = () => anotherFrame().locator('#out')
   /** How many pictures the page in that tab has been given. */
@@ -3854,10 +3863,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await route.continue()
     }
     await page.context().route('**/late.png', late)
-    const earlyOut = () => page.frameLocator('.mount iframe').locator('#out')
+    const earlyOut = () => page.frameLocator('.mount iframe:not([data-away])').locator('#out')
     const earlyCount = (id) =>
       page
-        .frameLocator('.mount iframe')
+        .frameLocator('.mount iframe:not([data-away])')
         .locator(`#${id}`)
         .textContent()
         .then(Number, () => 0)
@@ -3999,18 +4008,18 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
 
   // ------------------------------------------------------------------
   section('Versions')
-  const before2 = frameOf(page).url()
+  const before2 = (await frameOf(page)).url()
   const v2 = await it(A, ['update', slug, '--html', '<h1 id="v">version two</h1><p data-it-bind="status"></p>'])
   check('an update is a new version of the same page', v2.version === 2)
   // The site shows the new version by itself. This one differs from the first in more than its
   // styles, so it is shown in a frame of its own, made ready behind the one on the screen.
   // Nothing here stops the run when it does not: the checks say so
   const frame2 = await pageIn(page, { id: slug, version: 2 }).catch(() => undefined)
-  check('the open page changes to it by itself', Boolean(frame2) && (await page.frameLocator('.mount iframe').locator('#v').isVisible()))
+  check('the open page changes to it by itself', Boolean(frame2) && (await page.frameLocator('.mount iframe:not([data-away])').locator('#v').isVisible()))
   const stateShown = await until(
     () =>
       page
-        .frameLocator('.mount iframe')
+        .frameLocator('.mount iframe:not([data-away])')
         .locator('p')
         .evaluate((el, now) => el.textContent === now, DEPLOYING)
         .catch(() => false),
@@ -4072,7 +4081,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       inPlace.state === true,
     JSON.stringify({ v3: v3.version, v4: v4.version, colour: await colourOf(), inPlace, openedAt }),
   )
-  check('and there is still the one frame', (await page.locator('.mount iframe').count()) === 1, String(await page.locator('.mount iframe').count()))
+  check(
+    'and there is still the one frame',
+    (await page.locator('.mount iframe:not([data-away])').count()) === 1,
+    String(await page.locator('.mount iframe:not([data-away])').count()),
+  )
   // A version with a script more is another document: it takes the place of the one on the
   // screen from behind it, and what the person had typed is carried over. The keyboard stays in
   // the field, though the new version's own script takes it as it loads
@@ -4092,7 +4105,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       carriedOver.typed === 'typed before the page changed' &&
       carriedOver.script === true &&
       carriedOver.same === false &&
-      (await page.locator('.mount iframe').count()) === 1,
+      (await page.locator('.mount iframe:not([data-away])').count()) === 1,
     JSON.stringify(carriedOver),
   )
   const keyboardIn = () =>
@@ -4116,7 +4129,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'rolling back shows the earlier version again',
     back.version === 1 &&
       Boolean(await pageIn(page, { id: slug, version: 1 }).catch(() => undefined)) &&
-      (await page.frameLocator('.mount iframe').locator('#approve').isVisible()),
+      (await page.frameLocator('.mount iframe:not([data-away])').locator('#approve').isVisible()),
   )
 
   // ------------------------------------------------------------------
@@ -4178,7 +4191,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await frame.locator('#x').fill('250.00')
     await it(A, ['update', BILL, '--html', `<dialog id="d"><label>Amount <input id="x"></label></dialog><script>window.two = true</script>`])
     frame = await pageIn(page, { id: BILL, version: 2 })
-    await until(async () => (await page.locator('.mount iframe').count()) === 1, 10_000)
+    await until(async () => (await page.locator('.mount iframe:not([data-away])').count()) === 1, 10_000)
     const bill = await frame.evaluate(() => [window.d.open, window.x.value])
     check(
       'a dialog that is open as a new version of its page comes stays open, with what was typed in it',
@@ -4292,7 +4305,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await goTo(`/p/${still}`)
       const opened = await pageIn(page, { id: still })
       const top = () =>
-        page.evaluate(() => [document.querySelector('.mount iframe').getBoundingClientRect().top, document.querySelector('.page-nav-said').textContent])
+        page.evaluate(() => [
+          document.querySelector('.mount iframe:not([data-away])').getBoundingClientRect().top,
+          document.querySelector('.page-nav-said').textContent,
+        ])
       const [before, saidBefore] = await top()
       if (saidBefore) moved.push({ width, saidBefore })
       await opened.locator('#go').click()
@@ -4410,7 +4426,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // By this machine's own address, under a name that is not this machine's: what a page on
   // some other site reaches when its name is made to point here
   const byName = (port, name) => plain(`http://127.0.0.1:${port}/`, { headers: { host: name } })
-  const pagesPort = new URL(frameOf(page).url()).port
+  const pagesPort = new URL((await frameOf(page)).url()).port
   const strangers = [
     await byName(STACK.port, 'evil.example'),
     await byName(STACK.port, `evil.example:${STACK.port}`),
@@ -4448,8 +4464,8 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
       { says: notLetRead(`${APP}/session/token`), because: 'a page asked the door for the session as the site would' },
       { says: notMade('ERR_FAILED'), of: exactly(`${APP}/session/token`), because: 'the browser gave the page no answer' },
     ],
-    () =>
-      frameOf(page)
+    async () =>
+      (await frameOf(page))
         .evaluate(
           (site) =>
             fetch(`${site}/session/token`, { method: 'POST', headers: { 'x-it-site': '1' }, credentials: 'include' }).then(
@@ -4864,7 +4880,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // What a screen is for
   const forTheScreen = await waitingAgent(A, ['--id', slug, '--timeout', '30'])
   await two.page.goto(`${APP}/p/${slug}`)
-  const onScreen = two.page.frameLocator('.mount iframe')
+  const onScreen = two.page.frameLocator('.mount iframe:not([data-away])')
   await pageIn(two.page, { id: slug })
   await onScreen.locator('#approve').click()
   const fromScreen = await forTheScreen.answered
@@ -5608,7 +5624,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   const answeredAt = async (url) => (await until(() => servedAt(url), 15_000, 250)) ?? 'nothing answered there'
   // A page is open on the screen of this machine all the while. Its showing is asked, as the
   // page itself asks, before the network is turned on, once it is on, and once it is off again
-  const openAllTheWhile = shownFrame(two.page)?.url()
+  const openAllTheWhile = (await shownFrame(two.page))?.url()
   const openThroughout = { before: openAllTheWhile ? await answeredAt(openAllTheWhile) : 'no page was open on the screen' }
   const turnedOn = mayOpen ? await it(A, ['network', 'on']) : { network: false, addresses: [] }
   if (mayOpen && openAllTheWhile) openThroughout.whenOn = await answeredAt(openAllTheWhile)
@@ -5728,7 +5744,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
       const waitingThere = await waitingAgent(A, ['--id', slug, '--timeout', '30'])
       await four.page.goto(`${near}/p/${slug}`)
       const whereThere = (await pageIn(four.page, { id: slug, site: near })).url()
-      await four.page.frameLocator('.mount iframe').locator('#approve').click()
+      await four.page.frameLocator('.mount iframe:not([data-away])').locator('#approve').click()
       const fromThere = await waitingThere.answered
       check(
         'a screen that opens that address afterwards, and says it is the screen, is paired as one, is shown a page at that same address of the machine’s, and what is done on it reaches the agent',
@@ -5784,7 +5800,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     ))
   if (mayOpen) {
     if (openAllTheWhile) openThroughout.whenOff = await answeredAt(openAllTheWhile)
-    openThroughout.inTheSameFrame = shownFrame(two.page)?.url() === openAllTheWhile
+    openThroughout.inTheSameFrame = (await shownFrame(two.page))?.url() === openAllTheWhile
     check(
       'a page that is open when the network is turned on or off goes on being shown at its address',
       JSON.stringify(openThroughout) === JSON.stringify({ before: '200,204', whenOn: '200,204', whenOff: '200,204', inTheSameFrame: true }),
@@ -5954,7 +5970,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // still running in a conversation that was open asks all the same: it is answered, given
   // nothing, and its conversation is not listened for. The click waits where the person sees it.
   await page.goto(`${APP}/p/${cslug}`)
-  const cframe = page.frameLocator('.mount iframe')
+  const cframe = page.frameLocator('.mount iframe:not([data-away])')
   await pageIn(page, { id: cslug })
   // A person presses in a page a moment after it is shown, and not within a quarter of a second of
   // its showing beginning: the browser can still be saying then that someone acted, of the click
@@ -6118,7 +6134,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await besideCodex.goto(`${APP}/p/${cslug}`)
   await pageIn(besideCodex, { id: cslug })
   await page.goto(`${APP}/p/${xslug}`)
-  const xframe = page.frameLocator('.mount iframe')
+  const xframe = page.frameLocator('.mount iframe:not([data-away])')
   const deletedAt = (await pageIn(page, { id: xslug })).url()
   // The click is made once any click the browser is still reporting from before has worn off,
   // which it does five seconds after it was made. One made sooner is told from the earlier one
@@ -6135,7 +6151,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // this one over. The add-on asks twice more before what Codex was asked is looked at, and how
   // often its command was run in all is counted again further down.
   const pressedAfterCodexs = Date.now()
-  await besideCodex.frameLocator('.mount iframe').locator('#approve').click()
+  await besideCodex.frameLocator('.mount iframe:not([data-away])').locator('#approve').click()
   const handedOnAfterIt = await until(() => secondAsks.firstGiven(pressedAfterCodexs), 15_000, 50)
   if (handedOnAfterIt) await mod2.ack(handedOnAfterIt.clicks.map((c) => c.id))
   await secondAsks.askedSince(Date.now())
@@ -6375,7 +6391,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     if (attempt === 1) {
       await page.goto(`${APP}/p/${rslug}`)
       await pageIn(page, { id: rslug })
-      await page.frameLocator('.mount iframe').locator('#approve').click()
+      await page.frameLocator('.mount iframe:not([data-away])').locator('#approve').click()
     }
     // From before the click is seen to wait: chosen again, the connector may be claiming it for
     // the conversation as it was last heard from, and with that answer let through it would hold
@@ -6476,7 +6492,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   const orphaned = await waitingAgent(B, ['--id', cslug, '--timeout', '30'])
   await page.goto(`${APP}/p/${cslug}`)
   await pageIn(page, { id: cslug })
-  await page.frameLocator('.mount iframe').locator('#approve').click()
+  await page.frameLocator('.mount iframe:not([data-away])').locator('#approve').click()
   const adopted = await orphaned.answered
   check('a click on a page whose machine was revoked goes to another of the person’s machines that asks', adopted.action === 'approve', JSON.stringify(adopted))
 
@@ -6755,7 +6771,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   // which is no part of this
   const already = new Set((await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('it.outbox.')))) ?? [])
   goSilent()
-  await phone.frameLocator('.mount iframe').locator('#approve').click()
+  await phone.frameLocator('.mount iframe:not([data-away])').locator('#approve').click()
   const keptHere = await until(() => phone.locator('.status', { hasText: 'Saved on this browser, not sent yet' }).isVisible(), 20_000)
   /** What this browser is keeping to send later, without what any of it carries. */
   const saved = () =>
@@ -7088,7 +7104,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   )
   await pairAsOwner(underWay.page)
   await shownIn(underWay.page, eslug)
-  await underWay.page.frameLocator('.mount iframe').locator('#approve').click()
+  await underWay.page.frameLocator('.mount iframe:not([data-away])').locator('#approve').click()
   await awaited('the click that was to be on its way was not sent', () => sentLate.length > 0, 15_000, 50)
   // A file sent with an action on the page, which It holds when everything is erased
   const sentWithIt = await leaving.frame.evaluate(() =>
@@ -7796,7 +7812,7 @@ async function agents({ page }) {
     )
     await atWork.page.goto(`${APP}/p/${wslug}`)
     await pageIn(atWork.page, { id: wslug })
-    const onPage = () => atWork.page.frameLocator('.mount iframe').locator('#working').textContent()
+    const onPage = () => atWork.page.frameLocator('.mount iframe:not([data-away])').locator('#working').textContent()
     const inBar = async () =>
       (await atWork.page.locator('.page-nav .working').count())
         ? await atWork.page
@@ -8498,7 +8514,7 @@ async function agents({ page }) {
     const phone = { width: 390, height: 844 }
     const barAt = async (where) => {
       await goTo(where)
-      await until(async () => (await onPages.locator('.mount iframe[data-shown="true"]').count()) === 1, 20_000)
+      await until(async () => (await onPages.locator('.mount iframe[data-shown="true"]:not([data-away])').count()) === 1, 20_000)
       return onPages.evaluate(() => {
         const bars = [...document.querySelectorAll('header.page-nav')]
         const at = (el, of) => {
@@ -8640,7 +8656,7 @@ async function agents({ page }) {
       await pairAsOwner(tab)
       await tab.goto(`${APP}/p/${bslug}`)
       const shown = await pageIn(tab, { id: bslug })
-      const out = () => tab.frameLocator('.mount iframe').locator('#out')
+      const out = () => tab.frameLocator('.mount iframe:not([data-away])').locator('#out')
       /**
        * Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then
        * shows. Where nothing comes of the press, the error says how things stood in the page and in its tab.
@@ -8651,7 +8667,7 @@ async function agents({ page }) {
         await out().evaluate((el) => {
           el.textContent = ''
         })
-        await tab.frameLocator('.mount iframe').locator(button).click()
+        await tab.frameLocator('.mount iframe:not([data-away])').locator(button).click()
         const answered = async () => shows.test((await out().textContent()) ?? '')
         await until(async () => (asks && (await asked.isVisible())) || (await answered()), 30_000)
         const wasAsked = asks && (await asked.isVisible())
@@ -8858,7 +8874,7 @@ async function agents({ page }) {
     try {
       await callTab.goto(`${APP}/p/${callSlug}`)
       await pageIn(callTab, { id: callSlug })
-      await callTab.frameLocator('.mount iframe').locator('#call').click()
+      await callTab.frameLocator('.mount iframe:not([data-away])').locator('#call').click()
       // Nothing has been allowed this page, so the person is asked, and allows what it asks for
       for (let n = 0; n < 2; n++) {
         const asked = await callQuestion.waitFor({ timeout: n ? 3000 : 15_000 }).then(

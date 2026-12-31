@@ -12,6 +12,7 @@ import {
   isFindKey,
   isStoreKey,
   jsonText,
+  KEEPS_PAGES,
   LIMITS,
   OPENED_FOR_A_PAGE,
   openedForAPage,
@@ -26,6 +27,7 @@ import { hear, hearAgain } from './hear'
 import { tallness } from './height'
 import { keysLeft } from './keys'
 import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
+import { NEVER_RESTS, rest } from './rest'
 import { seat } from './seat'
 import { followTyped, type Typed } from './typed'
 
@@ -41,6 +43,9 @@ type State = Record<string, unknown>
 type Result = Extract<SiteToPage, { type: 'it:result' }>
 
 const config = (window as unknown as { __IT__: Config }).__IT__
+const parentAtFirst = window.parent
+/** The window of the site. A page can write another in its place, which is not to keep the site from hearing that a page it keeps does something. */
+const site = (): Window => (KEEPS_PAGES ? parentAtFirst : window.parent)
 
 // A sandboxed document has none of the browser's storage: reading `localStorage` or
 // `sessionStorage` there throws. A page written without a thought for that would stop at its
@@ -118,6 +123,8 @@ let state: State = {}
 let revision = 0
 /** Whether the state has arrived. Its revision does not say: a page made with no state is sent an empty one at revision zero. */
 let arrived = false
+/** Whether this document rested until now, and has not been given the state since. */
+let asLeft = false
 const listeners: Listener[] = []
 /** What is waiting for the site's answer, by the request it answers. */
 const waiting = new Map<string, (result: Result) => void>()
@@ -308,6 +315,11 @@ function emit(): void {
  * had been held for the port, and what came after it was never sent or answered.
  */
 function post(to: MessagePort, message: PageToSite): void {
+  // The channel of a document that rests is closed, and what is said over it is heard by nobody
+  if (quiet.resting() && !ahead) {
+    awake(false)
+    return
+  }
   try {
     if (message.type === 'it:action' && answersOnWindow()) tellSite(message)
     else to.postMessage(message)
@@ -332,6 +344,7 @@ const faults: PageToSite[] = []
 let saidAgain = 0
 
 function send(message: PageToSite): void {
+  if (quiet.resting()) awake(false)
   if (port) post(port, message)
   else unsent.push(message)
 }
@@ -345,8 +358,8 @@ function send(message: PageToSite): void {
 const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
 /** Posts to the site on this window, with the browser's own word, where it gives one, on whether the person had just acted in this document. */
 function tellSite(message: PageToSite): void {
-  if (STAMPS) window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
-  else window.parent.postMessage(message, config.app)
+  if (STAMPS) site().postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+  else site().postMessage(message, config.app)
 }
 /** Whether the site frames this document as the small page of a call, as the channel in use says. */
 let framesCall = false
@@ -388,12 +401,16 @@ function sendHeld(): void {
 
 /** Sends a request to the site, and is answered with what the site answered. */
 function ask(message: PageToSite & { requestId: string }): Promise<Result> {
+  // Before it is noted as on its way: it goes over the next channel as the new thing it is
+  if (quiet.resting()) awake(false)
   return new Promise((answered) => {
     waiting.set(message.requestId, answered)
     // A site that has said it does not do this for a page is not asked: it would never answer
     if (siteCannot(message)) return refuseMedia(message.requestId)
     if (message.type === 'it:action') actionsOnTheirWay.set(message.requestId, message)
     if (BEGINS_MEDIA.has(message.type)) {
+      // What the person says to it may be on it as words by the time they leave
+      quiet.writes()
       untilLoaded.push(message)
       return sendHeld()
     }
@@ -422,7 +439,22 @@ function withKept(s: State, kept: State): State {
 function receive(message: SiteToPage): void {
   if (players.received(message)) return
   if (agentSeat.received(message)) return
+  if (message.type === 'it:rest') {
+    // The page is out of sight. This is the last its channel carries: the answer goes on the window
+    if (quiet.begin(message.small === true)) tellSite({ type: 'it:rested' })
+    else tellSite({ type: 'it:stirs' })
+    return
+  }
+  // Said after the state, so that the page is as it is to be seen by the time this is answered
+  if (message.type === 'it:wake') {
+    send({ type: 'it:woken', requestId: message.requestId })
+    return
+  }
   if (message.type === 'it:state') {
+    // As it was left, with nothing changed since: there is nothing for the page to draw again
+    const same = asLeft && arrived && message.revision === revision
+    asLeft = false
+    if (same) return
     // Every new channel begins with the state, and one that the page's functions were told already
     // is not told them again: a page that writes its document again as it is told would have the
     // site close the channel for that load, be sent the same state over the next, and never end
@@ -551,12 +583,16 @@ hear(window, ['keydown'], (e: KeyboardEvent) => {
 // page is deleted under them: by then this document is gone, and cannot be asked. So is the small
 // page of a call as the call ends, on whichever screen that was. A site from before it took this of a
 // call lets it go by.
-const typed = followTyped(window, (stands, typing) => {
-  if (!port) return
-  try {
-    post(port, { type: 'it:carry', carry: { typed: stands }, ...(typing ? {} : { still: true }) })
-  } catch {}
-})
+const typed = followTyped(
+  window,
+  (stands, typing) => {
+    if (!port || quiet.resting()) return
+    try {
+      post(port, { type: 'it:carry', carry: { typed: stands }, ...(typing ? {} : { still: true }) })
+    } catch {}
+  },
+  () => quiet.resting(),
+)
 
 /** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
 const ARRIVE_MS = 1200
@@ -578,6 +614,9 @@ function arrive(requestId: string, carry: unknown): void {
   const again = arriving
   arriving = true
   brought = carry
+  // With what was typed in the document before it
+  const had = carry as { fields?: unknown[]; typed?: Partial<Typed> } | null
+  if (had?.fields?.length || had?.typed?.fields?.length) quiet.writes()
   const put = () => {
     try {
       putBack(document, brought, true)
@@ -702,6 +741,7 @@ function shown(): void {
 /** Sends what was set, once nothing is on its way, the last write is long enough ago, and It has not asked the page to wait. */
 function flush(): void {
   flushing = false
+  if (quiet.resting()) awake(false)
   if (!port || sending || resting || holding || toSend.size === 0) return
   const batch = new Map<string, Setting>()
   for (const [key, setting] of toSend) {
@@ -887,13 +927,21 @@ function lost(): void {
 // has loaded in it, whether this is the document the channel was made for (`it:who`), and says so
 // when it has taken this document to be gone (`it:gone`).
 hear(window, ['message'], (e: MessageEvent) => {
-  if (e.source !== window.parent || e.origin !== config.app) return
+  if (e.source !== site() || e.origin !== config.app) return
   const type = e.data?.type
   if (type === 'it:who') {
     if (typeof e.data.nonce === 'string') tellSite({ type: 'it:here', nonce: e.data.nonce.slice(0, 64), doc, ...acted() })
     return
   }
-  if (type === 'it:gone') return lost()
+  if (type === 'it:gone') {
+    // The person was at the page before this was heard, and it has asked for another channel since
+    if (ahead) ahead = false
+    else if (quiet.resting()) awake(true)
+    else return lost()
+    ahead = false
+    quiet.end()
+    return
+  }
   // The site has counted the load of the document on its channel. Taken only by a document that
   // has loaded: one that has not is not the document whose load it counted
   if (type === 'it:loaded') {
@@ -928,6 +976,8 @@ hear(window, ['message'], (e: MessageEvent) => {
   keysOfCall.opened(e.data.call === true)
   sendHeld()
   flush()
+  // What the person typed before the page rested stands as it did, and is followed again
+  if (asLeft) typed.say()
 })
 // Whether the person has just pressed or typed in this document, told with that answer, so that the
 // site gives the keyboard back to someone typing in its own box where a script here took it, and
@@ -936,7 +986,10 @@ hear(window, ['message'], (e: MessageEvent) => {
 const ACTED_MS = 1000
 let actedAt = Number.NEGATIVE_INFINITY
 const heardActing = (e: Event) => {
-  if (e.isTrusted) actedAt = performance.now()
+  if (!e.isTrusted) return
+  actedAt = performance.now()
+  // A press or a key can reach a page that is in sight again before the site's word that it is
+  if (quiet.resting()) awake(true)
 }
 hear(window, ['pointerdown', 'keydown'], heardActing, true)
 const acted = (): { acted?: boolean } => (document.activeElement?.localName === 'iframe' ? {} : { acted: performance.now() - actedAt < ACTED_MS })
@@ -945,7 +998,7 @@ const acted = (): { acted?: boolean } => (document.activeElement?.localName === 
 let doc = id()
 function hello(attempt = 0): void {
   if (port || attempt > 40) return
-  window.parent.postMessage({ type: 'it:hello', v: 1, doc, live: true } satisfies PageToSite, config.app)
+  site().postMessage({ type: 'it:hello', v: 1, doc, live: true, ...(KEEPS_PAGES ? { rests: true as const } : {}) } satisfies PageToSite, config.app)
   setTimeout(() => hello(attempt + 1), 250)
 }
 
@@ -957,6 +1010,41 @@ function hello(attempt = 0): void {
 // site, token and all.
 const keepAt = new URL(config.keep, window.location.href).href
 let lapsed = false
+// Whether this document can be kept as it is, out of sight, for a person who may be back in a moment
+// (rest.ts): not while anything of it is on its way, and not once its showing is over
+const quiet = KEEPS_PAGES
+  ? rest(window as Window & typeof globalThis, {
+      ready: () =>
+        port !== null &&
+        !lapsed &&
+        !framesCall &&
+        !sending &&
+        toSend.size === 0 &&
+        unsent.length === 0 &&
+        waiting.size === 0 &&
+        cameras.size === 0 &&
+        hearing.size === 0,
+      own: (address) => address === keepAt,
+      stirs: () => tellSite({ type: 'it:stirs' }),
+    })
+  : NEVER_RESTS
+/** Whether this document let go of its closed channel as it rested, before the site's word that the person is back. */
+let ahead = false
+/**
+ * Lets go of the channel that was closed as this document came to rest, and asks for another: what is
+ * said from here on waits for that one, and is new to the site. `back`: the person is at the page.
+ * Otherwise the document does something by itself, which the site is told.
+ */
+function awake(back: boolean): void {
+  if (back) quiet.end()
+  else quiet.stir()
+  if (ahead) return
+  ahead = true
+  asLeft = true
+  lost()
+  // The showing may have ended while the page was out of sight: asked at once, and not minutes from now
+  keep()
+}
 function keep(): void {
   // Asked whether or not the tab is showing: a tab the person has switched away from for a
   // while should still be as they left it when they come back
@@ -1154,15 +1242,24 @@ function guideForm(form: Element): void {
   if (form.localName !== 'form') return
   withNoHold(form)
 }
+/** The frames this script puts in the page itself, for a file to be downloaded from. Nobody types in one. */
+const itsFrames = new WeakSet<Element>()
+/** Notes what holds a document of its own: a page that ever had one of its own is not kept (rest.ts). */
+function noteFrame(el: Element): void {
+  if (KEEPS_PAGES && /^(iframe|frame|object|embed)$/.test(el.localName) && !itsFrames.has(el)) quiet.frames()
+}
+const TENDED = KEEPS_PAGES ? 'a, area, form, iframe, frame, object, embed' : 'a, area, form'
 /** Everything It does to an element of the page as it appears or changes. */
 function tend(el: Element): void {
+  noteFrame(el)
   quieten(el)
   guide(el)
   guideForm(el)
 }
 function tendWithin(root: ParentNode): void {
   quietenWithin(root)
-  for (const el of root.querySelectorAll('a, area, form')) {
+  for (const el of root.querySelectorAll(TENDED)) {
+    noteFrame(el)
     guide(el)
     guideForm(el)
   }
@@ -1454,6 +1551,7 @@ function downloadedAside(file: Blob, name: string): Promise<void> {
   const aside = document.createElement('iframe')
   aside.hidden = true
   aside.srcdoc = ASIDE
+  itsFrames.add(aside)
   return new Promise<void>((done, fail) => {
     const { port1, port2 } = new MessageChannel()
     const late = setTimeout(() => {
