@@ -814,6 +814,32 @@ describe('a card’s tray', () => {
     expect([names(), takesNone()]).toEqual([['Release notes for version 50'], true])
   })
 
+  test('and nothing of that goes on once the pages are out of sight, or gone', async () => {
+    const grid = () => host.querySelector('ul.grid') as HTMLElement
+    /** Whether the site still counts the frames that are drawn. */
+    const goesOn = async () => {
+      const frames = vi.spyOn(globalThis, 'requestAnimationFrame')
+      await new Promise((r) => setTimeout(r, 100))
+      const asked = frames.mock.calls.length
+      frames.mockRestore()
+      return asked > 0
+    }
+    const moves = async (id: string) => {
+      data['artifacts:list'] = [...(data['artifacts:list'] as unknown[]), page(id, `Page ${id}`, { updatedAt: NOW })]
+      await draw()
+      expect(grid().dataset.moved).toBe('')
+    }
+    await draw()
+    await moves('new')
+    expect(await goesOn()).toBe(true)
+    await goTo('/displays')
+    expect([await goesOn(), grid().dataset.moved]).toEqual([false, undefined])
+    await goTo('/')
+    await moves('newer')
+    act(() => root.render(null))
+    expect(await goesOn()).toBe(false)
+  })
+
   test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {
     await draw()
     const before = items()
