@@ -15,6 +15,7 @@
 // under a click that was about to land on the page. Messages pass between the page and the
 // player only to and from the player's own origin.
 import { EMBED, type Embed, embedAddress, embedFor, jsonText, type PageToSite, type SiteToPage } from '@it/protocol'
+import { onceDrawnFor } from './still'
 
 /** What a hosted frame may do: everything a player needs, its own origin and storage among it, and not take the site's own tab elsewhere. */
 export const EMBED_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation'
@@ -55,7 +56,8 @@ interface Frame {
   wanted?: Laid
   /** That the page last said it is hidden, which is done on the site's next frame. */
   hide?: boolean
-  lowering?: ReturnType<typeof setTimeout>
+  /** Calls off what takes the shield down. */
+  lowering?: () => void
 }
 
 /** Where a frame lies, how it is cut, and how round its corners are. */
@@ -142,7 +144,7 @@ export class EmbedLayer {
     this.holding = true
     for (const hosted of this.frames.values()) {
       hosted.shield.hidden = false
-      clearTimeout(hosted.lowering)
+      hosted.lowering?.()
     }
   }
 
@@ -367,11 +369,11 @@ export class EmbedLayer {
   /** Puts the shield over a frame that has just appeared, moved or been cut otherwise, until it has been still for a moment. */
   private shield(hosted: Frame): void {
     hosted.shield.hidden = false
-    clearTimeout(hosted.lowering)
+    hosted.lowering?.()
     if (this.holding) return
-    hosted.lowering = setTimeout(() => {
+    hosted.lowering = onceDrawnFor(EMBED.shieldMs, () => {
       hosted.shield.hidden = true
-    }, EMBED.shieldMs)
+    })
   }
 
   /** Passes a message from the page on to its player, at the player's own origin, once its frame has loaded. */
@@ -418,7 +420,7 @@ export class EmbedLayer {
     if (!hosted) return
     this.frames.delete(id)
     if (this.full === hosted) this.full = null
-    clearTimeout(hosted.lowering)
+    hosted.lowering?.()
     hosted.box.remove()
   }
 }
