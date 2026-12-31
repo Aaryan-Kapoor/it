@@ -37,6 +37,8 @@ export const UNSENT_DAYS = 7
 const MAX_AGE_MS = UNSENT_DAYS * 86400_000
 /** A click saved this recently is still its page's to send. */
 const FRESH_MS = 10_000
+/** How long a tab leaves alone what another has just kept, where the browser has locks: the other has asked for its lock, and may be given it a moment later. */
+const LOCK_COMES_MS = 1000
 /** How long a tab's hold on a click it is sending lasts without being renewed, and how often it is renewed. */
 const HOLD_MS = 15_000
 const HOLD_EVERY_MS = 5_000
@@ -693,7 +695,11 @@ async function asItCloses(token: string, path: string, args: object): Promise<un
   }
 }
 if (typeof window !== 'undefined') {
+  window.addEventListener('pageshow', () => {
+    leaving = false
+  })
   window.addEventListener('pagehide', (e) => {
+    leaving = true
     sendAsItCloses()
     if (!e.persisted) endHolds()
   })
@@ -1441,6 +1447,7 @@ export function outboxBelongsTo(user: string | null, under: string | null = null
   retry.clear()
   // And what was being sent was being sent as them: if they come back, it is theirs to send again
   sending.clear()
+  begun.clear()
   draining.clear()
 }
 
@@ -1453,6 +1460,11 @@ interface Locks {
   request<T>(name: string, options: { ifAvailable?: boolean }, work: (lock: unknown) => Promise<T>): Promise<T>
 }
 const locks = (): Locks | undefined => (typeof navigator === 'undefined' ? undefined : (navigator as unknown as { locks?: Locks }).locks)
+// The first lock a tab asks for is given late in Chrome, which first finds out whether the site may have any: a tab
+// beside that heard of a click as it was kept would have its lock before the tab it was made in. So one is asked for now
+void locks()
+  ?.request(`${PREFIX}first`, { ifAvailable: true }, async () => {})
+  .catch(() => {})
 
 // Clicks this browser would not store (its storage is full, or switched off) and that have not
 // been answered yet, each by when it was made. They exist only in this tab, and the page's bar
@@ -1589,11 +1601,58 @@ async function sendOperation(
     return sendNow(convex, user, artifactId, envelope, key, made, turn, () => true, undefined, operation, files, which)
   }
   try {
-    return await (locks()?.request(key, {}, work) ?? work())
+    return await underLock(key, files.length ? undefined : newEntry(user, artifactId, envelope, operation, made, turn.at, which), work)
   } finally {
     turn.leave()
     release()
   }
+}
+
+/** A click as it is first kept here, under the pairing this browser has now. */
+const newEntry = (user: string, artifactId: string, envelope: Sent, operation: Operation | undefined, made: Made, at: number, which?: string): Entry => ({
+  user,
+  artifactId,
+  envelope,
+  operation,
+  format: 2,
+  session,
+  at,
+  ...(made === undefined ? {} : { madeAt: made.at, madeWithin: made.within }),
+  held: Date.now() + HOLD_MS,
+  ...(which === undefined ? {} : { sending: which }),
+})
+/** The tab is being closed, or goes to another address. */
+let leaving = false
+/** The clicks this tab has kept and is to send once their lock is given, which is counted as sending them (`sending`). */
+const begun = new Set<string>()
+/**
+ * Does the sending of a click while holding its lock, where the browser has locks. The lock is given
+ * a moment after it is asked for, and the tab may go in that moment: so the click is kept at once, for
+ * the next tab to send. It is asked for first, so that a tab that hears of the click as it is
+ * kept finds it spoken for. A click with files is not kept before they are, and one that cannot
+ * be kept now is left to its sending, which says why.
+ */
+function underLock<T>(key: string, entry: Entry | undefined, work: () => Promise<T>): Promise<T> {
+  const shared = locks()
+  if (!shared) return work()
+  const done = shared.request(key, {}, work)
+  if (entry && theirs(entry.user) && !sending.has(key) && !tooMany(entry.user, entry.artifactId, key)) {
+    try {
+      if (localStorage.getItem(key) === null) {
+        localStorage.setItem(key, JSON.stringify(entry))
+        begun.add(key)
+        sending.add(key)
+        changed()
+      }
+    } catch {}
+  }
+  return done.finally(() => {
+    if (!begun.delete(key)) return
+    sending.delete(key)
+    // The lock was refused, and whoever sent it is told so: it is not sent later behind their back.
+    // Where it was refused because the tab is going, nobody is told, and it stays for the next one
+    if (entry && theirs(entry.user) && !leaving) drop(key)
+  })
 }
 
 // What was kept in this browser was let go of: everything, or what was one person's where the
@@ -1735,7 +1794,6 @@ export async function submit(
   // What became of an earlier sending under this key was of that sending, and not of this one, nor is what becomes of one still going
   finals.delete(key)
   const which = newSending(key)
-  const shared = locks()
   const pairing = thisPairing()
   // Its place in the page's line, taken now for the same reason: what is made after it goes after it
   const turn = { ...joinLine(lineOf(user, artifactId), envelope.clientActionId), at: madeNow() }
@@ -1746,7 +1804,9 @@ export async function submit(
   }
   // Waiting for another tab's lock remains pending work under the original pairing.
   try {
-    const taken = (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
+    const taken = (await underLock(key, files.length ? undefined : newEntry(user, artifactId, envelope, undefined, made, turn.at, which), work)) as {
+      actionId: string
+    }
     passedRefusal(user, artifactId, refusedBefore)
     return taken
   } catch (err) {
@@ -1788,6 +1848,20 @@ function checked(envelope: Sent, files: Blob[]): void {
     throw new Error('That is not an action this page can send.')
 }
 
+/**
+ * Whether there is no room for one more. Too many already unsent means something is wrong, and one more
+ * would only push an older one out. One page may hold only part of what the browser keeps, so it
+ * cannot crowd out the rest. Those this browser could not keep, which wait in this tab alone, are
+ * counted with them, and so are those let in a moment ago whose files are still being kept, and
+ * that are not yet either.
+ */
+function tooMany(user: string, artifactId: string, key: string): boolean {
+  const waiting = entries(user).filter(([saved]) => saved !== key)
+  const waitingAll = waiting.length + unsavedAll(user) + admittingFor(user)
+  const waitingHere = waiting.filter(([, e]) => e.artifactId === artifactId).length + unsaved(user, artifactId) + admittingFor(user, artifactId)
+  return waitingAll >= MAX || waitingHere >= MAX_PER_PAGE
+}
+
 async function sendNow(
   convex: ConvexReactClient,
   user: string,
@@ -1816,31 +1890,16 @@ async function sendNow(
   // then on nothing of it is kept again: not by the hold, not for later, whatever becomes of the click
   const began = timesLetGo(user)
   const letGo = () => timesLetGo(user) !== began || entry.session !== session
-  if (sending.has(key)) throw new Error('This request is already waiting for confirmation.')
+  // Kept by this sending already, as it asked for the lock
+  const early = begun.delete(key)
+  if (sending.has(key) && !early) throw new Error('This request is already waiting for confirmation.')
   const prior = entries(user).find(([saved]) => saved === key)?.[1]
   // Reusing an identity also reuses its payload, deadline and when it was done, including legacy entries.
-  const entry: Entry = prior ?? {
-    user,
-    artifactId,
-    envelope,
-    operation,
-    format: 2,
-    session,
-    at: turn.at,
-    ...(made === undefined ? {} : { madeAt: made.at, madeWithin: made.within }),
-    ...(what ? { files: what } : {}),
-  }
+  const entry: Entry = prior ?? { ...newEntry(user, artifactId, envelope, operation, made, turn.at), ...(what ? { files: what } : {}) }
   entry.held = Date.now() + HOLD_MS
   // What is sent now is this sending, kept from before or not: what becomes of it is said of this one
   if (which !== undefined) entry.sending = which
-  // Too many already unsent means something is wrong, and one more would only push an older one
-  // out. One page may hold only part of what the browser keeps, so it cannot crowd out the rest.
-  // Those this browser could not keep, which wait in this tab alone, are counted with them, and
-  // so are those let in a moment ago whose files are still being kept, and that are not yet either.
-  const waiting = entries(user).filter(([saved]) => saved !== key)
-  const waitingAll = waiting.length + unsavedAll(user) + admittingFor(user)
-  const waitingHere = waiting.filter(([, e]) => e.artifactId === artifactId).length + unsaved(user, artifactId) + admittingFor(user, artifactId)
-  if (waitingAll >= MAX || waitingHere >= MAX_PER_PAGE)
+  if (!early && tooMany(user, artifactId, key))
     throw new Error(
       // With It there, the page has sent faster than It answers, and the connection is not to blame
       convex.connectionState().isWebSocketConnected
@@ -1883,7 +1942,7 @@ async function sendNow(
     }
     try {
       if (!bytesKept) throw new Error('its files could not be kept')
-      put(key, JSON.stringify(entry))
+      if (!early || !prior) put(key, JSON.stringify(entry))
       kept = true
     } catch {
       // This browser will not store it (its storage is full, or switched off). Without a
@@ -2228,6 +2287,13 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
       }
       // Where the browser has locks, whether another tab has it is known by asking for its lock below
       const shared = locks()
+      // Kept a moment ago: the tab it was made in has asked for its lock, and may not have it yet
+      const age = Date.now() - entry.at
+      if (shared && !entry.left && Math.abs(age) < LOCK_COMES_MS) {
+        stepped.set(key, entry.at + LOCK_COMES_MS)
+        sooner(LOCK_COMES_MS - age)
+        continue
+      }
       if (!shared && !entry.left && entry.held !== undefined && entry.held > Date.now()) {
         stepped.set(key, entry.held)
         sooner(entry.held - Date.now())
