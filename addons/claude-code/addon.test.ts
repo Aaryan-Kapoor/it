@@ -894,6 +894,44 @@ describe('the Claude Code add-on', () => {
     expect(wokes()).toEqual([false])
   })
 
+  test('how long this window has had the conversation is said with each asking: /clear changes nothing of it, and going to another conversation and back begins it anew', async () => {
+    const host = await start()
+    const there = async () => {
+      await host.tick()
+      return asked.at(-1)!.body.there as { ms: number; at: number; run: string }
+    }
+    const first = await there()
+    expect(first).toEqual({ ms: expect.any(Number), at: expect.any(Number), run: '' })
+    expect(Math.abs(Date.now() - first.at)).toBeLessThan(2000)
+    await new Promise((r) => setTimeout(r, 60))
+    const later = await there()
+    expect(later.at).toBe(first.at)
+    expect(later.ms).toBeGreaterThanOrEqual(first.ms + 50)
+    await host.fire('session.end', { reason: 'clear', sessionId: 'session-1' })
+    host.state.session = 'session-2'
+    expect((await there()).at).toBe(first.at)
+    for (const [to, was] of [
+      ['another', 'session-2'],
+      ['session-2', 'another'],
+    ]) {
+      await host.fire('session.end', { reason: 'resume', sessionId: was })
+      host.state.session = to!
+      expect((await there()).ms).toBeLessThan(50)
+    }
+    expect((await there()).at).toBeGreaterThan(first.at)
+  })
+
+  test('a run that It started says which one it is', async () => {
+    vi.resetModules()
+    const { register } = await import('./it-bridge/hooks/register.js')
+    const host = fakeHost()
+    host.env.IT_RUN = 'the-run'
+    register(host.on)
+    await host.fire('session.start')
+    await host.tick()
+    expect(asked.at(-1)!.body.there).toMatchObject({ run: 'the-run' })
+  })
+
   test('after /clear the conversation has a new id: the connector is told which it was, and commands are told the new one', async () => {
     const host = await start()
     await host.tick()

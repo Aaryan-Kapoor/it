@@ -293,6 +293,41 @@ describe('the Pi add-on', () => {
     }
   })
 
+  it('says with each asking since when this window has the conversation, anew once it comes back to it from another, and which run of It it is, where it is one', async () => {
+    standIn()
+    await connect()
+    const there = () => asked.filter((a) => a.path === '/clicks').at(-1)!.body.there as { ms: number; at: number; run: string }
+    const p = pi('session-one')
+    p.start()
+    await settled()
+    const first = there()
+    expect(first).toEqual({ ms: expect.any(Number), at: expect.any(Number), run: '' })
+    await second()
+    // The same conversation under another id: Pi keeps it in the same file
+    p.state.session = 'session-renamed'
+    await second()
+    expect(there().at).toBe(first.at)
+    expect(there().ms).toBeGreaterThan(first.ms)
+    for (const [session, file] of [
+      ['session-two', '/sessions/session-two.jsonl'],
+      ['session-renamed', '/sessions/session-one.jsonl'],
+    ]) {
+      p.shutdown({ reason: 'resume' })
+      Object.assign(p.state, { session, file })
+      p.start({ reason: 'resume' })
+      await settled()
+    }
+    expect(there().at).toBeGreaterThan(first.at)
+    expect(there().ms).toBeLessThan(1000)
+    process.env.IT_RUN = 'the-run'
+    try {
+      await second()
+      expect(there().run).toBe('the-run')
+    } finally {
+      delete process.env.IT_RUN
+    }
+  })
+
   it('asks the connector for this conversation, as pi, once a second', async () => {
     standIn()
     await connect()

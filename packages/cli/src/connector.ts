@@ -56,7 +56,7 @@ import {
   wakeModeOf,
   wakesOn,
 } from '@it/protocol'
-import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
+import { ADDON_API, type AddonRuntime, AddonRuntimes, GONE_MS } from './addon-runtime'
 import { ADDONS } from './addons.generated'
 import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
 import { backendBeforehand } from './beforehand'
@@ -157,6 +157,7 @@ import { keepPictureFor } from './tour-answer'
 import { fetchNewer, LOOKS_EVERY_MS, latest, watching as looksForNewer } from './upgrade'
 import { agentOf, begin, generation, record, recordUnder, startSender, thisMachine, thisProgram, three, timeBand, upgradeFailureOf } from './usage'
 import {
+  AT_ONCE,
   Budget,
   bootId,
   type Carrying,
@@ -189,6 +190,7 @@ import {
   STOPPED,
   signedOut,
   WAS_CUT_OFF,
+  WAS_CUT_OFF_BRIEF,
   WAS_STOPPED,
   windowsProgram,
   windowsPrograms,
@@ -240,12 +242,28 @@ interface Held {
   forHook: boolean
   /** An add-on has been given it and may be handing it to its agent this moment. */
   served: boolean
+  /** Whether it was given with the word that an earlier turn was cut off, which is told once. */
+  toldCut?: boolean
 }
 const LIVE_MS = 5_000 // an add-on that asked this recently is listening
 /** How often the log says again that an app has It’s add-on turned off, while it stays so. */
 const OFF_SAID_MS = 6 * 3_600_000
 const KNOWN_MS = 90_000 // and one that asked this recently is still worth watching clicks for
 const HOLD_MS = 6_000 // how long a claimed click waits for an add-on that has stopped asking: one that is there asks every second
+/** What an add-on says of its being in a conversation: for how long, by a clock that only goes forward, since when by the clock of the day, and which run of It's own it is, empty in a window. */
+interface There {
+  ms: number
+  at: number
+  run: string
+}
+const thereOf = (value: unknown): There | undefined => {
+  const v = value as Partial<There> | null | undefined
+  return typeof v?.ms === 'number' && v.ms >= 0 && typeof v.at === 'number' && v.at > 0 && typeof v.run === 'string' && v.run.length <= 100
+    ? { ms: v.ms, at: v.at, run: v.run }
+    : undefined
+}
+/** How long nobody is given a click of a conversation whose run gave way, where what the run had is not offered again: a stop of the person's may have taken it. */
+const YIELD_MS = 5_000
 const RENEW_MS = 10_000 // how often the lease on a held click is extended
 const FRESH_MS = 8_000 // a click this new, in a running Codex turn, is held for the turn's next hook
 const HOOK_HOLD_MS = 60_000 // and this is how long it is held before Codex's queue gets it instead
@@ -3039,6 +3057,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const hookSeen = new Map<string, { tag: string; at: number }>()
   const reopenedNow = new Map<string, AbortController>()
+  /** Which copies of its app's add-on spoke for each conversation, when each last did, by the clock that only goes forward, and the run of It's own each says that it is. */
+  const spokeFor = new Map<string, Map<string, { at: number; run?: string }>>()
   /**
    * Every run this connector has started that has not been answered for yet. A run is answered
    * for once it has ended by itself, or once it was ended and nothing of it is left, or once
@@ -3503,11 +3523,22 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * The hand-overs whose reopened turn is being ended because this machine's hold on what it
    * was reopened for was lost: It was out of reach for as long as a hold lasts, and may have
    * given the click to another machine by now. A run that went on would act on it a second
-   * time beside whoever has it. Each is noted by the hand-over's own mark, and by nothing a
+   * time beside whoever has it. And those whose turn is ended because a person had the conversation
+   * open all along (`giveWay`), for the same reason. Each is noted by the hand-over's own mark, and by nothing a
    * second hand-over of the same conversation shares with it: noted by the conversation, one
    * hand-over's note was read, and let go of, by another's.
    */
   const lostHold = new Set<object>()
+  /** When the app was started for each conversation that is being reopened now, by both clocks. */
+  const runBegan = new Map<string, { at: number; wall: number }>()
+  /** The reopened runs that have taken a further click since: that one is handed over, and goes back to nobody. */
+  const tookMore = new Set<string>()
+  /**
+   * The conversations whose reopened run is being ended to give way to a window (`giveWay`). Until
+   * everything the run had is offered again (`ids`, once it is known), nobody is given a click of
+   * theirs: neither the run, which is ending, nor the window, which would have a later click first.
+   */
+  const yielding = new Map<string, { ids?: Set<string>; until: number }>()
   /** The hand-over whose run each reopened conversation's is, by its own mark. */
   const handing = new Map<string, object>()
   /** The run of each conversation that a person stopped, by its name with It: by this a run that is ending is told to be ending for that reason. */
@@ -3516,6 +3547,101 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const lostBefore = new Set<string>()
   /** When each conversation this machine reopened last ended. */
   const ranUntil = new Map<string, number>()
+  /**
+   * A window says that it has a conversation open that It is reopening just now, and since when. Where
+   * it came to the conversation before the run began, a person had it open all along, and the window
+   * had only said nothing for a while, as on a very busy computer or in a program that was stopped:
+   * the run is a second one beside it. The run is ended, with all it started, as one whose hold was
+   * lost is: what it was reopened for goes back, and to that window, which is told that some of it
+   * may be done.
+   *
+   * Only where that is certain. A window that came to the conversation after the run began, by
+   * opening it or by going back to it from another, ends nothing: the run was right, and the person
+   * may well be watching it. It has to be so by the clock that only goes forward and by the clock of
+   * the day: one goes on or stands still while a computer sleeps, by the system, and the other can
+   * be set. An add-on from before it said so ends nothing, and nor does a run of It's own that
+   * speaks. And a run that has taken a further click goes on, since that click would be lost.
+   */
+  const giveWay = (spoke: string, there: There): void => {
+    if (there.run !== '') return
+    for (const [key, began] of runBegan) {
+      if (follow(key) !== spoke || tookMore.has(key) || there.ms <= performance.now() - began.at || there.at >= began.wall) continue
+      const run = reopenedNow.get(key)
+      const whose = handing.get(key)
+      if (!run || !whose || lostHold.has(whose)) continue
+      lostHold.add(whose)
+      // Not without end: what comes back sets an end of its own, but under the id the conversation
+      // has by then, and it may have carried on under a new one (`/clear`) while the run was ending
+      yielding.set(spoke, { until: performance.now() + 15_000 })
+      say(
+        `${a(key.slice(0, key.indexOf(':')))} conversation (${short(spoke.slice(spoke.indexOf(':') + 1))}) is open after all, in a window that had said nothing for a while: its reopened run is ended`,
+      )
+      run.abort(AT_ONCE)
+    }
+  }
+  /** Whether nobody is given a click of a conversation for now, since a run of it is giving way: over once all that the run had is offered again, or has not been for some seconds. */
+  const isYielding = (key: string): boolean => {
+    const its = yielding.get(key)
+    if (!its) return false
+    if (performance.now() < its.until && !(its.ids && [...its.ids].every((id) => inbox.some((c) => c.id === id)))) return true
+    yielding.delete(key)
+    return false
+  }
+  /**
+   * A run of It's own is over, one that was reopened or one that was started from the site, and
+   * its conversation is closed again from this moment. While it ran, the add-on inside it asked
+   * for its clicks, and for a while after an add-on last asked, its conversation counts as
+   * listening and its app as open: left so, the next thing the person did would be kept for an
+   * add-on that is gone, and they would wait for nothing. What was being kept for it goes back
+   * now.
+   *
+   * Not where a person has the conversation open as well. An add-on says which run of It's own it
+   * is, and one that is not this run's is a window: it is not taken for gone, however silent it is
+   * now, and what is kept for the conversation stays. An add-on from before it said so may be
+   * either: a single one that was first heard from since the run began is taken for the run's, and
+   * where there are two, neither is. And where
+   * It could not make sure that nothing of the run is left (`unsure`), its add-on may still be
+   * there, and goes on holding back what it holds back.
+   */
+  const runOver = (key: string, began: { at: number; wall: number; run: string }, how: { stopped: boolean; unsure: boolean }): void => {
+    const harness = key.slice(0, key.indexOf(':'))
+    // Under the id it has by now as well, where it carried on under another while it ran
+    const keys = new Set([key, follow(key)])
+    const heard = new Map([...keys].flatMap((k) => [...(spokeFor.get(k) ?? [])].filter(([, said]) => said.at >= began.at)))
+    const others = [...heard].filter(([, said]) => said.run !== began.run)
+    const taken = others.length === 1 && heard.size === 1 && others[0]![1].run === undefined && (how.unsure || runtimes.over(harness, others[0]![0], began))
+    const alone = others.length === 0 || taken
+    if (!how.unsure) for (const [copy, said] of heard) if (said.run === began.run) runtimes.ended(harness, copy)
+    for (const k of keys) {
+      // Who holds the conversation is looked at again now that this run has gone. What was found
+      // while it held the conversation is over: taken for some other Codex that has it open, it
+      // would send what was done in the run's last seconds into Codex's queue, where nothing reads it.
+      if (harness === 'codex') codexHold(k, true)
+      if (ranUntil.size > 500) ranUntil.delete(ranUntil.keys().next().value!)
+      ranUntil.set(k, Date.now())
+      spokeFor.delete(k)
+      if (alone) sessions.delete(k)
+      for (const [id, h] of held) {
+        if (h.key !== k) continue
+        // What this machine was keeping for the run's own add-on is not kept on after a stop, or it
+        // would be handed to the add-on of the next reopening. What the add-on was given is over
+        // with the run. The rest goes back, and It gives to nobody what the stop took, and to the
+        // next reopening what was done after it.
+        if (how.stopped && h.served) {
+          held.delete(id)
+          journal('stopped', id)
+        } else if ((how.stopped || alone) && !h.served) {
+          held.delete(id)
+          journal('released', id)
+          void release(id)
+            .catch(() => {})
+            .then(() => route())
+        }
+      }
+    }
+    // Looked at again once an add-on that is still there would have been heard from
+    soon(GONE_MS + 10)
+  }
   /** Clicks that went with an earlier click of their conversation, in the same message: each is done with when its own turn in line comes. */
   const rode = new Set<string>()
   const budgets = new Map<string, { all: Budget; unattended: Budget }>()
@@ -3661,6 +3787,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     let ended: string | null = 'it did not end'
     /** The conversation as the log named it when it said it was being reopened, so that how that ended is said too. */
     let begun: string | undefined
+    /** When the app was last started for this, by both clocks: nothing where it never was. */
+    let ran: { at: number; wall: number; run: string } | undefined
+    /** Whether a person stopped it, and it was not ended for this connector's own reasons. */
+    let stoppedByThem = false
     try {
       // It is told first, and nothing is started where it could not be told: it is by that
       // word that the page says the agent is working, and offers to stop it
@@ -3739,6 +3869,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Whether an attempt ended without the system saying that all of it was gone: nothing more is started beside it
       let uncertain = false
       const reopen = (how: Carrying) => {
+        ran = { at: performance.now(), wall: Date.now(), run: runId }
+        runBegan.set(key, ran)
         const run = carryOn(
           how,
           cwd,
@@ -3905,13 +4037,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Stopped by the person, and not by this connector closing: its next turn is told so
       if (ended === STOPPED && !closing && !lostHold.has(owner)) {
         rememberStopped(key)
-        // What this machine was keeping for the run's own add-on went with the stop, in It as
-        // here: kept on, it would be handed to the add-on of the next reopening
-        for (const [id, h] of held) {
-          if (h.key !== key) continue
-          held.delete(id)
-          journal('stopped', id)
-        }
+        stoppedByThem = true
       }
       return ended
     } finally {
@@ -3921,12 +4047,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           `${begun} ended its reopened run (${ended === null ? 'done' : ended === STOPPED ? 'stopped' : ended === NOT_STARTED ? 'not_started' : wakeWhy(ended)})`,
         )
       reopenedNow.delete(key)
+      runBegan.delete(key)
+      tookMore.delete(key)
       runNames.delete(key)
       stoppedRun.delete(key)
-      // Who holds the conversation is looked at again now that this run has gone. What was found
-      // while it held the conversation is over: taken for some other Codex that has it open, it
-      // would send what was done in the run's last seconds into Codex's queue, where nothing reads it.
-      if (now.harness === 'codex') codexHold(key, true)
       // Its turn was cut off, and the word of that could not be written down (a disk that is
       // full): the note of the run itself is kept on, which says as much to whichever
       // connector starts next, where letting go of it would leave no sign of the turn at all
@@ -3938,21 +4062,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         unsettled.set(key, settled)
       }
       if (running.delete(key)) keepRuns()
-      if (ranUntil.size > 500) ranUntil.delete(ranUntil.keys().next().value!)
-      ranUntil.set(key, Date.now())
-      // The conversation is closed again from this moment. While it ran, the add-on inside it
-      // asked for its clicks, and for a few seconds after an add-on last asked its conversation
-      // counts as listening: left so, the next thing the person did would be kept for an add-on
-      // that is gone, and they would wait for nothing. What was being kept for it goes back now.
-      sessions.delete(key)
-      for (const [id, h] of held) {
-        if (h.key !== key || h.served) continue
-        held.delete(id)
-        journal('released', id)
-        void release(id)
-          .catch(() => {})
-          .then(() => route())
-      }
+      if (ran) runOver(key, ran, { stopped: stoppedByThem, unsure: unsettled.get(key)?.unsure === true })
       // That it ran, or was stopped, takes back anything said earlier of why it could not be reopened
       pendingEnds.set(key, {
         for: session,
@@ -4727,12 +4837,28 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Ended because the hold on it was lost: it is not this machine's to hand over or to give
       // back, and nothing is counted against the conversation. Whatever else was held with it goes back.
       if (refused === STOPPED && lostHold.delete(mine)) {
+        const carriedNow = [click, ...withIt].map((c) => c.id)
         await giveBack()
         journal('lost', click.id)
         // It may be a click that went with this one that was lost, and this one still held
         // here: given back, it is reopened for again, with the note that its turn was cut
         // off. Where it is not this machine's, the giving back does nothing.
         await release(click.id).catch(() => {})
+        // Its run gave way to a window: what was being kept for the conversation meanwhile goes back
+        // as well, and nothing of it is given out until all of it is offered again, oldest first
+        const its = yielding.get(follow(key))
+        if (its) {
+          for (const [id, h] of [...held]) {
+            if (follow(h.key) !== follow(key)) continue
+            held.delete(id)
+            journal('released', id)
+            carriedNow.push(id)
+            await release(id).catch(() => {})
+          }
+          its.ids = new Set(carriedNow)
+          its.until = performance.now() + YIELD_MS
+          soon(YIELD_MS + 10)
+        }
         return
       }
       const handed = refused === null || refused === STOPPED
@@ -4837,6 +4963,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // may have a run going whose hold has just been lost, and that note is still to end it)
       lostHold.delete(mine)
       if (handing.get(key) === mine) handing.delete(key)
+      // Ended in another way in that very moment, the run had nothing to give back
+      if (yielding.get(follow(key))?.ids === undefined) yielding.delete(follow(key))
       clearInterval(keeping)
       submitting.delete(click.id)
       queueing.delete(click.id)
@@ -5319,8 +5447,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       keepCutOff()
     }
     const noticed = harness === 'codex' ? (printed: string) => (CODEX_CHANGED_SAID.test(printed) ? CODEX_MODE_REFUSED : undefined) : undefined
-    const go = (how: Starting | Carrying) =>
-      carryOn(
+    /** When the app was last started for this, by both clocks. */
+    let ran: { at: number; wall: number; run: string } | undefined
+    const go = (how: Starting | Carrying) => {
+      ran = { at: performance.now(), wall: Date.now(), run: entry.run }
+      return carryOn(
         how,
         start.folder,
         { harness, ...(session ? { session } : {}), run: entry.run, workspace: key },
@@ -5365,6 +5496,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           },
         },
       )
+    }
     // A Claude Code run is noted as It's from before it starts, so that a turn begun in it is never taken for anyone's choice of mode
     const runFrom = Date.now()
     const ofRuns = harness === 'claude-code' && session && claudeRuns ? [...(claudeRuns.get(session) ?? []), [runFrom, null] as [number, number | null]] : null
@@ -5404,7 +5536,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         await looked
       }
     }
-    let ended: string | null
+    let ended: string | null = null
     try {
       if ('unreviewed' in how && how.unreviewed) await noted('unreviewed', 'approve-for-me', how.mode ?? 'ask')
       ended = await run(how)
@@ -5434,6 +5566,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (ofRuns && !unsettled.has(entry.key)) ofRuns[ofRuns.length - 1]![1] = Date.now()
       keepClaudeRuns()
       if (running.delete(entry.key)) keepRuns()
+      if (ran && entry.conversation) runOver(follow(entry.conversation), ran, { stopped: ended === STOPPED && entry.asked, unsure: uncertain })
     }
     // It ran, and ended its turn as these apps end one that their own checks could not finish
     if (ended === CLAUDE_AUTO_UNCHECKED || ended === CODEX_REVIEW_ENDED) ended = null
@@ -6102,7 +6235,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       // Oldest first, so that what was pressed first arrives first. A conversation whose earlier
       // click is waiting to be tried again has its later ones wait behind it.
-      const waitingBehind = new Set<string>()
+      const waitingBehind = new Set([...yielding.keys()].filter(isYielding))
       /** Conversations whose app takes nothing just now, by why: each of their clicks waits, and says so on its own page. */
       const refusedHere = new Map<string, string>()
       // A click that held its conversation's line holds it until it is known to be done with:
@@ -6469,6 +6602,20 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       const runtime = body.addon === undefined ? undefined : heardAddon(harness, body.instance, body.addon)
       const blocked = body.addon !== undefined && runtime?.state !== 'active'
+      if (runtime && typeof body.instance === 'string') {
+        // Its last word, read after the run it was in was over: nobody is there to be given
+        // anything. But a change of its conversation's id is said once, and is always noted.
+        if (typeof body.was !== 'string' && runtimes.gone(harness, body.instance)) return [200, url.pathname === '/session' ? { ok: true } : { clicks: [] }]
+        const spoke = follow(keyOf(harness, id))
+        if (!spokeFor.has(spoke)) spokeFor.set(spoke, new Map())
+        const copies = spokeFor.get(spoke)!
+        const there = thereOf(body.there)
+        if (there) giveWay(spoke, there)
+        const run = there?.run ?? copies.get(body.instance)?.run
+        copies.delete(body.instance)
+        copies.set(body.instance, { at: performance.now(), ...(run !== undefined ? { run } : {}) })
+        if (copies.size > 50) copies.delete(copies.keys().next().value!)
+      }
       // What the add-on says of its conversation is still taken where only the app lacks a delivery capability.
       if (blocked && (!runtime || body.addon.api !== 1)) return [200, { ok: false, clicks: [], runtime }]
       const key = keyOf(harness, id)
@@ -6587,21 +6734,33 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         ...asDelivered(h.click),
         ...(withReceipts && h.taking ? { receipt: h.taking.receipt } : {}),
       })
+      // A turn that It had reopened and that was cut off is told of here as well, where the person
+      // has the conversation open by now: what it was reopened for may be among these. Not to that
+      // turn itself, nor to the next one It reopens, which is told as it begins.
+      const cut = cutOff.has(follow(key)) && !reopenedNow.has(follow(key)) ? `\n\n${WAS_CUT_OFF} ${mayRun.has(follow(key)) ? LEFT_MAY_RUN : LEFT_ENDED}` : ''
       // Measured as it will be sent, in bytes: a click in another alphabet takes three bytes a letter
-      let size = 20
+      let size = 20 + 2 * Buffer.byteLength(cut)
       for (const h of [...held.values()].filter((h) => h.key === key && at < h.leaseUntil - 1000).sort((a, b) => a.click.at - b.click.at)) {
         size += Buffer.byteLength(JSON.stringify(given(h))) + 1
         if (mine.length >= SERVE_MOST || (mine.length > 0 && size > SERVE_BYTES)) break
         mine.push(h)
       }
       // Counted as given only if whoever asked is still there to be answered
-      if (gone()) return [200, { clicks: [] }]
+      if (gone() || isYielding(follow(key))) return [200, { clicks: [] }]
       for (const h of mine) {
         if (!h.served) journal('served', h.click.id)
         h.served = true
+        h.toldCut = cut !== ''
         if (!withReceipts) h.plain = true
       }
-      return [200, { clicks: mine.map(given) }]
+      const clicks = mine.map(given)
+      // It speaks of what is above it, so it follows the last of them
+      if (cut && clicks.length) {
+        const last = clicks[clicks.length - 1]!
+        last.text += cut
+        last.brief += `\n${WAS_CUT_OFF_BRIEF}`
+      }
+      return [200, { clicks }]
     }
     // The runs from before that are held, for `it runs`, and letting go of them at the person's word, for `it runs clear`
     if (url.pathname === '/runs') {
@@ -6828,7 +6987,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const said: unknown[] = Array.isArray(body.receipts) ? body.receipts : []
       const ids: string[] = (Array.isArray(body.ids) ? (body.ids as unknown[]) : []).filter((x, i): x is string => {
         const h = typeof x === 'string' ? held.get(x) : undefined
-        if (h?.served !== true) return false
+        // One given to a run that is giving way, or to its window before that was known, goes back with the rest: the run is ended before it can act on it
+        if (h?.served !== true || isYielding(follow(h.key))) return false
         return typeof said[i] === 'string' ? said[i] === h.taking?.receipt : h.plain === true
       })
       // An add-on that knows says whether the click started a turn or joined one that was
@@ -6837,7 +6997,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // One report is one turn, however many clicks it carried: counted as one waking
       if (woke && ids.length) record('agent.woken', { result: 'resumed', agent: agentOf(held.get(ids[0]!)!.click.session?.harness), why: 'none' })
       for (const clickId of ids) {
-        const { click, key } = held.get(clickId)!
+        const { click, key, toldCut } = held.get(clickId)!
+        if (toldCut && cutOff.delete(follow(key))) keepCutOff()
+        for (const its of runBegan.keys()) if (follow(its) === follow(key)) tookMore.add(its)
         counting.set(clickId, { at: click.at, harness: click.session?.harness, path: woke ? 'woke' : 'heard' })
         if (counting.size > 2000) counting.delete(counting.keys().next().value!)
         held.delete(clickId)
@@ -7810,6 +7972,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     for (const [k, t] of turnsSaid) if (now - t.at > 3_600_000) turnsSaid.delete(k)
     for (const k of refusing.keys()) if (now - (sessions.get(k)?.seen ?? 0) > KNOWN_MS) refusing.delete(k)
     for (const [k, t] of taking) if (now - t.at > KNOWN_MS) taking.delete(k)
+    for (const [k, copies] of spokeFor) {
+      for (const [copy, said] of copies) if (performance.now() - said.at > 3_600_000) copies.delete(copy)
+      if (!copies.size) spokeFor.delete(k)
+    }
     for (const [k, w] of waiters) if (now - (w.endedAt ?? w.seen) > Math.max(60_000, WAIT_AGAIN_MS)) waiters.delete(k)
     // Another connector has the lock, which it could only take by finding no sign that this one lived: this one stops
     if (!holdsLock()) {

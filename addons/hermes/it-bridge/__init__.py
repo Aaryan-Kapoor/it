@@ -288,6 +288,21 @@ class _Talk:
         self.seen = 0.0
         self.looked_up = None  # the last other id the terminal showed, which Hermes's record was asked about
         self.carried = None  # the last id its commands were seen to carry that was not its own
+        self.entered()
+
+    def entered(self):
+        """This Hermes has come to the conversation now, by a clock that only goes forward and by the clock of the day.
+
+        The connector goes by it to tell a Hermes that had the conversation open all along from one
+        that came to it while a run of It's own went on there.
+        """
+        self.since = (time.monotonic(), time.time())
+        self.away = False
+
+    def there(self):
+        """How long this Hermes has had the conversation, and the run of It's own that it is, where It started it."""
+        on, at = self.since
+        return {"ms": round((time.monotonic() - on) * 1000), "at": round(at * 1000), "run": os.environ.get("IT_RUN") or ""}
 
     def became(self, session):
         """The same conversation goes on under another id. Its pages follow it, once the connector has been told.
@@ -568,6 +583,7 @@ class _Bridge:
         talk.opens += 1
         talk.refused = 0
         talk.wait_until = 0.0
+        talk.entered()
 
     def conversation_closed(self, session_id="", **_):
         """Hermes has put a conversation away, which it names by the transcript the conversation is in now.
@@ -640,6 +656,8 @@ class _Bridge:
 
     def _heard(self, talk):
         """A hook has just spoken for this conversation, which is asked about from now on. Called with the lock held."""
+        if talk.closed:
+            talk.entered()
         talk.closed = False
         talk.seen = time.monotonic()
         if len(self._talks) > MOST_TALKS:
@@ -840,8 +858,13 @@ class _Bridge:
         # the connector that it is listening, and the connector then sets its clicks aside
         # for this add-on, where nothing else (`it wait`, the site) can have them.
         self._catch_up(talk)
-        if talk.closed or time.monotonic() < talk.wait_until or not self._reachable(talk):
+        if talk.closed or time.monotonic() < talk.wait_until:
             return
+        if not self._reachable(talk):
+            talk.away = True  # the terminal shows another conversation, and may come back to this one
+            return
+        if talk.away:
+            talk.entered()
         while True:
             with self._lock:
                 session = talk.id
@@ -855,7 +878,7 @@ class _Bridge:
                 if talk.was[:1] == [old]:
                     talk.was.pop(0)
 
-        answer = self._ask("/clicks?harness=%s&session=%s&receipts=1" % (HARNESS, quote(session, safe="")))
+        answer = self._ask("/clicks?harness=%s&session=%s&receipts=1" % (HARNESS, quote(session, safe="")), {"there": talk.there()})
         offered = answer.get("clicks") if isinstance(answer, dict) else None
         if not isinstance(offered, list):
             return

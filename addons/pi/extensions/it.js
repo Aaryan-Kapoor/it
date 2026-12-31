@@ -173,6 +173,12 @@ export default function (pi) {
   let checking = false // a check is under way, so the next one waits its turn
   let running = false // the agent is working
   let session = null // this conversation's id
+  // When this window came to the conversation it is in, by a clock that only goes forward and by the
+  // clock of the day, and the run of It's own that this Pi is, where It started it. The connector
+  // goes by them to tell a window that had the conversation open all along from one that came to it
+  // while a run of It's own went on there.
+  let entered = null
+  const there = () => (entered ? { ms: Math.round(performance.now() - entered.on), at: entered.at, run: process.env.IT_RUN ?? '' } : undefined)
   let file = null // the file Pi keeps this conversation in, which is how the same conversation is known under a new id
   let sent = [] // clicks given to Pi, which has not yet shown them in the conversation
   let quiet = 0 // how many checks in a row Pi has been idle with those still not shown
@@ -208,7 +214,7 @@ export default function (pi) {
     missing: [...(typeof pi.sendUserMessage === 'function' ? [] : ['submit']), ...(typeof ctx?.sessionManager?.getSessionId === 'function' ? [] : ['session'])],
   })
   async function ask(route, body) {
-    if (route === '/session' || route.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
+    if (route === '/session' || route.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon(), there: there() }
 
     const c = find()
     if (!c) return null
@@ -392,6 +398,7 @@ export default function (pi) {
     stop()
     ctx = context
     running = false
+    entered = { on: performance.now(), at: Date.now() }
     // Whatever conversation was in this window before (/new, /resume and /fork each put another
     // one in its place) still exists and can be opened again. Its pages stay its own: the
     // connector is not told that it became this one, and a click on one of its pages waits

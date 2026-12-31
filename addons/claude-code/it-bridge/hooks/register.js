@@ -66,6 +66,14 @@ let talks = 0 // how many times another conversation has taken this one's place:
 let starting = false // a click was submitted as a prompt and taken, and the turn it starts has not begun yet
 let startingAt = 0 // when that prompt was taken
 let session = null // this conversation's id, which /clear changes
+// When this window came to the conversation it is in, by a clock that only goes forward and by the
+// clock of the day. The connector goes by it to tell a window that had the conversation open all
+// along from one that came to it while a run of It's own went on there. /clear changes nothing of
+// it, and /resume does. It is counted from when it was first seen here, and so never too early.
+let entered = null
+// The run of It's own that this Claude Code is, where It started it: empty in a window
+let itsRun = null
+const there = () => (entered && itsRun !== null ? { ms: Math.round(performance.now() - entered.on), at: entered.at, run: itsRun } : undefined)
 const pending = [] // clicks taken from the connector, not yet handed to Claude
 const given = new Set() // clicks Claude already has, which must never be handed over a second time
 // The receipt each click was last offered with: the connector takes a click anew each time it
@@ -187,7 +195,7 @@ async function proxied($) {
 
 const ask = ($, path, body) => within($, 3000, asking($, path, body))
 async function asking($, path, body) {
-  if (path === '/session' || path.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
+  if (path === '/session' || path.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon(), there: there() }
   const c = await find($)
   if (!c) return null
   try {
@@ -437,6 +445,8 @@ async function checkOnce($) {
     if (!carriedOn) {
       pending.length = 0
       if (session !== null) talks += 1
+      if (itsRun === null) itsRun = (await $.env.get('IT_RUN')) || ''
+      entered = { on: performance.now(), at: Date.now() }
     }
     session = id
   }

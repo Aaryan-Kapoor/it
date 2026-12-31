@@ -218,6 +218,7 @@ class Connector:
         self.paths = []  # every path clicks were asked for by
         self.seals_with = None  # set to another token, it stands for some other program that took the port
         self.padding = 0  # above zero, each click offered is padded by this many characters, past what any real answer holds
+        self.there = []  # what each asking for clicks said of the add-on's being in the conversation
         self.asking = None  # set to a function, it is called with the conversation each time clicks are asked for, before the answer is given
         outer = self
 
@@ -275,6 +276,7 @@ class Connector:
                     query = parse_qs(url.query)
                     harness, session = query.get("harness", [""])[0], query.get("session", [""])[0]
                     outer.paths.append(self.path)
+                    outer.there.append((session, body.get("there")))
                     outer.log.append(("clicks", harness, session))
                     if outer.asking:
                         outer.asking(session)
@@ -869,6 +871,31 @@ class InTheTerminal(Case):
         self.assertTrue(until(lambda: len(self.connector.acks()) == 2))
         self.assertEqual(hermes.messages[1], ("[It] for A [action k1]", "user", None))
         self.assertEqual([e for e in self.connector.log if e[0] == "session"], [])
+
+    def test_how_long_it_has_the_conversation_open_is_said_and_begins_anew_as_the_person_comes_back_to_it(self):
+        def last(session):
+            return [there for asked, there in self.connector.there if asked == session][-1]
+
+        hermes = self.terminal()
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: len(self.connector.there) > 2))
+        first, before = self.connector.there[0][1], last(A)
+        self.assertEqual(before["run"], "")
+        self.assertEqual(before["at"], first["at"])
+        self.assertGreater(before["ms"], first["ms"])
+        self.assertLess(abs(before["at"] + before["ms"] - time.time() * 1000), 2000)
+        # Compressed, it is the same conversation going on
+        compressed[A] = "20261002_120000_cd56ef"
+        hermes.compress(A, "20261002_120000_cd56ef")
+        self.assertTrue(until(lambda: any(asked != A for asked, _ in self.connector.there)))
+        self.assertEqual(self.connector.there[-1][1]["at"], first["at"])
+        # To another conversation and back, with no turn and no hook of either
+        hermes.resume(B)
+        time.sleep(0.3)
+        asked = len(self.connector.there)
+        hermes.resume("20261002_120000_cd56ef")
+        self.assertTrue(until(lambda: len(self.connector.there) > asked))
+        self.assertGreater(self.connector.there[-1][1]["at"], first["at"])
 
     def test_a_conversation_hermes_put_away_is_not_taken_up_again_under_another_id(self):
         hermes = self.terminal()

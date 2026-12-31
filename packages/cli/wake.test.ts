@@ -1978,6 +1978,27 @@ describe.skipIf(process.platform === 'win32')('ending a run that was noted befor
     }
   }
 
+  test('ends by force what does not end when it is asked to, after five seconds, or as soon as it is told to', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-endtree-'))
+    try {
+      const took = async (n: number, force?: number) => {
+        const ready = path.join(folder, `ready-${n}`)
+        const run = spawn('sh', ['-c', `trap '' TERM; echo > "${ready}"; while :; do sleep 0.05; done`], { detached: true, stdio: 'ignore' })
+        run.unref()
+        await until(() => existsSync(ready))
+        const began = performance.now()
+        expect(await endTree(run.pid!, identity([run.pid!]).get(run.pid!)!, undefined, force)).toBe('ended')
+        return performance.now() - began
+      }
+      const [usual, soon] = await Promise.all([took(1), took(2, 1000)])
+      expect(usual).toBeGreaterThan(4900)
+      expect(soon).toBeGreaterThan(900)
+      expect(soon).toBeLessThan(3500)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   test('says what became of it: ended where it and what it started were there, gone where nothing of it is, and gone too where another process has its number, which is left alone', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-endtree-'))
     try {

@@ -221,8 +221,13 @@ function bridge(app) {
    * none at all, one that took too long or was too long, or one over a port that was not sealed
    * with the token.
    */
-  async function ask(pathname, body) {
-    if (pathname === '/session' || pathname.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
+  async function ask(pathname, body, s) {
+    // How long this OpenCode has had the conversation, by a clock that only goes forward and by the
+    // clock of the day, and the run of It's own that it is, where It started it. The connector goes
+    // by them to tell an OpenCode that had it open all along from one that came to it while a run
+    // of It's own went on there.
+    const there = s && { ms: Math.round(performance.now() - s.entered.on), at: s.entered.at, run: process.env.IT_RUN ?? '' }
+    if (pathname === '/session' || pathname.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon(), there }
 
     const c = await find()
     if (!c) return null
@@ -257,7 +262,7 @@ function bridge(app) {
       sessions.set(id, known)
       return known
     }
-    const s = { id, into, sending: [], watched: new Map(), waiting: null, tries: 0, notBefore: 0 }
+    const s = { id, into, sending: [], watched: new Map(), waiting: null, tries: 0, notBefore: 0, entered: { on: performance.now(), at: Date.now() } }
     sessions.set(id, s)
     while (sessions.size > MOST) sessions.delete(sessions.keys().next().value)
     start()
@@ -404,7 +409,7 @@ function bridge(app) {
   }
 
   async function check(s) {
-    const got = await ask(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(s.id)}&receipts=1`)
+    const got = await ask(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(s.id)}&receipts=1`, undefined, s)
     // The conversation may have been dropped while the connector was answering
     if (!got || !Array.isArray(got.clicks) || sessions.get(s.id) !== s) return
     const clicks = got.clicks.filter((c) => c && typeof c.id === 'string' && c.id && typeof c.text === 'string' && c.text)
