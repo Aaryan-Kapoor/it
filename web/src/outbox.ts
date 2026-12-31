@@ -1166,7 +1166,25 @@ function onward(line: Line): void {
     line.move = r
   })
 }
-const isConnected = (convex: ConvexReactClient): boolean => convex.connectionState().isWebSocketConnected
+/**
+ * For how long the oldest thing asked over a connection may have no answer before the connection
+ * itself is taken for dead: a line can end without a word, and is said to be there until the client
+ * library has heard nothing for a minute. Whatever has no answer after that, on a connection that
+ * still stands, is stuck by itself.
+ */
+const SILENT_MS = 3000
+const SILENT_MOST_MS = 65_000
+let unanswered: { what: string | null; since: number } = { what: null, since: 0 }
+/** Whether It can be reached, as far as is known: there is a connection, and what is asked over it is answered. */
+function isReached(convex: ConvexReactClient): boolean {
+  const { isWebSocketConnected, connectionCount, timeOfOldestInflightRequest: asked } = convex.connectionState()
+  if (!isWebSocketConnected) return false
+  // Measured on this connection, since what had no answer on the one before is asked again on it
+  const what = asked ? `${connectionCount} ${asked.getTime()}` : null
+  if (what === null || what !== unanswered.what) unanswered = { what, since: Date.now() }
+  const ms = Date.now() - unanswered.since
+  return ms < SILENT_MS || ms > SILENT_MOST_MS
+}
 /** Takes a place at the end of a page's line, at once. */
 function joinLine(id: string, clientActionId: string): { line: Line; place: Place; leave: () => void } {
   let line = lines.get(id)
@@ -1217,11 +1235,11 @@ const movedAt = new Map<string, number>()
 const hasMoved = (id: string, at = Date.now()): void => void movedAt.set(id, at)
 /**
  * How long something has waited for what is before it, once it has waited since `since`: none at
- * all where something went meanwhile, and no time without a connection, nor any that a sleeping
- * tab did not see go by.
+ * all where something went meanwhile, and no time without a connection that answers, nor any that
+ * a sleeping tab did not see go by.
  */
 const waitedNow = (convex: ConvexReactClient, id: string, waited: number, since: number): number =>
-  (movedAt.get(id) ?? 0) >= since ? 0 : waited + (isConnected(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0)
+  (movedAt.get(id) ?? 0) >= since ? 0 : waited + (isReached(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0)
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
 function slowDown(id: string, line: Line, ms: number): void {
   if (line.over) return

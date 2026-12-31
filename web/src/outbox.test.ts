@@ -2188,6 +2188,92 @@ describe('what is done on one page reaches It in the order it was done', () => {
     }
   })
 
+  describe('on a connection that answers nothing', () => {
+    /** The connection as the client library tells of it: which one it is, and since when the oldest thing asked over it has had no answer, on this one or on those before. */
+    function asking() {
+      const got: string[] = []
+      const line = { answers: true, count: 1 }
+      const open = new Map<() => void, number>()
+      const mutation = vi.fn((fn: unknown, args: { envelope?: Sent }) => {
+        const deadline = getFunctionName(fn as never) === 'actions:replayGrant'
+        if (!deadline) got.push(args.envelope!.clientActionId)
+        const answer = deadline ? { until: Date.now() + 6 * 86400_000 } : { actionId: 'took' }
+        if (line.answers) return Promise.resolve(answer)
+        return new Promise((r) => open.set(() => r(answer), Date.now()))
+      })
+      const connectionState = () => ({
+        isWebSocketConnected: true,
+        connectionCount: line.count,
+        timeOfOldestInflightRequest: open.size ? new Date(Math.min(...open.values())) : null,
+      })
+      /** Another connection, over which what had no answer is asked again, and gets one or not. */
+      const again = (answers: boolean) => {
+        Object.assign(line, { answers, count: line.count + 1 })
+        if (!answers) return
+        for (const done of open.keys()) done()
+        open.clear()
+      }
+      return { client: { mutation, connectionState } as never, got, line, open, again }
+    }
+    const clock = async (run: () => Promise<void>) => {
+      vi.useFakeTimers()
+      outboxBelongsTo('alice', 'session-silent')
+      try {
+        await run()
+      } finally {
+        vi.useRealTimers()
+        outboxBelongsTo(null)
+      }
+    }
+
+    test('none overtakes the one before it, which waits for its deadline, however often the line dies without a word', () =>
+      clock(async () => {
+        const b = asking()
+        b.line.answers = false
+        void submit(b.client, 'alice', 'page2', envelope('click-other-1')).catch(() => {})
+        await vi.advanceTimersByTimeAsync(100)
+        void send(b.client, 'click-silent-1').catch(() => {})
+        await vi.advanceTimersByTimeAsync(100)
+        // The deadline asked for first still comes, and what is done from now on goes under it too
+        const [first] = b.open.keys()
+        first!()
+        b.open.delete(first!)
+        await vi.advanceTimersByTimeAsync(100)
+        void send(b.client, 'click-silent-2').catch(() => {})
+        await vi.advanceTimersByTimeAsync(40_000)
+        expect(b.got).toEqual(['click-other-1'])
+        for (let k = 0; k < 3; k++) {
+          b.again(false)
+          await vi.advanceTimersByTimeAsync(40_000)
+        }
+        expect(b.got).toEqual(['click-other-1'])
+        b.again(true)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(b.got).toEqual(['click-other-1', 'click-silent-1', 'click-silent-2'])
+      }))
+
+    test('what is stuck by itself is passed by as before while the line answers, and for all that one thing asked over it never gets an answer', () =>
+      clock(async () => {
+        const b = asking()
+        // Stuck, as on its file's upload, with nothing asked of It
+        void send(b.client, 'click-stuck-1', () => new Promise(() => {})).catch(() => {})
+        void send(b.client, 'click-behind-1').catch(() => {})
+        await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 1000)
+        expect(b.got).toEqual(['click-behind-1'])
+        // And one of many that hangs for good: whatever else is asked meanwhile is answered
+        b.open.set(() => {}, Date.now())
+        void send(b.client, 'click-stuck-2', () => new Promise(() => {})).catch(() => {})
+        void send(b.client, 'click-behind-2').catch(() => {})
+        await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 65_000)
+        expect(b.got).toEqual(['click-behind-1', 'click-behind-2'])
+        // That is known from then on, and costs no other its time
+        void send(b.client, 'click-stuck-3', () => new Promise(() => {})).catch(() => {})
+        void send(b.client, 'click-behind-3').catch(() => {})
+        await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 1000)
+        expect(b.got).toEqual(['click-behind-1', 'click-behind-2', 'click-behind-3'])
+      }))
+  })
+
   describe('once one of them is stuck for half a minute, the others go in the order they were made', () => {
     beforeEach(() => void vi.useFakeTimers())
     afterEach(() => {
