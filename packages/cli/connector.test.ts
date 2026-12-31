@@ -307,14 +307,16 @@ vi.mock('./src/service', async (original) => {
   return { ...real, restartWay: () => stand.restartWay ?? real.restartWay() }
 })
 vi.mock('./src/setup', async (original) => {
-  const { KNOWN, older } = await original<typeof import('./src/setup')>()
+  const { KNOWN, older, steadied } = await original<typeof import('./src/setup')>()
   return {
     KNOWN,
     older,
+    steadied,
     claudeFolders: () => stand.claudeFolders,
-    detectAll: async () => {
+    detectAll: async (_settled?: unknown, { brokenOff }: { brokenOff?: AbortSignal } = {}) => {
       stand.detecting++
-      await stand.detectHeld
+      if (stand.detectHeld)
+        await Promise.race([stand.detectHeld, new Promise<void>((resolve) => brokenOff?.addEventListener('abort', () => resolve(), { once: true }))])
       return stand.found
     },
     newerProgramSeen: () => false,
@@ -443,6 +445,7 @@ import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
+import { LOOKS_EVERY_MS } from './src/upgrade'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
 // Each part of this file runs the tests that are its own (test-parts.ts)
@@ -543,11 +546,26 @@ async function start(
   if (over === 'port') process.env.IT_CONNECTOR_PORT = '1'
   else delete process.env.IT_CONNECTOR_PORT
   const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
+  // The looks for a newer It are among the last things a connector sets going as it starts, all of them
+  // in one go. That it can be told to stop, or has told It of this machine, says nothing of that: it can be
+  // told to stop from before its first look at the agent apps, and an add-on's word has it report meanwhile
+  const setGoing = vi.spyOn(globalThis, 'setInterval')
   const running = runConnector((line) => said.push(line), apps.addonsHeardMs ?? 0)
   ran = running
-  // It is up once it answers, watches the backend, and can be told to stop
+  // It is up once it answers, watches the backend, and has set going what it does by itself
   const stopper = () => process.listeners('SIGTERM').find((l) => !had.SIGTERM.has(l)) as ((signal: string) => void) | undefined
-  await until(() => existsSync(infoFile()) && stand.watching.has('delivery:inboxPage') && stand.watching.has('machines:me') && stopper() !== undefined)
+  try {
+    await until(
+      () =>
+        existsSync(infoFile()) &&
+        stand.watching.has('delivery:inboxPage') &&
+        stand.watching.has('machines:me') &&
+        stopper() !== undefined &&
+        setGoing.mock.calls.some(([, every]) => every === LOOKS_EVERY_MS),
+    )
+  } finally {
+    setGoing.mockRestore()
+  }
   if (!apps.deferSettings) wants(apps.wanted ?? ['codex', 'pi'])
   stop = async () => {
     stopper()!('SIGTERM')
@@ -734,6 +752,35 @@ test('an update asked for on the site that is in place before the connector has 
   try {
     await running
     expect(process.exitCode).toBe(75)
+  } finally {
+    process.exitCode = undefined
+  }
+})
+
+test('asked to stop while it looks at the agent apps for the first time, it breaks the look off and stops, and nothing is done or told by what it had seen', async () => {
+  // An app whose command hangs
+  stand.detectHeld = new Promise(() => {})
+  stand.found = CONNECTED
+  home = mkdtempSync(path.join(os.tmpdir(), 'it-connector-'))
+  made.push(home)
+  process.env.IT_HOME = home
+  delete process.env.IT_CONNECTOR_PORT
+  const running = runConnector((line) => said.push(line))
+  try {
+    await until(() => stand.detecting === 1)
+    expect(existsSync(path.join(home, 'connector.json'))).toBe(true)
+    process.emit('SIGTERM')
+    // Were it to hear of what is wanted on its way out, it would begin to put add-ons in
+    await until(() => stand.watching.has('machines:me'))
+    stand.watching.get('machines:me')!({ wanted: ['codex'] })
+    await running
+    expect(said.filter((line) => /^stop/.test(line))).toEqual(['stopping (SIGTERM)', 'stopped'])
+    // It is told that this machine is going, and nothing of apps that were not looked at to the end
+    expect(stand.calls.filter((c) => c.name === 'machines:stopping')).toHaveLength(1)
+    expect(stand.calls.filter((c) => c.name === 'machines:report')).toHaveLength(0)
+    expect(stand.reconciled).toEqual([])
+    expect(existsSync(path.join(home, 'connector.json'))).toBe(false)
+    expect(process.exitCode).toBe(0)
   } finally {
     process.exitCode = undefined
   }
@@ -4859,6 +4906,39 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
         .slice(reports)
         .filter((addon) => addon !== 'connected'),
     ).toEqual([])
+  })
+
+  test('an app that has only just stopped answering goes on being said as it was, and its queue asked for, and it is said not to answer some minutes later', async () => {
+    const SILENT = [{ id: 'codex', addon: 'no_answer', detail: 'Codex did not answer.' }]
+    // The first look of a connector that starts on a busy computer: It last heard that Codex was connected
+    stand.answer = (name) =>
+      name === 'machines:me'
+        ? { harnesses: [{ id: 'codex', version: '1.0.0', addon: 'connected', runtime: { state: 'active', detail: 'It was heard from.' } }] }
+        : undefined
+    await start('socket', { wanted: ['codex'], found: SILENT })
+    const ofCodex = () =>
+      stand.calls
+        .filter((c) => c.name === 'machines:report')
+        .map((c) => (c.args.harnesses as { id: string; addon: string }[]).find((h) => h.id === 'codex')?.addon)
+    await until(() => ofCodex().length > 0)
+    expect(ofCodex()[0]).toBe('connected')
+    expect(stand.asking.get('delivery:inboxPage').queues).toContain('codex')
+    // The look after the add-ons are put in order comes in the same slow moment
+    const looks = stand.detecting
+    wants(['codex', 'pi'])
+    await until(() => stand.detecting > looks && stand.reconciled.length > 1)
+    await settled()
+    await pause(300)
+    expect([...new Set(ofCodex())]).toEqual(['connected'])
+    expect(stand.asking.get('delivery:inboxPage').queues).toContain('codex')
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 6 * 60_000)
+    try {
+      wants(['codex'])
+      await until(() => ofCodex().at(-1) === 'no_answer')
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   test('an add-on that asks from an app the person did not choose is answered and given nothing, and its conversation is not listened for', async () => {

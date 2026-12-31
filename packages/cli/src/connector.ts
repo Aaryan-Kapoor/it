@@ -96,7 +96,7 @@ import { claudeFolder, profileEnvironment, profileOf, readProfile } from './prof
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
 import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
-import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
+import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, steadied, turnBackOn } from './setup'
 import {
   CLAUDE_MODELS,
   claudeSessionFor,
@@ -6540,7 +6540,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       record('app.seen', {
         agent: agentOf(h.id),
         // A published field, whose words do not change here: an add-on the app has turned off is counted as it was before It told the two apart
-        addon: h.addon === 'disabled' ? 'not_connected' : h.addon,
+        // And one that did not answer as one that could not be looked at
+        addon: h.addon === 'disabled' ? 'not_connected' : h.addon === 'no_answer' ? 'error' : h.addon,
         version: /^\d{1,4}\.\d{1,4}\.\d{1,4}/.exec(h.version ?? '')?.[0] ?? 'unknown',
         wake: wakesOn(process.platform, true) && wakesNow.has(h.id),
       })
@@ -6916,6 +6917,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       )
     }
   }
+  /** The apps that do not answer, and since when. */
+  const missed = new Map<string, number>()
+  /** The machine looked at again, with an app that has only just stopped answering left as it was. */
+  const looked = async () => steadied(found, await detectAll([], { say }), missed)
   // Turning an add-on back on, as the person asked on the site: with the app's own command,
   // for an app the person connected here whose add-on this machine finds turned off, and with
   // nothing from the site but which app. What became of it goes back to the site in a sentence.
@@ -6971,7 +6976,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       say(answer.ok ? `${label}: It’s add-on was turned back on, as asked on the site` : `${label}: turn_on_failed: ${answer.code}`)
       // Looked at afresh, so that the site has the app as it is now before it is told this is over
       if (!closing) {
-        found = await detectAll()
+        found = await looked()
         watch()
         sayOff()
         await report()
@@ -6985,11 +6990,41 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // wanted changes, when an add-on that was found waiting for the person's yes speaks, and
   // every half hour: each look runs every harness's own command. The report in between says
   // the connector is alive, with what was found last time.
+  //
+  // A stop is heard from here on, and breaks off that first look: an app whose command hangs is
+  // given many seconds, which whoever asked this connector to stop would wait for. What was seen
+  // by then is nothing to go by, so nothing is done or told by it, and the connector goes on
+  // only to where it ends as it always does.
+  const stop = new AbortController()
+  // Whether this connector was asked to stop, which leaves its machine with none. One that
+  // stops because another took over, or because its machine was revoked, leaves no such thing.
+  let asked = false
+  for (const sig of ['SIGINT', 'SIGTERM'] as const)
+    process.once(sig, () => {
+      if (!asked) say(`stopping (${sig})`)
+      asked = true
+      stop.abort()
+      stopWith(0)
+    })
   const looking0 = performance.now()
-  found = await detectAll()
-  tookSaid(say, 'connector_first_look', looking0)
-  countApps()
-  watch()
+  let first = await detectAll([], { brokenOff: stop.signal, say })
+  // One that did not answer just now, as on a computer that is busy starting, is said to stand as It last heard of it
+  if (!stop.signal.aborted && first.some((h) => h.addon === 'no_answer')) {
+    const heard = (await call<{ harnesses?: HarnessStatus[] } | null>('query', api.machines.me).catch(() => null))?.harnesses ?? []
+    first = steadied(
+      heard.map(({ runtime: _, ...h }) => h),
+      first,
+      missed,
+    )
+  }
+  const brokenOff = stop.signal.aborted
+  if (brokenOff) closing = true
+  else {
+    found = first
+    tookSaid(say, 'connector_first_look', looking0)
+    countApps()
+    watch()
+  }
   let lookedAt = Date.now()
   let looking = false
   const report = async (look = false) => {
@@ -7005,7 +7040,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         // Not once this machine has left: what `it logout` took out stays out
         if (!look && wantedNow && enrolledHere()) await reconcile(() => wantedNow ?? [], say, true).catch((err) => say(`add-ons: ${why(err)}`))
         makeWay()
-        found = await detectAll()
+        found = await looked()
         watch()
         sayOff()
       } finally {
@@ -7080,6 +7115,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       upgrade?: { state: string; version?: string } | null
       turnOn?: { harness: string; state: string; at?: number }[]
     }) => {
+      if (brokenOff) return
       if (me.upgrade?.state === 'asked') void upgradeAsked(me.upgrade.version)
       for (const t of me.turnOn ?? []) {
         if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) continue
@@ -7210,14 +7246,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   // Asked once before anything is handed out, and then every minute
   let step = performance.now()
-  await fitsNow()
+  if (!brokenOff) await fitsNow()
   tookSaid(say, 'connector_fits', step)
   // The first report is not waited for: a backend that is slow to answer it held up every pass
   // that follows, the handing over of clicks among them, for as long as an asking of it may take
   step = performance.now()
-  void report().finally(() => tookSaid(say, 'connector_first_report', step))
+  if (!brokenOff) void report().finally(() => tookSaid(say, 'connector_first_report', step))
   // What the connector before this one handed over and never ran is ended now, one way or the other
-  void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
+  if (!brokenOff) void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
   const tick = setInterval(() => {
     void finishRuns()
     void sendStartEnds()
@@ -7299,20 +7335,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
   }, 60_000)
 
-  // Whether this connector was asked to stop, which leaves its machine with none. One that
-  // stops because another took over, or because its machine was revoked, leaves no such thing.
-  let asked = false
   const code = await new Promise<number>((resolve) => {
     stopping = resolve
     // It may have been found out before this point was reached, and a stop may have been asked for
     if (notOurs) resolve(0)
     if (stopAsked !== undefined) resolve(stopAsked)
-    for (const sig of ['SIGINT', 'SIGTERM'] as const)
-      process.once(sig, () => {
-        say(`stopping (${sig})`)
-        asked = true
-        resolve(0)
-      })
   })
   clearInterval(tick)
   clearInterval(looksOpen)
