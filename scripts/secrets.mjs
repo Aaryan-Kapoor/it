@@ -68,7 +68,7 @@ const NEVER_COMMITTED = /(^|\/)(\.env(\..*)?|service\.json|push\.json|machine\.j
 const VALUE = '[A-Za-z0-9+/=_.:|~-]{16,}'
 const QUOTED_VALUE = '[^\\s"\'\\x60]{16,}'
 const SECRET_NAME = '(?:secret|token|password|passwd|credential)s?(?:[_-]?key)?|(?:private|deploy|api|access|signing)[_-]?key'
-const NAMED = [
+export const NAMED = [
   // A settings file, in capitals: SERVICE_TOKEN=..., export SIGNING_SECRET_KEY="..."
   /^\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PRIVATE_KEY|DEPLOY_KEY)[A-Z0-9_]*\s*=\s*['"]?([A-Za-z0-9+/=_.:|-]{16,})/,
   // A settings file in any case, with = or a colon and no quotes: password=..., client_secret: ...
@@ -102,6 +102,60 @@ const SHAPES = [
   ...NAMED.map((shape) => ({ what: NAMED_AS_A_SECRET, shape: everywhere(shape), named: true })),
 ]
 
+// To look for every shape on every line of every version of every file takes minutes, and hardly
+// a line holds any of them. So a text is first gone through once for the signs of them all, and
+// only a line with a sign on it is looked at for the shapes. A sign is a piece no match of its
+// shape is without, and may be on any number of lines that hold no credential. Three rules keep
+// a sign from being missing where its shape is there:
+// - Capitals and small letters are the same to it.
+// - It says nothing of what stands before or after it: no `\b`, `^`, `$` or look to either side.
+// - It is also looked for in bytes read one to a letter (see `credentialsInBytes`), where a
+//   letter that is not plain is two or more. So GAP, which stands for `\s*`, is anything but a
+//   plain mark or letter, and what a value may hold is told by what it may not.
+// e2e/secrets.test.mjs makes lines out of the shapes themselves and holds the two to each other.
+const GAP = '[^!-~]*'
+const A_NAME = '(?:secret|token|passw(?:or)?d|credential|key)'
+const SOME_VALUE = '[^"\'\\x60\\t-\\r ]{16}'
+const SIGNS = {
+  'a signed token': /eyJ[a-z0-9_-]{8}/,
+  'a key marked test or live': /k_(?:test|live)_/,
+  'a webhook secret': /whsec_/,
+  'a private key': new RegExp(`PRIVATE KEY-----|"d"${GAP}:`),
+  'a bearer credential': /bearer[^!-~]/,
+  'a key written as a name, a bar and a secret': /[0-9a-f]\|[a-z0-9+/=]{16}/,
+  'a GitHub token': /gh[pousr]_[a-z0-9]{20}|github_pat_/,
+  'a code that pairs a browser, in an address': /\/pair#/,
+  'a code that joins a machine, in its command': /--code[= ]/,
+  'a browser’s session, in its cookie': /it_session_/,
+  'a showing’s address': /\/s\/[a-z0-9_-]{43}/,
+  'the door’s key': /x-it-door|IT_DOOR_KEY/,
+  'a connector’s token, in its header': /x-it-token/,
+  // The end of each name in SECRET_NAME, with what may follow it there or in a name in capitals.
+  // That goes no further than the next such name, which has a sign of its own: a long run of
+  // names would otherwise be gone through again from each of them
+  [NAMED_AS_A_SECRET]: new RegExp(`${A_NAME}(?:(?!${A_NAME})[a-z0-9_])*["']?${GAP}[:=]${GAP}["'\\x60]?${SOME_VALUE}`),
+}
+// A shape that was given no sign has the empty one, which is on every line
+const SIGN = new RegExp([...new Set(SHAPES.map(({ what }) => SIGNS[what]?.source ?? ''))].join('|'), 'gi')
+
+/** Each line of a text with a sign on it: its number, and where in the text it begins and ends. */
+function* signedLines(text) {
+  for (let from = 0, line = 1; from <= text.length; line++) {
+    SIGN.lastIndex = from
+    const sign = SIGN.exec(text)
+    if (!sign) return
+    let to = text.indexOf('\n', from)
+    for (; to >= 0 && to < sign.index; to = text.indexOf('\n', from)) {
+      from = to + 1
+      line++
+    }
+    if (to < 0) to = text.length
+    yield { line, from, to }
+    // The next is looked for from the start of the next line, also where this sign ran on into it
+    from = to + 1
+  }
+}
+
 /**
  * How a file keeps its text, told from the bytes it begins with and from where its empty bytes
  * stand. Text kept at two bytes to the letter begins with a mark that says which of the two
@@ -119,17 +173,21 @@ export function encodingOf(start, even, odd) {
   return null
 }
 
+/** The same, told from all of a file's bytes. */
+function encodingIn(bytes) {
+  let even = 0
+  let odd = 0
+  for (let at = bytes.indexOf(0); at >= 0; at = bytes.indexOf(0, at + 1)) at % 2 ? odd++ : even++
+  return encodingOf(bytes, even, odd)
+}
+
 /**
  * The texts a file's bytes may be, each to be read: the bytes as plain text, and, where they
  * are text kept at two bytes to the letter, that text as well. A file is read both ways because
  * one program may have written into what another began, each in its own way.
  */
-export function readingsOf(bytes) {
+export function readingsOf(bytes, encoding = encodingIn(bytes)) {
   const plain = bytes.toString('utf8')
-  let even = 0
-  let odd = 0
-  for (let at = bytes.indexOf(0); at >= 0; at = bytes.indexOf(0, at + 1)) at % 2 ? odd++ : even++
-  const encoding = encodingOf(bytes, even, odd)
   if (!encoding || encoding === 'utf8') return [plain]
   const pairs = Buffer.from(bytes.subarray(0, bytes.length - (bytes.length % 2)))
   return [plain, (encoding === 'utf16be' ? pairs.swap16() : pairs).toString('utf16le')]
@@ -167,10 +225,26 @@ export function credentialsIn(text, name = '') {
   const readings = text.includes('\0') ? [text, text.replaceAll('\0', '')] : [text]
   const found = new Map()
   for (const reading of readings)
-    reading.split('\n').forEach((line, i) => {
-      for (const { what } of onLine(line, program)) found.set(`${i + 1} ${what}`, { line: i + 1, what })
-    })
+    for (const { line, from, to } of signedLines(reading))
+      for (const { what } of onLine(reading.slice(from, to), program)) found.set(`${line} ${what}`, { line, what })
   return [...found.values()].sort((a, b) => a.line - b.line)
+}
+
+/**
+ * What `credentialsIn` finds in any of the texts a file's bytes may be. The signs are looked for
+ * with each byte read as a letter of its own, which is much faster than to make out the letters
+ * of all of it. In plain text, which nearly every file is, a line begins and ends at the same
+ * bytes either way, so only the lines with a sign on them are made out.
+ */
+export function credentialsInBytes(bytes, name = '') {
+  const encoding = encodingIn(bytes)
+  const letters = bytes.toString('latin1')
+  if (encoding === 'utf8')
+    return [...signedLines(letters)].flatMap(({ line, from, to }) => credentialsIn(bytes.toString('utf8', from, to), name).map(({ what }) => ({ line, what })))
+  // A picture, or another file that is no text of either kind, with no sign in it as it is, nor
+  // with its empty bytes taken out, as `credentialsIn` would read it again
+  if (!encoding && letters.search(SIGN) < 0 && letters.replaceAll('\0', '').search(SIGN) < 0) return []
+  return readingsOf(bytes, encoding).flatMap((text) => credentialsIn(text, name))
 }
 
 /**
@@ -254,8 +328,9 @@ export function scan({ root = thisRepository, history = false, limit = 64 * MIB 
   // A name is printed cleaned of anything shaped like a credential: a file can be named for one
   const tooLarge = (name, as = '') =>
     unread.push(`  ${cleanName(name)}${as}  could not be read: it is larger than ${limit >= MIB ? `${Math.floor(limit / MIB)} MiB` : `${limit} bytes`}`)
-  const look = (bytes, name, as = '') => {
-    for (const text of readingsOf(bytes)) for (const { line, what } of credentialsIn(text, name)) found.add(`  ${cleanName(name)}:${line}  ${as}holds ${what}`)
+  const lookedAt = (bytes, name, as = '') => credentialsInBytes(bytes, name).map(({ line, what }) => `  ${cleanName(name)}:${line}  ${as}holds ${what}`)
+  const look = (...file) => {
+    for (const said of lookedAt(...file)) found.add(said)
   }
   // A file's name is read as its contents are
   const lookAtName = (name, as = '') => {
@@ -317,7 +392,13 @@ export function scan({ root = thisRepository, history = false, limit = 64 * MIB 
       const files = sized(objects).filter((o) => o.kind === 'blob')
       const once = (file) => `(as it once was, git object ${file.id.slice(0, 7)}) `
       for (const file of files.filter((f) => f.size > limit && !read.has(f.id))) tooLarge(file.name, ` ${once(file).trim()}`)
-      for (const [file, bytes] of bytesOf(files.filter((f) => f.size <= limit && !read.has(f.id)))) look(bytes, file.name, once(file))
+      // Git keeps a file as what differs from another version of it, and so is asked for all
+      // versions of one file together. What they hold is said in the order they were found in.
+      const older = files.filter((f) => f.size <= limit && !read.has(f.id))
+      const held = new Map()
+      for (const [file, bytes] of bytesOf(older.toSorted((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))))
+        held.set(file, lookedAt(bytes, file.name, once(file)))
+      for (const file of older) for (const said of held.get(file)) found.add(said)
       // Every name a file has ever been committed under
       const now = new Set(index.map((f) => f.name))
       const names = new Set(git(['log', '--format=', '--name-only', '--no-renames', '-z', 'HEAD']).toString().split('\0').filter(Boolean))
