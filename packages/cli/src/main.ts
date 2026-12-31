@@ -1909,12 +1909,14 @@ async function uninstall(a: Args) {
           // 1. The add-ons, each from where this folder put it. One that could not be taken out is
           // taken out by running this again, which needs the note It keeps of where it put the add-on,
           // and the program: so those are kept, and said, with how it is run once its PATH is gone
+          const still = new Set<Harness>()
           for (const id of HARNESSES) {
             if (!installationFile(real, `addons/${id}.json`)) continue
             const gone = await disconnect(id, say, { keepLocalFiles: true }).catch(() => false)
             if (gone) say(`${KNOWN[id].label}: It’s add-on is out.`)
             else {
               kept = true
+              still.add(id)
               left.push(
                 `${KNOWN[id].label} still has It’s add-on, which could not be taken out. What It noted of where it put the add-on is kept in ${path.join(folder, 'addons')}, with the program: once ${KNOWN[id].label} can be run from here, run \`${program} uninstall\`${process.env.IT_HOME ? `, with IT_HOME set to ${folder} as it is now` : ''}, which takes the add-on out and removes It’s folders and recognised top-level files. Inspect any remaining files before deleting them yourself.`,
               )
@@ -1938,7 +1940,7 @@ async function uninstall(a: Args) {
               )
           }
           // 4. What It's add-ons left in the apps' own folders that the apps do not clear away themselves
-          crumbs(folder, say)
+          crumbs(folder, still, say)
           // The file of rules It wrote for Codex went with the add-on. A rule the person wrote, or a
           // file of It's they changed, is theirs, and is not taken out. It is said to be there, since
           // it lets whatever is named `it` out of Codex's sandbox from now on.
@@ -2120,8 +2122,13 @@ async function unlisted(bin: string, say: (line: string) => void): Promise<{ cha
  * do not clear away: Codex's note that the person trusted the add-on's hooks, and the copies of
  * the add-on that Codex and Claude Code keep. Each is taken out only where it is plainly It's,
  * and a settings file that cannot be changed is left for the person to check.
+ *
+ * An app that did not let go of the add-on (`still`) goes on loading it from the copy it keeps,
+ * and in Claude Code that copy is what says whose the add-on is: without it no later uninstall
+ * could tell that it may take the add-on out, and none would finish. So what such an app keeps
+ * is left as it is until the add-on is out.
  */
-function crumbs(folder: string, say: (line: string) => void): void {
+function crumbs(folder: string, still: ReadonlySet<Harness>, say: (line: string) => void): void {
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')
   // What is in the apps' folders is shared by every It folder on the machine. A copy of the
   // add-on says which It folder it was installed from: where one that an app keeps says another
@@ -2156,11 +2163,11 @@ function crumbs(folder: string, say: (line: string) => void): void {
     return false
   }
   const claudeKept = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'plugins', 'cache', 'it')
-  if (!anothers(claudeKept))
+  if (!still.has('claude-code') && !anothers(claudeKept))
     try {
       rmSync(claudeKept, { recursive: true, force: true })
     } catch {}
-  if (anothers(path.join(codexHome, 'plugins', 'cache', 'it'))) return
+  if (still.has('codex') || anothers(path.join(codexHome, 'plugins', 'cache', 'it'))) return
   try {
     // Codex saves this file itself, when the person trusts a project or a plugin's hooks, and
     // may do so while this is at work. Only an unfinished change keeps its original for recovery.
