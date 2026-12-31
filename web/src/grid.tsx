@@ -249,10 +249,17 @@ export function usePlaces(
     const place = new Map(was.laid.map((c, i) => [c?.key, i]))
     const el = grid.current
     if (!el || !laid.some((c, i) => c && place.has(c.key) && place.get(c.key) !== i)) return
-    el.dataset.moved = ''
     settling.current()
-    settling.current = onceDrawnFor(CALL_STILL_MS, () => delete el.dataset.moved)
+    el.dataset.moved = ''
+    const settled = () => delete el.dataset.moved
+    const stop = onceDrawnFor(CALL_STILL_MS, settled)
+    settling.current = () => {
+      stop()
+      settled()
+    }
   }, [grid, laid, hole, drawnFor])
+  // What is out of sight, or gone, settles no more
+  useLayoutEffect(() => () => settling.current(), [])
   return { laid, keepPlace }
 }
 
