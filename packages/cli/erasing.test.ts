@@ -63,7 +63,7 @@ vi.mock('./src/connector', async (original) => ({
     await new Promise<void>((resolve) => {
       stand.connectorStops = resolve
     })
-    for (const name of ['heard.json', 'cut-off.json', 't3-threads.json', 't3-asked.json'])
+    for (const name of ['heard.json', 'cut-off.json', 't3-threads.json', 't3-asked.json', 't3-unanswered.json'])
       writeFileSync(path.join(process.env.IT_HOME!, name), JSON.stringify({ 'pi:a-conversation': 1 }))
     stand.wrote = true
     if (stand.rejectConnector) throw Object.assign(new Error('connector failed'), { code: 'EIO' })
@@ -144,6 +144,7 @@ describe.skipIf(process.platform === 'win32')('a person who erases everything wh
     stand.connectorStops()
     expect(await until(() => stand.wrote)).toBe(true)
     expect(await until(() => !existsSync(heard!) && !existsSync(cutOff!) && !existsSync(threads!) && !existsSync(asked!), 5000)).toBe(true)
+    expect(await until(() => !existsSync(path.join(folder, 't3-unanswered.json')), 5000)).toBe(true)
     writeFileSync(stopFile(folder), '')
     expect(await until(() => ended)).toBe(true)
     await serving

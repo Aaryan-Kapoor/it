@@ -69,7 +69,8 @@ export const asking =
       const answered = await send(where, {
         method,
         path,
-        headers: { ...proof, 'content-type': 'application/json' },
+        // With when it was asked, since a connector that is busy hears it late (`/route`)
+        headers: { ...proof, 'content-type': 'application/json', 'x-it-at': String(Date.now()) },
         body,
         // The whole exchange has this long, however slowly an answer trickles in, and an answer may
         // be only so large: over a port, whatever is answering may not be the connector at all

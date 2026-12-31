@@ -2,6 +2,7 @@
 // which threads are looked into first for a conversation, and which thread is the conversation's.
 // The asking and the sending themselves need a T3 Code that is running, and are tried against one.
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -17,14 +18,19 @@ import {
   likeliest,
   nearby,
   refusalsAfter,
+  refusedBefore,
   refusedFor,
   sendEnded,
   sendIds,
   type T3,
+  T3_ENDED,
+  T3_NOT_YET,
   type T3Search,
   t3Command,
   t3Counted,
+  t3HasMessage,
   t3Held,
+  t3LetsIn,
   t3NearRead,
   t3Refusal,
   t3Running,
@@ -32,9 +38,11 @@ import {
   t3RunsNow,
   t3Said,
   t3Search,
+  t3Send,
   t3Server,
   t3Tells,
   t3ThreadOf,
+  t3TookSince,
   t3TurnRunning,
   timesRefused,
   turnRunningIn,
@@ -718,6 +726,14 @@ describe('the ids a message is put to a thread under', () => {
     ])
       expect(other.commandId).not.toBe(first.commandId)
   })
+  test('go on from the number a message had before this program began', () => {
+    const what = `line click-${Math.random()}`
+    refusedBefore(what, 2)
+    expect(timesRefused(what)).toBe(2)
+    sendEnded(what, 'refused')
+    refusedBefore(what, 1)
+    expect(timesRefused(what)).toBe(3)
+  })
   test('change once T3 Code has refused the message, and not where its answer was never heard', () => {
     const what = `line click-${Math.random()}`
     expect(timesRefused(what)).toBe(0)
@@ -1178,6 +1194,35 @@ describe.skipIf(process.platform === 'win32')('the thread that runs a conversati
     }
     // A server that is not there
     expect(await t3RunsNow({ origin: 'http://127.0.0.1:1', home: scratch, command: [unread.program] }, of)).toEqual({ status: 'unknown' })
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('whether a message stands in its thread', () => {
+  test('is told by the id it was sent under, and is not known where T3 Code shows only the latest of the thread, or cannot say', async () => {
+    const folder = mkdtempSync(path.join(scratch, 'stands-'))
+    const program = path.join(folder, 't3')
+    writeFileSync(program, '#!/bin/sh\necho \'{"token":"a-session"}\'\n')
+    chmodSync(program, 0o755)
+    let answer: unknown = {}
+    let status = 200
+    const answers = http.createServer((_req, res) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer)))
+    await new Promise<void>((r) => answers.listen(0, '127.0.0.1', r))
+    const t3 = { origin: `http://127.0.0.1:${(answers.address() as AddressInfo).port}`, home: folder, command: [program] }
+    const has = (refused = 0) => t3HasMessage(t3, 'thread-a', 'line click-1', refused)
+    try {
+      const sent = { id: sendIds('thread-a', 'line click-1', 0).messageId }
+      answer = { projection: { messages: [{ id: 'another' }, null, sent] }, hasMoreHistory: true }
+      expect(await has()).toBe(true)
+      expect(await has(1)).toBeUndefined()
+      answer = { projection: { messages: [sent] }, hasMoreHistory: false }
+      expect(await has(1)).toBe(false)
+      for (answer of [{}, [], { projection: { messages: 'none' } }]) expect(await has()).toBeUndefined()
+      status = 503
+      expect(await has()).toBeUndefined()
+    } finally {
+      answers.closeAllConnections()
+      answers.close()
+    }
   })
 })
 
@@ -1787,4 +1832,119 @@ describe.skipIf(process.platform === 'win32')('which thread holds a conversation
       readElsewhere.close()
     }
   })
+})
+
+// A message is put to a thread in two steps: a ticket is asked for, and then the message is sent over a connection of its own
+describe('a message put to a thread of a T3 Code that ends', () => {
+  // Asking an address for a connection keeps no program running by itself, which the service has its own timers for
+  let running: ReturnType<typeof setInterval>
+  beforeAll(() => {
+    running = setInterval(() => {}, 1000)
+  })
+  afterAll(() => clearInterval(running))
+  /**
+   * A server that ends at one step of it: once it has given the ticket, as the connection for the
+   * message is asked for, or with the message in hand; or that gives no ticket and runs on. It is
+   * one of plain connections, so that it is the same whatever runs these tests.
+   */
+  async function server(ends: 'after the ticket' | 'at the connection' | 'with the message' | 'never, and gives no ticket' | 'never, and says It may not') {
+    const folder = mkdtempSync(path.join(scratch, 'ends-'))
+    const program = path.join(folder, 't3.mjs')
+    writeFileSync(program, `console.log(JSON.stringify({ token: 'a-session' }))`)
+    const sockets = new Set<net.Socket>()
+    let messages = 0
+    let tickets = 0
+    const end = () => {
+      listening.close()
+      for (const socket of sockets) socket.destroy()
+    }
+    const listening = net.createServer((socket) => {
+      sockets.add(socket)
+      socket.on('error', () => {})
+      let open = false
+      socket.on('data', (data) => {
+        const asked = data.toString('latin1')
+        const key = /^sec-websocket-key: (.*)\r$/im.exec(asked)?.[1]
+        if (open) {
+          messages++
+          if (ends === 'with the message') end()
+        } else if (key === undefined) {
+          const body = JSON.stringify({ ticket: 'a-ticket' })
+          tickets++
+          const status = ends === 'never, and gives no ticket' ? '503 No' : ends === 'never, and says It may not' ? '401 No' : '200 OK'
+          if (ends === 'after the ticket') listening.close()
+          socket.end(`HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`)
+        } else if (ends === 'at the connection') end()
+        else {
+          open = true
+          const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+          socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+        }
+      })
+    })
+    await new Promise<void>((r) => listening.listen(0, '127.0.0.1', r))
+    const node = process.versions.bun ? 'node' : process.execPath
+    const t3 = { origin: `http://127.0.0.1:${(listening.address() as AddressInfo).port}`, home: folder, command: [node, program] }
+    return { t3, end, messages: () => messages, tickets: () => tickets }
+  }
+
+  test('was not sent where T3 Code had ended before it, or before the connection for it opened, and nothing is noted of it', async () => {
+    const before = await server('with the message')
+    before.end()
+    const ended = { before, between: await server('after the ticket'), meanwhile: await server('at the connection') }
+    for (const [what, at] of Object.entries(ended)) {
+      expect([what, await t3Send(at.t3, 'a-thread', 'a click', what)]).toEqual([what, T3_ENDED])
+      expect([what, at.messages(), wentUnanswered(what), timesRefused(what)]).toEqual([what, 0, false, 0])
+    }
+  }, 60_000)
+
+  test('may be with T3 Code where it was cut off once the connection had opened, though T3 Code has ended by then, and still may at a later try that sends nothing', async () => {
+    const heard = await server('with the message')
+    const why = await t3Send(heard.t3, 'a-thread', 'a click', 'cut-off')
+    expect(heard.messages()).toBe(1)
+    expect([typeof why, why === T3_ENDED, wentUnanswered('cut-off')]).toEqual(['string', false, true])
+    // T3 Code has ended, and nothing is sent now: that says nothing of the first time
+    expect(await t3Send(heard.t3, 'a-thread', 'a click', 'cut-off')).toBe(T3_ENDED)
+    expect(wentUnanswered('cut-off')).toBe(true)
+  }, 60_000)
+
+  test('was not sent where T3 Code is running and does not let It in, as while it starts, or where it does not know the session it is given', async () => {
+    const starting = await server('never, and gives no ticket')
+    const refusing = await server('never, and says It may not')
+    const open = await server('with the message')
+    try {
+      expect(await t3Send(starting.t3, 'a-thread', 'a click', 'not-yet')).toBe(T3_NOT_YET)
+      // Asked twice, the second time with a session made for it: the one before may only have been forgotten
+      expect(await t3Send(refusing.t3, 'a-thread', 'a click', 'may-not')).toBe(T3_NOT_YET)
+      expect(refusing.tickets()).toBe(2)
+      for (const what of ['not-yet', 'may-not']) expect([what, wentUnanswered(what), timesRefused(what)]).toEqual([what, false, 0])
+      // And asked by itself, with no message
+      expect([await t3LetsIn(starting.t3), await t3LetsIn(refusing.t3), await t3LetsIn(open.t3)]).toEqual([T3_NOT_YET, T3_NOT_YET, null])
+      open.end()
+      expect(await t3LetsIn(open.t3)).toBe(T3_ENDED)
+      expect([starting, refusing, open].map((at) => at.messages())).toEqual([0, 0, 0])
+    } finally {
+      for (const at of [starting, refusing, open]) at.end()
+    }
+  }, 60_000)
+
+  test('T3 Code is seen to be back only by a connection that was asked for after that moment, at the address it has now', async () => {
+    const folder = mkdtempSync(path.join(scratch, 'back-'))
+    mkdirSync(path.join(folder, 'userdata'), { recursive: true })
+    const there = net.createServer((socket) => socket.on('error', () => {}))
+    await new Promise<void>((r) => there.listen(0, '127.0.0.1', r))
+    const origin = `http://127.0.0.1:${(there.address() as AddressInfo).port}`
+    writeFileSync(path.join(folder, 'userdata', 'server-runtime.json'), JSON.stringify({ pid: process.pid, origin }))
+    try {
+      const before = performance.now()
+      const t3 = t3Server(folder)!
+      expect(t3TookSince(t3, before)).toBe(false)
+      for (const until = Date.now() + 10_000; Date.now() < until && !t3TookSince(t3, before); ) await new Promise((r) => setTimeout(r, 20))
+      expect(t3TookSince(t3, before)).toBe(true)
+      expect(t3TookSince(t3, performance.now())).toBe(false)
+      expect(t3TookSince({ ...t3, origin: 'http://127.0.0.1:1' }, before)).toBe(false)
+    } finally {
+      there.close()
+    }
+  }, 30_000)
 })

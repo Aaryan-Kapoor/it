@@ -33,7 +33,7 @@ export type WakeWhy = (typeof WAKE_WHY)[number]
  * did not answer in time.
  */
 const RULES: readonly (readonly [RegExp, WakeWhy])[] = [
-  [/^T3 Code (could not be reached|closed the connection|did not answer in time)/, 't3_unreachable'],
+  [/^T3 Code (could not be reached|closed the connection|did not answer in time|had ended)/, 't3_unreachable'],
   [/^T3 Code (refused the message|failed at the message|did not let It in)/, 't3_refused'],
   [/^an open app cannot confirm which idle conversations it holds/, 'unconfirmed'],
   [/^the folder its conversation was held in is not known/, 'no_folder'],
