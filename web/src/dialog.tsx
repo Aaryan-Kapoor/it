@@ -1,6 +1,6 @@
 // The one box every dialog of the site is built to, the question asked in it before a step that
 // cannot be taken back, and a button that copies what is beside it.
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { type Asker, notDone, type Step, Unanswered } from './backend'
 import { copy, IconCopy, IconX } from './brand'
@@ -72,9 +72,15 @@ export const CODE_WAITS = 'Can’t reach It. The code is made when It is back.'
 export const NO_CODE_NOW = 'Can’t reach It to make another.'
 
 /** A question asked before a step that cannot be taken back: what the step is, what follows from it, and the button that takes it, named for the step. */
-export interface Asked {
+export interface Asked<T = unknown> {
   title: string
-  said: ReactNode
+  /**
+   * What follows from it. Where that can change while the question is open, as how many browsers go
+   * with one, it is worked out from what the component that asks has now (`useAsk`), a sentence each,
+   * and nothing in place of one that does not apply. Null, where what was asked about has gone, leaves
+   * the last words as they are.
+   */
+  said: ReactNode | ((now: T) => (ReactNode | false)[] | null)
   /** The button's word, such as Delete or Forget, and never OK */
   act: string
   /** Drawn in red, for a step that loses something */
@@ -164,6 +170,32 @@ export function useTaking(): { taking: boolean; held: boolean; take: (now: Now) 
 }
 
 /**
+ * Keeps a question's buttons where they are when its words come to take more lines or fewer, so that
+ * a press on its way to one lands on it. A dialog hangs from the top of a wide screen, and is moved up by
+ * what it grew, as far as there is room. On a phone it stands on the foot of the screen, and nothing is moved.
+ */
+function useStill(question: unknown, lede: RefObject<HTMLElement | null>, foot: RefObject<HTMLElement | null>): void {
+  const was = useRef<{ question: unknown; words: string | null; at: number } | null>(null)
+  useLayoutEffect(() => {
+    const panel = foot.current?.closest<HTMLElement>('.modal-panel')
+    if (!panel || !foot.current) {
+      was.current = null
+      return
+    }
+    // Not as it is seen, since it eases in, but as it is laid out
+    const at = () => panel.offsetTop + (foot.current?.offsetTop ?? 0)
+    const words = lede.current?.textContent ?? null
+    const before = was.current
+    if (!before || before.question !== question) panel.style.marginTop = ''
+    else if (before.words !== words) {
+      const up = Math.min(at() - before.at, Math.max(0, panel.offsetTop - 8))
+      if (up) panel.style.marginTop = `${(Number.parseFloat(panel.style.marginTop) || 0) - up}px`
+    }
+    was.current = { question, words, at: at() }
+  })
+}
+
+/**
  * Asks the person before a step that cannot be taken back, in the site's own dialog, as Erase
  * everything does, and not in the browser's grey box, which is drawn outside the site's look and
  * names its buttons OK and Cancel. `ask` answers true once the person presses the button named
@@ -171,21 +203,22 @@ export function useTaking(): { taking: boolean; held: boolean; take: (now: Now) 
  * question takes its place. A step that cannot be undone is given with the question, as `now`, and
  * true is then answered once it is done. What is answered last lets the question go, as no, where what
  * it asks about has gone by itself, and leaves one whose step has gone to It. The keyboard starts on Cancel, so that Enter pressed on the
- * way does no harm, and goes back where it was once the dialog closes. Draw what is returned beside
+ * way does no harm, and goes back where it was once the dialog closes. `now` is what the words of a
+ * question that change while it is open are worked out from. Draw what is returned beside
  * the rest of the component, which renders nothing while no question is asked:
  *
  *   const [ask, asking] = useAsk()
  *   if (await ask({ title: 'Turn on Auto-wake?', said: 'You can turn it off under Machines.', act: 'Turn on Auto-wake' })) turnOn()
  *   return <>{…}{asking}</>
  */
-export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode, () => void] {
-  const [open, setOpen] = useState<(Asked & { answer: (yes: boolean) => void }) | null>(null)
+export function useAsk<T = undefined>(now?: T): [(asked: Asked<T>) => Promise<boolean>, ReactNode, () => void] {
+  const [open, setOpen] = useState<(Asked<T> & { answer: (yes: boolean) => void }) | null>(null)
   const pending = useRef<((yes: boolean) => void) | null>(null)
   const { taking, held, take, stop, said } = useTaking()
   // A question left open as the component goes is answered no, so that nothing waits on it for ever
   useEffect(() => () => pending.current?.(false), [])
   const ask = useCallback(
-    (asked: Asked) =>
+    (asked: Asked<T>) =>
       new Promise<boolean>((resolve) => {
         pending.current?.(false)
         const answer = (yes: boolean) => {
@@ -204,11 +237,34 @@ export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode, () => 
   const press = async ({ now, answer }: NonNullable<typeof open>) => {
     if (!now || (await take(now))) answer(true)
   }
+  const lede = useRef<HTMLParagraphElement>(null)
+  const foot = useRef<HTMLDivElement>(null)
+  useStill(open, lede, foot)
+  const last = useRef<{ open: typeof open; said: (ReactNode | false)[] } | null>(null)
+  const changes = typeof open?.said === 'function'
+  if (typeof open?.said === 'function') {
+    const said = open.said(now as T)
+    if (said || last.current?.open !== open) last.current = { open, said: said ?? [] }
+  }
   const asking = open && (
     <Dialog title={open.title} onClose={() => open.answer(false)} className="asking" held={held}>
-      <p className="modal-lede">{open.said}</p>
+      {/* A sentence that changes while the question is open is said aloud, and the others are not said again */}
+      <p ref={lede} className="modal-lede" aria-live={changes ? 'polite' : undefined}>
+        {typeof open.said === 'function'
+          ? last.current?.said.map(
+              (sentence, i) =>
+                sentence && (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: each sentence has its place, which stays empty where it does not apply
+                  <Fragment key={i}>
+                    {i > 0 && ' '}
+                    <span>{sentence}</span>
+                  </Fragment>
+                ),
+            )
+          : open.said}
+      </p>
       {said}
-      <div className="modal-actions">
+      <div ref={foot} className="modal-actions">
         {/* None is disabled while the step is taken, which would take the keyboard from it: it is pressed again where the step was not done */}
         <button type="button" className={open.danger ? 'danger solid' : 'primary'} aria-disabled={taking || undefined} onClick={() => void press(open)}>
           {open.act}
