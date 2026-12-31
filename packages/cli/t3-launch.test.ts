@@ -85,6 +85,8 @@ describe('the models T3 Code offers for a thread', () => {
           { id: 'claude-haiku-5', label: 'Claude Haiku 5', efforts: [] },
         ],
         efforts: ['low', 'high', 'max'],
+        // The one with a space in its name, which no command line is given
+        more: 1,
       },
       codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'ultra'] }], efforts: ['low', 'ultra'] },
     })

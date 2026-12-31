@@ -449,11 +449,21 @@ describe('locking a display to a page from the Displays page', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const rows = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')]
     const picks = rows.map((li) => li.querySelector<HTMLSelectElement>('label.lock-pick select')!)
-    // A page with nothing published yet is no page to lock to
-    expect(picks.map((one) => [one.value, [...one.options].map((o) => o.textContent)])).toEqual([
-      ['', ['No page', 'Plan', 'A board']],
-      ['page-2', ['No page', 'Plan', 'Board']],
+    const said = () => picks.map((one) => [one.value, [...one.options].map((o) => o.textContent)])
+    // A menu nobody has touched holds the one page it stands at, and no line for each of the others
+    expect(said()).toEqual([
+      ['', ['No page']],
+      ['page-2', ['No page', 'Board']],
     ])
+    // They are in it before the browser opens it for a press, and as the keys or a screen reader come to it. A page
+    // with nothing published yet is no page to lock to
+    picks[0]!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(said()).toEqual([
+      ['', ['No page', 'Plan', 'A board']],
+      ['page-2', ['No page', 'Board']],
+    ])
+    picks[1]!.focus()
+    expect(said()[1]).toEqual(['page-2', ['No page', 'Plan', 'Board']])
     expect(picks.map((one) => one.getAttribute('aria-label'))).toEqual(['Locked to, Chrome on Linux', 'Locked to, Kitchen TV'])
     expect(rows[1]!.querySelector('.row-name')!.textContent).toBe('Kitchen TV')
     expect(rows[1]!.querySelector('.row-sub')!.textContent).toMatch(/^Last open .+ · Locked to “Board”$/)
@@ -543,6 +553,7 @@ describe('locking a display to a page from the Displays page', () => {
     const stands = () => [pick.value, pick.closest('label')!.querySelector('.switch-text')!.firstChild!.textContent]
     const choose = (value: string) =>
       act(async () => {
+        pick.focus()
         pick.value = value
         pick.dispatchEvent(new Event('change', { bubbles: true }))
       })
@@ -559,6 +570,60 @@ describe('locking a display to a page from the Displays page', () => {
     // Answered, it shows how the display stands, which the list says
     expect(stands()).toEqual(['', 'Locked to'])
     learnTakes([])
+  })
+})
+
+describe('the page a display is locked to, in a menu nobody has touched', () => {
+  const now = Date.now()
+  const page = (id: string, title: string, agent: string) => ({ id, slug: id, title, version: 1, agent, machine: 'desk', updatedAt: now })
+  const LOCKED = { ...DISPLAYS[1]!, lockedTo: { id: 'page-2', slug: 'page-2', title: 'Board' } }
+  const menu = () => {
+    const pick = host.querySelector<HTMLSelectElement>('label.lock-pick select')!
+    return [pick.value, [...pick.options].map((o) => o.textContent)]
+  }
+  const shows = async (pages: unknown[], display: unknown = LOCKED) => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.lock'])
+    watched['displays:list'] = [display]
+    watched['artifacts:list'] = pages
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    return () => learnTakes([])
+  }
+
+  test('is said as it is with all of them in it: told apart from one that shares its name', async () => {
+    const over = await shows([page('page-1', 'Board', 'codex'), page('page-2', 'Board', 'claude-code'), page('page-3', 'Plan', 'codex')])
+    const [, closed] = menu()
+    await act(async () => host.querySelector<HTMLSelectElement>('label.lock-pick select')!.focus())
+    const [, open] = menu()
+    expect(closed).toHaveLength(2)
+    expect(closed![1]).toMatch(/^Board · Claude Code · desk · /)
+    expect(open).toContain(closed![1])
+    expect(open).toHaveLength(4)
+    over()
+  })
+
+  test('is there though the list of pages does not have it: the menu never stands at No page while the display is locked', async () => {
+    const over = await shows([page('page-1', 'Plan', 'codex')])
+    expect(menu()).toEqual(['page-2', ['No page', 'Board']])
+    await act(async () => host.querySelector<HTMLSelectElement>('label.lock-pick select')!.focus())
+    expect(menu()).toEqual(['page-2', ['No page', 'Plan', 'Board']])
+    over()
+  })
+
+  test('goes with a rename, and with a lock that ended as its page was deleted', async () => {
+    const over = await shows([page('page-1', 'Plan', 'codex'), page('page-2', 'Board', 'codex')])
+    expect(menu()).toEqual(['page-2', ['No page', 'Board']])
+    const { Displays } = await import('./settings')
+    const stands = (display: unknown) => {
+      watched['displays:list'] = [display]
+      return act(async () => root.render(createElement(Displays, { thisDisplay: 'display-1' })))
+    }
+    await stands({ ...LOCKED, lockedTo: { ...LOCKED.lockedTo, title: 'Whiteboard' } })
+    expect(menu()).toEqual(['page-2', ['No page', 'Whiteboard']])
+    await stands({ ...LOCKED, lockedTo: null, lockEnded: true })
+    expect(menu()).toEqual(['', ['No page']])
+    over()
   })
 })
 
@@ -660,6 +725,7 @@ describe('the pages a display can be locked to', () => {
     watched['workspaces:list'] = [{ key: 'w1', title: 'Plan a week in Lisbon' }]
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    await act(async () => host.querySelector<HTMLSelectElement>('label.lock-pick select')!.focus())
     expect([...host.querySelector<HTMLSelectElement>('label.lock-pick select')!.options].map((o) => o.textContent)).toEqual([
       'No page',
       'Plan a week in Lisbon',

@@ -5,6 +5,7 @@
 //   node e2e/phone.mjs [webkit|chromium]     both, one after the other, unless one is named
 //
 // It needs the stack running (node e2e/stack.mjs).
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -34,23 +35,34 @@ const SEEN_MS = 700
 const RESTS_MS = 20_000
 /** For how long the site stood still while a tap waited, in all. */
 let stoodStill = 0
+/** The tab that was tapped last, and where. */
+let lastTap = {}
 /**
  * Waits until what is on the screen has been there for long enough to be tapped, counted as the site
  * counts it (web/src/press.ts): by the frames it draws, each for a tenth of a second at most, since
- * nobody sees what comes while a computer stands still. And until the cards have come to rest, which
- * take no press while they move. A computer that never gets there is said to be the reason.
+ * nobody sees what comes while a computer stands still. It is counted anew where something else has
+ * come to lie where the finger was last, as the site does: the card under a menu that takes a moment
+ * to fade, for one. And until the cards have come to rest, which take no press while they move. A
+ * computer that never gets there is said to be the reason.
  */
 async function rested(page) {
   const { rests, stood } = await page.evaluate(
-    ([seen, most]) =>
+    ([seen, most, last]) =>
       new Promise((go) => {
+        const under = () => {
+          const el = last && document.elementFromPoint(last.x, last.y)
+          return el?.closest('a[href], button, input, textarea, [role]') ?? el
+        }
+        let lay = under()
         let left = seen
         let stood = 0
         let was = performance.now()
         const over = setTimeout(() => go({ rests: false, stood: stood + performance.now() - was }), most)
         requestAnimationFrame(function drawn() {
           const now = performance.now()
-          left = document.querySelector('.grid[data-moved]') ? seen : left - Math.min(100, now - was)
+          const lies = under()
+          left = lies !== lay || document.querySelector('.grid[data-moved]') ? seen : left - Math.min(100, now - was)
+          lay = lies
           stood += Math.max(0, now - was - 100)
           was = now
           if (left > 0) return requestAnimationFrame(drawn)
@@ -58,7 +70,7 @@ async function rested(page) {
           go({ rests: true, stood })
         })
       }),
-    [SEEN_MS, RESTS_MS],
+    [SEEN_MS, RESTS_MS, lastTap.page === page ? { x: lastTap.x, y: lastTap.y } : null],
   )
   stoodStill += stood
   if (!rests)
@@ -67,7 +79,10 @@ async function rested(page) {
 /** Taps something as a person does, once they have seen it: the site drops a press on what came up a moment before. */
 async function tap(what) {
   await what.waitFor()
-  await rested(what.page())
+  const page = what.page()
+  await rested(page)
+  const box = await what.boundingBox()
+  lastTap = box ? { page, x: box.x + box.width / 2, y: box.y + box.height / 2 } : {}
   await what.tap()
 }
 
@@ -89,11 +104,33 @@ $('pad').onpointermove = (e) => { if (e.buttons) { pen.lineTo(e.offsetX, e.offse
 $('send').onclick = () => $('pad').toBlob((picture) => It.action('drawing', { picture, inked: pen.getImageData(150, 50, 1, 1).data[3] > 0 }))
 </script>${version > 1 ? '<script>window.second = true</script>' : ''}`
 
+/**
+ * The processes this script's WebKit has for the network, by number. On Linux that process now and then
+ * ends by a fault of its own: every live connection closes, and the cookies are gone, so that the site
+ * rightly says it cannot reach It, and then asks to be paired. Empty for any other browser.
+ */
+function networkProcesses() {
+  if (process.platform !== 'linux') return []
+  const all = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+  const ours = new Set([String(process.pid)])
+  for (let more = true; more; ) {
+    const found = all.filter(([pid, parent]) => ours.has(parent) && !ours.has(pid))
+    for (const [pid] of found) ours.add(pid)
+    more = found.length > 0
+  }
+  return all.filter(([pid, , name]) => ours.has(pid) && /^WPENetwork/.test(name)).map(([pid]) => pid)
+}
+
+/** Goes through it all once. Gives how each check went, and what of the browser itself broke meanwhile, if anything did. */
 async function onAPhone(kind) {
   const phone = PHONES[kind]
+  const results = []
+  let broke = ''
   const check = (name, ok, detail = '') => {
     results.push(Boolean(ok))
-    console.log(verdict(name, ok, detail))
+    console.log(verdict(name, ok, detail, 900))
   }
   console.log(`\n${phone}, in ${kind === 'webkit' ? 'WebKit' : 'Chromium'}`)
   const id = `phone-${kind}-${Date.now().toString(36)}`
@@ -103,9 +140,13 @@ async function onAPhone(kind) {
   await new Promise((resolve) => elsewhere.listen(0, '127.0.0.1', resolve))
   const link = `http://127.0.0.1:${elsewhere.address().port}/`
   let opened
+  let network = []
   try {
     await it(at.home, ['create', title, '--id', id, '--html', html(link, 1)])
+    const before = networkProcesses()
     opened = await open('owner', { kind, context: devices[phone] })
+    network = networkProcesses().filter((pid) => !before.includes(pid))
+    opened.page.on('crash', () => (broke = 'the tab crashed'))
     const { page, context, problems, leaked } = opened
     const card = page.locator('.page-card', { hasText: title })
     const more = card.getByRole('button', { name: /^More for / })
@@ -224,27 +265,71 @@ async function onAPhone(kind) {
     await tap(page.getByRole('button', { name: /^Back to your/ }))
     await tap(more)
     await tap(card.getByRole('button', { name: /^Delete / }))
-    await tap(page.locator('.modal-panel.asking').getByRole('button', { name: 'Delete', exact: true }))
-    check('a page is deleted from its card by taps', await until(async () => !(await it(at.home, ['list'])).some((p) => p.id === id)))
+    const question = page.locator('.modal-panel.asking')
+    // What came of the last tap, to be said where the page is not deleted. What the rule for a second
+    // press takes (web/src/press.ts) is not heard here at all, and what a menu takes is heard as cancelled
+    await page.evaluate(() => {
+      window.lastTap = []
+      for (const kind of ['pointerdown', 'pointerup', 'pointercancel', 'click'])
+        window.addEventListener(
+          kind,
+          (e) => {
+            const heard = { kind, on: e.target.closest('button')?.textContent ?? e.target.localName }
+            window.lastTap.push(heard)
+            setTimeout(() => (heard.cancelled = e.defaultPrevented))
+          },
+          true,
+        )
+    })
+    const asked = []
+    page.on('request', (r) => r.method() !== 'GET' && asked.push(`${r.method()} ${new URL(r.url()).pathname}`))
+    await tap(question.getByRole('button', { name: 'Delete', exact: true }))
+    const deleted = await until(async () => !(await it(at.home, ['list'])).some((p) => p.id === id))
+    const stands = deleted ? [] : await question.allInnerTexts()
+    check(
+      'a page is deleted from its card by taps',
+      deleted,
+      deleted
+        ? ''
+        : [
+            stands.length ? `the question still stands: ${stands.join(' ').replace(/\s+/g, ' ')}` : 'the question is gone',
+            `its buttons: ${JSON.stringify(await question.locator('button').evaluateAll((all) => all.map((b) => `${b.ariaLabel ?? b.textContent}${b.ariaDisabled === 'true' ? ', held' : ''}`)))}`,
+            `heard of the tap: ${JSON.stringify(await page.evaluate(() => window.lastTap))}`,
+            `asked of It since: ${asked.join(', ') || 'nothing'}`,
+          ].join('; '),
+    )
 
     const threw = problems.filter((p) => !p.own).map((p) => p.says)
     check('no script of the site’s or the page’s failed, and none wrote a credential', !threw.length && !leaked.length, [...threw, ...leaked].join('; '))
   } catch (err) {
     check(`the check on the ${phone} came to its end (${err.message.split('\n')[0]})`, false, err.stack)
   } finally {
+    const now = networkProcesses()
+    if (network.some((pid) => !now.includes(pid))) broke = 'its process for the network ended'
     // WebKit can take half a minute to close. It is not waited for: Playwright ends it with this script
     await Promise.race([opened?.browser.close().catch(() => {}), sleep(3000)])
     await it(at.home, ['delete', id]).catch(() => {})
     elsewhere.close()
     rmSync(folder, { recursive: true, force: true })
   }
+  return { went: results, broke }
 }
 
-for (const kind of kinds) {
-  const begun = Date.now()
-  stoodStill = 0
-  await onAPhone(kind)
-  console.log(`  ${((Date.now() - begun) / 1000).toFixed(1)} s, at ${APP}. The site stood still for ${(stoodStill / 1000).toFixed(1)} s of it as taps waited`)
-}
+for (const kind of kinds)
+  for (let again = false; ; again = true) {
+    const begun = Date.now()
+    stoodStill = 0
+    const { went, broke } = await onAPhone(kind)
+    console.log(`  ${((Date.now() - begun) / 1000).toFixed(1)} s, at ${APP}. The site stood still for ${(stoodStill / 1000).toFixed(1)} s of it as taps waited`)
+    // Begun anew once, and only where something failed and the browser itself is known to have broken: a
+    // failure in a browser that is whole is It's until it is shown not to be
+    if (broke && !again && !went.every(Boolean)) {
+      console.log(`::warning::The browser of the ${PHONES[kind]} broke (${broke}), and not It. What failed in it is not counted, and the phone is begun anew`)
+      continue
+    }
+    if (broke) console.log(`  the browser broke meanwhile: ${broke}`)
+    results.push(...went)
+    break
+  }
 console.log(`\n${results.filter(Boolean).length} of ${results.length} passed`)
 process.exit(results.every(Boolean) ? 0 : 1)

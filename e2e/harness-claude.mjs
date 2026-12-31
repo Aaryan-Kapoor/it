@@ -28,7 +28,7 @@ import {
 } from './lib.mjs'
 import { join } from './login.mjs'
 import { leaks, PRIVATE_MARK, printCleanly, stackLogs, verdict } from './logs.mjs'
-import { APP, open } from './site.mjs'
+import { APP, consoleLog, open } from './site.mjs'
 
 const model = process.argv[2] ?? 'haiku'
 printCleanly()
@@ -262,7 +262,7 @@ try {
   let keptAll = true
   try {
     browsers.forEach((b, i) => {
-      writeFileSync(path.join(kept, `browser-${i + 1}.console.log`), b.said.join('\n'))
+      writeFileSync(path.join(kept, `browser-${i + 1}.console.log`), consoleLog(b.said))
       // What is kept of a console has been cleaned, so a credential that was in it is said here, for whoever reads the kept files afterwards
       noteFound(`the console of browser ${i + 1}`, b.leaked)
     })

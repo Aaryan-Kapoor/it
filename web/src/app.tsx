@@ -625,6 +625,7 @@ function useKeptAsked(on: boolean): void {
   const convex = useConvex()
   const screens = useBackendTakes(TAKES.screens)
   const archived = useBackendTakes(TAKES.archived)
+  const models = useBackendTakes(TAKES.machineModels)
   const calls = useBackendTakes(TAKES.attention)
   const reloads = useBackendTakes(TAKES.reloadReport)
   const heard = useBackendTakes(TAKES.heard)
@@ -633,6 +634,7 @@ function useKeptAsked(on: boolean): void {
     const stops = [
       keepAskingMachines(convex, heard),
       keepAsking(convex, api.deletions.list, {}),
+      ...(models ? [keepAsking(convex, api.machines.models, {})] : []),
       ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
       ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
       ...(calls ? [keepAsking(convex, api.attention.open, {})] : []),
@@ -641,7 +643,7 @@ function useKeptAsked(on: boolean): void {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [convex, on, screens, archived, calls, reloads, heard])
+  }, [convex, on, screens, archived, calls, reloads, heard, models])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
@@ -1956,6 +1958,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
     return { error }
   }
   private retries = 0
+  /** When the view was last tried again. */
+  private triedAt = 0
   private reconnectedAt = 0
   private reconnected = () => {
     if (!this.state.error || Date.now() - this.reconnectedAt < 60_000) return
@@ -1973,6 +1977,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
   private retry = () => {
     if (!this.due || hasPending()) return
     this.due = false
+    this.triedAt = Date.now()
     this.setState({ error: null })
   }
   override componentDidMount() {
@@ -1998,6 +2003,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
     const code = refusal(error).code
     if (code === 'not_found' && !this.gone()) this.props.onNone?.()
     if (['not_found', 'unauthenticated', 'forbidden', 'invalid', 'conflict'].includes(code)) return
+    // One that stood for a while failed anew. Only drawn without an error it may be loading still, and about to fail as before
+    if (Date.now() - this.triedAt >= 30_000) this.retries = 0
     // Less and less often, and never given up: a display nobody is standing at puts itself right once It is
     const wait = [1000, 5000, 15_000, 60_000][this.retries++] ?? 300_000
     this.timer = setTimeout(() => {
@@ -2011,7 +2018,6 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
     return shown !== undefined && wasShown.has(shown) && refusal(this.state.error).code === 'not_found'
   }
   override componentDidUpdate() {
-    if (!this.state.error) this.retries = 0
     if (this.state.error && this.gone()) {
       // In its place, so that the way back does not lead to a page that is not there
       navigate('/', true)

@@ -31,6 +31,7 @@ import { fail } from './lib/errors'
 import { forgetHeard, HEARD_WRITTEN_MS, heardFrom, heardNow, withHeard } from './lib/heard'
 import { NOT_LOADED_MOST } from './lib/listening'
 import { log } from './lib/log'
+import { offersOf } from './lib/offers'
 import { same as says } from './lib/same'
 import { byPerson, followPage, workspaceOf } from './lib/workspace'
 import { addonRuntime, session } from './schema'
@@ -62,7 +63,7 @@ const view = (m: Doc<'machines'>) => ({
   // The starts its connector says it can make (`startRoute`), and the folders its conversations ran in, newest first
   starts: m.starts ?? [],
   folders: m.folders ?? [],
-  // The models and the efforts a start may choose, by the route of each way of starting: a route with none offers no choice
+  // The models and the efforts a start may choose, as a site from before `models` reads them here
   startModels: m.startModels ?? {},
   // How many conversations open there have not loaded It's add-on: `it status` says so
   notLoaded: m.offAt === undefined ? (m.notLoaded ?? []).length : 0,
@@ -113,6 +114,23 @@ export const heard = query({
       .withIndex('by_user', (q) => q.eq('userId', user._id).eq('revoked', false))
       .take(QUOTA.machines)
     return Object.fromEntries(await Promise.all(all.map(async (m) => [m._id, await heardFrom(ctx, m)] as const))) as Record<string, number>
+  },
+})
+
+/**
+ * What the starts of each of the person's machines offer to choose: the models of each agent app
+ * there and its efforts, by the route of each way of starting. Asked for apart from `list`, so that
+ * long lists are sent again only where one of them changes. Shown only in the owner's browser.
+ */
+export const models = query({
+  args: {},
+  handler: async (ctx) => {
+    const { user } = await requireOwner(ctx)
+    const all = await ctx.db
+      .query('machines')
+      .withIndex('by_user', (q) => q.eq('userId', user._id).eq('revoked', false))
+      .take(QUOTA.machines)
+    return await Promise.all(all.map(async (m) => ({ id: m._id, startModels: await offersOf(ctx, m) })))
   },
 })
 

@@ -16,6 +16,7 @@ import { fail } from './lib/errors'
 import { heldAtMost, holdAtMost } from './lib/held'
 import { quota, rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
+import { lookChanged } from './lib/look'
 import { mint } from './lib/signing'
 import { bump, tally } from './lib/tally'
 import { adoptTourPage, isTourPage, startTourPage } from './lib/tourPages'
@@ -713,6 +714,8 @@ export const _finish = internalMutation({
         : {}),
       ...(moves ? { machineId: ver.by!.machineId, session: ver.by!.session, agent: ver.by!.agent ?? a.agent } : {}),
     })
+    // Its picture is drawn anew
+    await lookChanged(ctx, a._id, version)
     // Clicks already waiting on the page go where the page went, and a call the conversation it had before made for it ends
     if (moves) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: a._id })
     if (moves) await endCallOn(ctx, a._id, 'handed')

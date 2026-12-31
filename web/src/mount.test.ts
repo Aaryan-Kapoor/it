@@ -451,6 +451,38 @@ describe('where a page is shown', () => {
     // The new showing begins as any does, opening, with nothing said yet of where pages come from
     expect(host.textContent).toBe('Opening…')
   })
+
+  test('a frame in which something other than the page has loaded is asked for again about a second later with nothing said, and where that comes to nothing too it is said', async () => {
+    const { didNotLoad, HELLO_MS } = await import('./mount')
+    await renderHeld()
+    const passed = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    /** What loads where the page's connection was lost is the browser's error page, which says no hello. */
+    const loads = () => act(async () => void host.querySelector('iframe')!.dispatchEvent(new Event('load')))
+    const hello = () =>
+      act(async () => {
+        const source = host.querySelector('iframe')!.contentWindow
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', doc: 'doc-1' }, origin: 'null', source }))
+        await vi.advanceTimersByTimeAsync(20)
+      })
+    const frame = () => host.querySelector('iframe')?.getAttribute('src') ?? null
+    await loads()
+    await passed(HELLO_MS - 1)
+    expect(asked('mounts:create').length).toBe(1)
+    await passed(21)
+    expect([frame(), host.textContent]).toEqual([`${PAGES}/open/ticket-for-mount-2`, 'Opening…'])
+    await loads()
+    await passed(HELLO_MS)
+    expect([frame(), host.querySelector('.mount-why')?.textContent]).toEqual([null, didNotLoad()])
+    // From there it is tried again as it always was
+    await passed(5020)
+    expect(frame()).toBe(`${PAGES}/open/ticket-for-mount-3`)
+    // A page whose load the site hears of before its hello is a page
+    await loads()
+    await passed(HELLO_MS - 50)
+    await hello()
+    await passed(HELLO_MS)
+    expect([frame(), host.textContent, asked('mounts:create').length]).toEqual([`${PAGES}/open/ticket-for-mount-3`, '', 3])
+  })
 })
 
 describe('the frame around a page', () => {
@@ -1562,7 +1594,9 @@ describe('players and maps the site hosts over a page', () => {
       },
       /**
        * The document is back, with a new channel, and sends the action again as it was, and the site has heard it.
-       * Gives what the site says on the channel, and what waits until it has said what became of the action.
+       * Gives what the site says on the channel, and what waits until it has said what became of the action, for a
+       * test that has more to do before that. Each is waited for by itself: beside other steps it would end in the
+       * middle of one of them on a slow computer, and React would draw nothing for the tests after it.
        */
       sentAgain: async () => {
         await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
@@ -1684,6 +1718,7 @@ describe('players and maps the site hosts over a page', () => {
       })
       letGo()
       await told()
+      await act(() => pause(100))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({
         requestId: 'r-fate-0001',
         ok: false,
@@ -1756,8 +1791,9 @@ describe('players and maps the site hosts over a page', () => {
 
   test('a document of It’s that answers keeps its players and its channel, and a click reaches its player once the answer has come and it has been still for a moment', async () => {
     const page = await show()
-    // The asking takes seconds: the site's clock is held, and moved on by the test
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // The asking takes seconds: the site's clock is held, and moved on by the test, with what the
+    // browser draws meanwhile, by which a shield counts how long its player has been there
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
     const port = page.ports()[0]!
     await page.send(port, { type: 'it:embed', id: 'e1', url: 'https://www.youtube.com/embed/a' })

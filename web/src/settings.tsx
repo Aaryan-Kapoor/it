@@ -6,6 +6,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { version } from '../package.json'
 import { About } from './about'
 import { Aloud } from './aloud'
@@ -333,45 +334,85 @@ function DisplayItem({
           </label>
         )}
         {lockable && owner && pages && d.paired !== false && d.lockedTo !== undefined && (
-          <label className="switch lock-pick">
-            <span className="switch-text">
-              {!lockedTo.waiting ? 'Locked to' : lockedTo.shown ? 'Locking to…' : 'Unlocking…'}
-              <small className="switch-sub">
-                Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.
-              </small>
-            </span>
-            <select
-              aria-label={`Locked to, ${theirs(d.name)}`}
-              value={lockedTo.shown}
-              onChange={(e) =>
-                lockedTo.choose(
-                  e.target.value,
-                  act(
-                    lock(d.lockedTo?.id ?? null, e.target.value || null).then((r) =>
-                      r?.revoked === false ? Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })) : undefined,
-                    ),
+          <LockPick
+            name={d.name}
+            pages={pages}
+            lockedTo={d.lockedTo}
+            shown={lockedTo.shown}
+            waiting={lockedTo.waiting}
+            now={now}
+            onPick={(to) =>
+              lockedTo.choose(
+                to,
+                act(
+                  lock(d.lockedTo?.id ?? null, to || null).then((r) =>
+                    r?.revoked === false ? Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })) : undefined,
                   ),
-                )
-              }
-            >
-              <option value="">No page</option>
-              {lockChoices(
-                // The one it is locked to by the name the lock has, as the row says it: a workspace that is archived is in no list of names here
-                pages
-                  .filter((p) => p.version !== null || p.id === d.lockedTo?.id)
-                  .map((p) => (p.id === d.lockedTo?.id ? { ...p, title: d.lockedTo.title } : p)),
-                now,
-              ).map((p) => (
-                <option key={p.id} value={p.id} dir="auto">
-                  {p.said}
-                </option>
-              ))}
-            </select>
-          </label>
+                ),
+              )
+            }
+          />
         )}
       </div>
       {asking}
     </li>
+  )
+}
+
+/**
+ * Which page a display is locked to, and the menu to change it. Every page is a line in it, and every display has
+ * one: with many of both, the lines alone took the Displays page seconds to draw on a phone. So
+ * a menu that nobody has touched holds the one page it stands at, and the rest are put in as it
+ * is pressed, or reached with the keys or by a screen reader, before the browser opens it.
+ */
+function LockPick({
+  name,
+  pages,
+  lockedTo,
+  shown,
+  waiting,
+  now,
+  onPick,
+}: {
+  name: string
+  pages: Lockable[]
+  lockedTo: { id: string; title: string } | null
+  /** The page it stands at, by its id, or nothing: the one just picked, or else the one the display is locked to. */
+  shown: string
+  /** Whether what was just picked has yet to be answered. */
+  waiting: boolean
+  now: number
+  onPick: (to: string) => void
+}) {
+  const [touched, setTouched] = useState(false)
+  const fill = () => {
+    if (!touched) flushSync(() => setTouched(true))
+  }
+  const offered = pages
+    .filter((p) => p.version !== null || p.id === lockedTo?.id)
+    // The one it is locked to by the name the lock has, as the row says it: a workspace that is archived is in no list of names here
+    .map((p) => (p.id === lockedTo?.id ? { ...p, title: lockedTo.title } : p))
+  // Also where the list of pages does not have it, or not yet: a menu without it would stand at No page
+  if (lockedTo && !offered.some((p) => p.id === lockedTo.id)) offered.push(lockedTo)
+  // The name a page goes by in the menu depends on those that share its title, and on no other
+  const near = touched ? offered : offered.filter((p) => p.title === lockedTo?.title)
+  return (
+    <label className="switch lock-pick">
+      <span className="switch-text">
+        {!waiting ? 'Locked to' : shown ? 'Locking to…' : 'Unlocking…'}
+        <small className="switch-sub">Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.</small>
+      </span>
+      <select aria-label={`Locked to, ${theirs(name)}`} value={shown} onPointerDown={fill} onFocus={fill} onChange={(e) => onPick(e.target.value)}>
+        <option value="">No page</option>
+        {lockChoices(near, now)
+          .filter((p) => touched || p.id === shown)
+          .map((p) => (
+            <option key={p.id} value={p.id} dir="auto">
+              {p.said}
+            </option>
+          ))}
+      </select>
+    </label>
   )
 }
 

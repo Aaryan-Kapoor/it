@@ -33,7 +33,11 @@ const keeps = (() => {
   }
   return true
 })()
-if (keeps) {
+// It cannot be asked for anything without this, and public/first.js has said so in place of the site.
+// Asked of the browser, and not of those words: they stand there too where a script of something
+// else, as an extension's, could not be read
+const tooOld = !AbortSignal.timeout
+if (keeps && !tooOld) {
   // What was done on a page too long ago to be sent is not kept, whoever is paired here now
   try {
     dropOld()
@@ -43,7 +47,8 @@ if (keeps) {
   void begin()
 }
 
-createRoot(document.getElementById('root')!, { onCaughtError: caught }).render(
+const root = tooOld ? undefined : createRoot(document.getElementById('root')!, { onCaughtError: caught })
+root?.render(
   !keeps ? (
     <main className="splash" role="alert">
       <p>

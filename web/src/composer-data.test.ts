@@ -1,21 +1,23 @@
 // What the composer offers, worked out apart from how it is drawn: how each app's modes are named,
 // which apps can be started and where, the models of each and the favourites, the machines and the
 // screens with what is true of each, and what this browser keeps beside the choices.
-import { startModes } from '@it/protocol'
+import { type StartModelOffer, startModes } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   appRows,
   askingOf,
   askings,
   effortsOf,
+  everyRow,
+  FAVOURITES_KEPT,
   favouriteRows,
   favourites,
   folderShort,
-  isFavourite,
   keepStay,
   machineChoices,
   modelRows,
   modelsFound,
+  modelsSaid,
   routeFor,
   screenChoices,
   stayKept,
@@ -164,17 +166,118 @@ describe('the models', () => {
   test('the favourites are kept in this browser in the order they were starred, and listed only while they can be started', () => {
     const kept = store()
     expect(favourites(kept)).toEqual([])
-    toggleFavourite({ harness: 'codex', id: 'sol' }, kept)
-    toggleFavourite({ harness: 'claude-code', id: '' }, kept)
-    toggleFavourite({ harness: 'pi', id: 'x' }, kept)
-    const all = toggleFavourite({ harness: 'claude-code', id: 'gone' }, kept)
+    const every = everyRow(rows, studio, false)
+    const star = (harness: string, id: string) => toggleFavourite({ harness, id, name: id }, every, kept)
+    star('codex', 'sol')
+    star('claude-code', '')
+    star('pi', 'x')
+    const all = star('claude-code', 'gone')
     expect(all).toEqual(['codex:sol', 'claude-code:', 'pi:x', 'claude-code:gone'])
-    expect(isFavourite(all, { harness: 'codex', id: 'sol' })).toBe(true)
     expect(favouriteRows(all, rows, studio, false).map((x) => x.name)).toEqual(['GPT-6.1 Sol', 'Claude Code’s default'])
-    expect(toggleFavourite({ harness: 'codex', id: 'sol' }, kept)).toEqual(['claude-code:', 'pi:x', 'claude-code:gone'])
+    expect(star('codex', 'sol')).toEqual(['claude-code:', 'pi:x', 'claude-code:gone'])
     // What was kept by something else is taken for nothing
     expect(favourites({ getItem: () => '{"not":"a list"}' })).toEqual([])
     expect(favourites({ getItem: () => 'not json' })).toEqual([])
+  })
+
+  test('a favourite kept under an old name is the model of that name now, also where T3 Code starts the app, and its star comes off there', () => {
+    const now: MachineRow = {
+      ...studio,
+      startModels: {
+        'claude-code': {
+          models: [
+            { id: 'opus', label: 'Opus 5.6', full: 'claude-opus-5-6' },
+            { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+            { id: 'sonnet[1m]', label: 'Sonnet 5.6 (1M context)', full: 'claude-sonnet-5-6[1m]' },
+          ],
+          efforts: [],
+        },
+        't3:claude-code': {
+          models: [
+            { id: 'claude-opus-5-6', label: 'Claude Opus 5.6' },
+            { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+          ],
+          efforts: [],
+        },
+      },
+    }
+    const kept = store()
+    kept.setItem(FAVOURITES_KEPT, JSON.stringify(['claude-code:opus', 'claude-code:sonnet', 'claude-code:haiku', 'claude-code:claude-opus-5-6']))
+    const named = (t3: boolean) => favouriteRows(favourites(kept), appRows([now], now, NOW), now, t3).map((x) => [x.id, x.name])
+    // The old name and the whole one are of one model, which is listed once
+    expect(named(false)).toEqual([
+      ['opus', 'Opus 5.6'],
+      ['sonnet[1m]', 'Sonnet 5.6 (1M context)'],
+    ])
+    expect(named(true)).toEqual([['claude-opus-5-6', 'Opus 5.6']])
+    const there = everyRow(appRows([now], now, NOW), now, true)
+    toggleFavourite(there.find((x) => x.id === 'claude-opus-5-6')!, there, kept)
+    expect(favourites(kept)).toEqual(['claude-code:sonnet', 'claude-code:haiku'])
+    expect(named(false)).toEqual([['sonnet[1m]', 'Sonnet 5.6 (1M context)']])
+  })
+
+  test('where a list is not all that the app has now, what is so is said under it, and no name is made up', () => {
+    const said = (offer: StartModelOffer | null, harness = 'claude-code', t3 = false) => {
+      const m: MachineRow = {
+        ...studio,
+        harnesses: [...studio.harnesses, { id: 'opencode', version: '2.2.5', addon: 'connected' }],
+        wanted: [...studio.wanted, 'opencode', 'hermes'],
+        starts: ['claude-code', 'opencode', 'hermes', 't3:claude-code'],
+        startModels: offer ? { [t3 ? `t3:${harness}` : harness]: offer } : {},
+      }
+      const row = appRows([m], m, NOW).find((r) => r.harness === harness)!
+      return [modelsSaid(row, m, t3), modelRows(row, m, t3).length - 1]
+    }
+    const some = { models: [{ id: 'a', label: 'A' }], efforts: [] }
+    const none = { models: [], efforts: [] }
+    expect(said(some)).toEqual([null, 1])
+    expect(said({ ...none, why: 'late' })).toEqual([
+      'Claude Code did not answer in time when it was asked which models it has. It is asked again by itself.',
+      0,
+    ])
+    expect(said({ ...none, why: 'failed' })).toEqual(['Claude Code could not say which models it has. It is asked again by itself.', 0])
+    expect(said({ ...some, why: 'late' })).toEqual(['Claude Code did not answer in time when it was last asked. These are the models it named before.', 1])
+    expect(said({ ...some, why: 'failed' })).toEqual([
+      'Claude Code could not say which models it has when it was last asked. These are the ones it named before.',
+      1,
+    ])
+    expect(said({ ...none, why: 'none' }, 'opencode')).toEqual(['OpenCode lists no models on studio. Once it has one there, it is listed here.', 0])
+    expect(said({ ...some, more: 1200 }, 'opencode')).toEqual(['OpenCode has 1,200 more, which are not listed here.', 1])
+    expect(said({ ...none, more: 2 }, 'opencode')).toEqual([
+      'The names of OpenCode’s models are ones that a start cannot give it, so they are not listed here.',
+      0,
+    ])
+    expect(said({ ...none, why: 'late' }, 'claude-code', true)).toEqual([
+      'T3 Code did not answer in time when it was asked which models it has. It is asked again by itself.',
+      0,
+    ])
+    expect(said({ ...none, why: 'none' }, 'claude-code', true)).toEqual(['T3 Code offers no model for Claude Code on studio.', 0])
+    expect(said(null, 'opencode')).toEqual(['studio has not said which models OpenCode has. Where the It there is older than this one, update it.', 0])
+    expect(said(null, 'hermes')).toEqual([
+      'Hermes Agent names its models only inside a conversation, so they cannot be listed here. It starts with the one set in Hermes Agent.',
+      0,
+    ])
+  })
+
+  test('of an app that has models of several, each is found by whom it is reached through, and takes an effort only with a model', () => {
+    const m: MachineRow = {
+      ...laptop,
+      startModels: {
+        opencode: {
+          models: [
+            { id: 'opencode/big-pickle', label: 'Big Pickle', from: 'opencode' },
+            { id: 'openrouter/anthropic/claude-opus-5.6', label: 'Claude Opus 5.6', efforts: ['low', 'high'], from: 'openrouter' },
+          ],
+          efforts: ['low', 'high'],
+        },
+      },
+    }
+    const its = appRows([m], m, NOW)
+    expect(modelsFound(its, m, false, 'openrouter').map((x) => [x.name, x.from])).toEqual([['Claude Opus 5.6', 'openrouter']])
+    expect(modelsFound(its, m, false, 'pickle').map((x) => x.id)).toEqual(['opencode/big-pickle'])
+    const app = routeFor(m, 'opencode', false)
+    expect(effortsOf(m, app, null)).toEqual([])
+    expect(effortsOf(m, app, 'openrouter/anthropic/claude-opus-5.6')).toEqual(['low', 'high'])
   })
 })
 

@@ -4,7 +4,7 @@ import { act, createElement, type ReactNode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import { type Asker, Unanswered } from './backend'
-import { Dialog, type Now, useAsk } from './dialog'
+import { breakable, Dialog, type Now, useAsk } from './dialog'
 import { navigate } from './lib'
 
 /** What was said over the screen. */
@@ -198,4 +198,29 @@ test('it opens at its top, though the button that has the keyboard is at its foo
   }
   expect(document.activeElement?.textContent).toBe('Next')
   expect(document.querySelector<HTMLElement>('.modal-panel')!.scrollTop).toBe(0)
+})
+
+test('a command’s words may break after a slash, a mark of a query and a dot with more after it, and nowhere else', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  /** The words as they are drawn, with `|` where they may break and what may not break in brackets. */
+  const drawn = async (text: string) => {
+    await act(async () => root.render(breakable(text)))
+    expect(host.textContent).toBe(text)
+    return host.innerHTML
+      .replaceAll('<wbr>', '|')
+      .replace(/<span class="nobr">(.*?)<\/span>/g, '[$1]')
+      .replaceAll('&amp;', '&')
+  }
+  const cases = [
+    ['it network on', 'it network on'],
+    ['https://it.example.com/pair?code=AB12&on=1.5', 'https://|it.|example.|com/|pair?|code=|AB12&|on=|1.5'],
+    ['curl -fsSL https://a-b.dev/install.sh | sh', 'curl [-fsSL] https://|[a-b.]|dev/|install.|sh | sh'],
+    ['cd ~/a  &&\nls ../b/', 'cd ~/|a  &|&\nls ../|b/'],
+    ['http://192.168.1.20:4700/', 'http://|192.168.1.20:4700/'],
+    ['a?/b //c. d.. e.f', 'a?/|b //|c. d.. e.|f'],
+    ['', ''],
+  ]
+  for (const [text, parts] of cases) expect(await drawn(text!), text).toBe(parts)
+  await act(async () => root.unmount())
 })
