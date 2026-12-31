@@ -24,6 +24,7 @@ export const ROOT_FILES = [
   'updates-off',
   'releases.json',
   'connector.json',
+  'connector.lock.kept',
   'connector.sock',
   'connector.new',
   'heard.json',
