@@ -4,7 +4,7 @@
 // own plugin commands, from files this program carries, and removed the same way. Nothing in
 // a harness is patched, wrapped or replaced.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -114,8 +114,9 @@ const UNSAFE: Ran = {
   out: '',
   err: 'A path on this machine has a character that cannot be passed safely to a command on Windows, so the command was not run and nothing was changed.',
 }
-/** Read-only discovery shares answers, including failures, only until that pass ends. */
-const detection = new AsyncLocalStorage<Map<string, Promise<Ran>>>()
+/** Read-only discovery shares answers, including failures, only until that pass ends. One that is broken off runs no further command. */
+const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal }>()
+const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
 /**
  * While one app is being connected, what it has answered is kept until it is run to do something
  * that may change the answer: each start of an app is a second or so on some machines, and
@@ -143,11 +144,13 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
   const key = JSON.stringify([bin, args, env, noAnswers])
   const asks = ONLY_ASKS.test(args.join(' '))
   if (!asks) kept?.clear()
-  const previous = (pass ?? kept)?.get(key)
+  const previous = (pass?.answers ?? kept)?.get(key)
   if (previous) return previous
+  if (pass?.brokenOff?.aborted) return Promise.resolve(BROKEN_OFF)
   const result = new Promise<Ran>((resolve) => {
     const limit = pass ? Math.min(timeoutMs, 15_000) : timeoutMs
     let late: NodeJS.Timeout | undefined
+    let killed: ReturnType<typeof setTimeout> | undefined
     const child = execFile(
       bin,
       words,
@@ -161,6 +164,10 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
       },
       (err, out, stderr) => {
         clearTimeout(late)
+        clearTimeout(killed)
+        pass?.brokenOff?.removeEventListener('abort', end)
+        // One that ends well when it is told to has still not said all it had to say
+        if (pass?.brokenOff?.aborted) return resolve(BROKEN_OFF)
         resolve({
           ok: !err,
           out: String(out).trim(),
@@ -174,9 +181,23 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
     // that does stop may first have its settings to write to their end
     late = setTimeout(() => child?.kill?.('SIGKILL'), limit + ENDED_AFTER_MS)
     late.unref()
+    // On Windows a shell runs the command, so what the shell started is ended with it. Elsewhere the
+    // command may be a wrapper that npm put there: it passes on to the program it started that it is
+    // to end, which it cannot where it is killed itself, and that program holds the output open too
+    const end = () => {
+      if (windows && child.pid) {
+        spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'))
+        return
+      }
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      child.kill('SIGTERM')
+      killed = setTimeout(() => child.kill('SIGKILL'), 1000)
+    }
+    pass?.brokenOff?.addEventListener('abort', end, { once: true })
     if (noAnswers) child?.stdin?.end()
   })
-  pass?.set(key, result)
+  pass?.answers.set(key, result)
   if (kept && asks) {
     const forget = () => kept.get(key) === result && kept.delete(key)
     kept.set(key, result)
@@ -2243,13 +2264,14 @@ const statusOf = async (id: Harness, known?: string): Promise<HarnessStatus | nu
 
 /**
  * Every harness found on this machine, and whether It is connected to it. One that is in
- * `settled` has just been looked at, and is taken as it stands there.
+ * `settled` has just been looked at, and is taken as it stands there. Once `brokenOff` says so,
+ * the commands that run are ended, no other is run, and what it gives says nothing.
  */
-export async function detectAll(settled: readonly HarnessStatus[] = []): Promise<HarnessStatus[]> {
+export async function detectAll(settled: readonly HarnessStatus[] = [], { brokenOff }: { brokenOff?: AbortSignal } = {}): Promise<HarnessStatus[]> {
   // IT_HARNESSES limits which harnesses are looked for at all: for tests, and for a machine
   // where one of them should be left entirely alone
   const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
-  const found = await detection.run(new Map(), () =>
+  const found = await detection.run({ answers: new Map(), brokenOff }, () =>
     Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => settled.find((s) => s.id === id) ?? statusOf(id).catch(() => null))),
   )
   return found.filter((s): s is HarnessStatus => s !== null)
