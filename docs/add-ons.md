@@ -154,8 +154,8 @@ When you start a workspace from Pages, the machine you chose starts the agent ap
 
 | Agent app | What It runs | What it may do |
 |---|---|---|
-| Claude Code | `claude --print --session-id <id> --permission-mode <mode> --allowedTools Bash(it:*)` | What the mode you chose for the start allows, one of the modes Claude Code offers a run with nobody at the keyboard, each as [A reopened Claude Code conversation](#a-reopened-claude-code-conversation) says. Where Claude Code will not start that mode, a lesser one is used, as for a reopened conversation |
-| Codex | `codex exec --skip-git-repo-check -`, with its sandbox and who approves set on the command line | What the mode you chose allows, of Full Access, Approve for me, Ask for approval and Read Only, each as it is for a reopened conversation. Where It cannot tell that the Codex there has its automatic reviewer, Approve for me runs as Ask for approval |
+| Claude Code | `claude --print --session-id <id> --permission-mode <mode> --allowedTools Bash(it:*)` | What the mode you chose for the start allows, one of the modes Claude Code offers a run with nobody at the keyboard, each as [A reopened Claude Code conversation](#a-reopened-claude-code-conversation) says. Where Claude Code will not start that mode, a lesser one is used, as for a reopened conversation, and the workspace says which and why. Where it was Auto, only starts with the same model in that folder are asked for the lesser one for the next hour |
+| Codex | `codex exec --skip-git-repo-check -`, with its sandbox and who approves set on the command line | What the mode you chose allows, of Full Access, Approve for me, Ask for approval and Read Only, each as it is for a reopened conversation. Where It cannot tell that the Codex there has its automatic reviewer, Approve for me runs as Ask for approval, and the workspace says so |
 | Pi | `pi --print` | Whatever it does in a window |
 | OpenCode | `opencode run` | Whatever your OpenCode settings allow without asking |
 | Hermes Agent | `hermes chat --query-file -` | Whatever your Hermes settings allow without asking |
