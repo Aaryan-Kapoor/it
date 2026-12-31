@@ -120,9 +120,9 @@ const turn = () => new Promise<void>((r) => realTimeout(r, 1))
 /** The time as it is, also while a test moves the clock. */
 const clock = performance.now.bind(performance)
 /** Waits, in turns of the machine's own, for something that is on its way and takes no time by the clock. */
-async function arrived(what: () => boolean): Promise<void> {
-  for (const end = clock() + 20_000; !what(); ) {
-    if (clock() > end) throw new Error('what the test waited for did not arrive')
+async function arrived(what: () => boolean, waitsFor = 'what the test waited for', ms = 20_000): Promise<void> {
+  for (const end = clock() + ms; !what(); ) {
+    if (clock() > end) throw new Error(`${waitsFor} did not arrive`)
     await act(turn)
   }
 }
@@ -161,6 +161,17 @@ function framed() {
     await act(() => pause(waitMs))
     return heard
   }
+  /**
+   * Waits until the site has heard all that was sent on a channel so far, however slow the computer. It hears
+   * a channel in order, so a write of nothing is sent behind it, which it refuses at once. That answer is taken
+   * out of what was `heard` on the channel again.
+   */
+  const allHeard = async (port: MessagePort, heard: any[]) => {
+    const behind = () => heard.findIndex((m) => m.requestId === 'r-behind')
+    port.postMessage({ type: 'it:store', requestId: 'r-behind', changes: [] })
+    await arrived(() => behind() >= 0, 'the answer to what was sent behind the action', 10_000)
+    heard.splice(behind(), 1)
+  }
   /** A document of the page's loads in the frame: one of It's, which answers, or one that answers nothing, as `about:blank` does. */
   const loads = (answers = true) =>
     act(async () => {
@@ -168,7 +179,7 @@ function framed() {
       frame.dispatchEvent(new Event('load'))
       await pause()
     })
-  return { frame, fromFrame, ports, send, posted, loads }
+  return { frame, fromFrame, ports, send, allHeard, posted, loads }
 }
 /** Shows a page, up to the point where the page's own script can say hello. */
 async function show() {
@@ -1460,7 +1471,7 @@ describe('players and maps the site hosts over a page', () => {
       const heard: any[] = []
       next.onmessage = (m) => heard.push(m.data)
       next.postMessage(action('slow-0001'))
-      await act(() => pause(60))
+      await page.allHeard(next, heard)
       answer()
       await act(() => pause(100))
       expect(submitted().map((e) => e.clientActionId)).toEqual(['slow-0001'])
@@ -1505,7 +1516,7 @@ describe('players and maps the site hosts over a page', () => {
       const heard: any[] = []
       next.onmessage = (m) => heard.push(m.data)
       for (const id of ids) next.postMessage({ ...action(id), again: true })
-      await act(() => pause(100))
+      await page.allHeard(next, heard)
       answer()
       await act(() => pause(200))
       const results = heard.filter((m) => m.type === 'it:result')
@@ -1581,23 +1592,20 @@ describe('players and maps the site hosts over a page', () => {
           await pause()
         })
       },
-      /** The document is back, with a new channel, and sends the action again as it was. */
+      /**
+       * The document is back, with a new channel, and sends the action again as it was, and the site has heard it.
+       * Gives what the site says on the channel, and what waits until it has said what became of the action, for a
+       * test that has more to do before that. Each is waited for by itself: beside other steps it would end in the
+       * middle of one of them on a slow computer, and React would draw nothing for the tests after it.
+       */
       sentAgain: async () => {
         await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
-        return page.send(page.ports().at(-1)!, { ...action(id), again: true }, 200)
-      },
-      /**
-       * The same, for a test that has more to do before it is answered: gives back at once what the
-       * document is told, which grows as it is. Waited for beside other steps, `sentAgain` would end in
-       * the middle of one of them on a slow computer, and React would draw nothing for the tests after it.
-       */
-      sendsAgain: async () => {
-        await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
-        const heard: any[] = []
         const port = page.ports().at(-1)!
-        port.onmessage = (said) => heard.push(said.data)
+        const heard: any[] = []
+        port.onmessage = (m) => heard.push(m.data)
         port.postMessage({ ...action(id), again: true })
-        return heard
+        await page.allHeard(port, heard)
+        return { heard, told: () => arrived(() => heard.some((m) => m.requestId === `r-${id}`), 'the word of what became of the action', 10_000) }
       },
     }
   }
@@ -1611,7 +1619,8 @@ describe('players and maps the site hosts over a page', () => {
       held.answer()
       await act(() => pause(300))
       expect(submitted().map((e) => e.clientActionId)).toEqual(['busy-0001', 'busy-0001'])
-      const heard = await held.sentAgain()
+      const { heard, told } = await held.sentAgain()
+      await told()
       expect(heard.find((m) => m.type === 'it:result')).toEqual({ type: 'it:result', requestId: 'r-busy-0001', ok: true, actionId: 'action-1' })
       expect(submitted().length).toBe(2)
     } finally {
@@ -1625,11 +1634,10 @@ describe('players and maps the site hosts over a page', () => {
     try {
       await held.gone()
       // Sent again while It's answer is still on its way: it waits on it, so the page is there to be told
-      const heard = await held.sendsAgain()
-      await act(() => pause(50))
+      const { heard, told } = await held.sentAgain()
       submitBusy = true
       held.answer()
-      await arrived(() => heard.some((m) => m.type === 'it:result'))
+      await told()
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({ requestId: 'r-trans-0001', ok: false, error: 'It is busy. Try again in a moment.' })
       // Lost again, and sent again: what became of it is not known here, and it is not said to be refused
       await held.gone()
@@ -1702,15 +1710,14 @@ describe('players and maps the site hosts over a page', () => {
           },
         },
       })
-      const heard = await held.sendsAgain()
-      await act(() => pause(100))
+      const { heard, told } = await held.sentAgain()
       // Eight days on, the other tab lets go
       await act(async () => {
         vi.advanceTimersByTime(8 * 86400_000)
         await pause()
       })
       letGo()
-      await arrived(() => heard.some((m) => m.type === 'it:result'))
+      await told()
       await act(() => pause(100))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({
         requestId: 'r-fate-0001',
@@ -1739,7 +1746,8 @@ describe('players and maps the site hosts over a page', () => {
         vi.advanceTimersByTime(8 * 86400_000)
         await pause()
       })
-      const heard = await held.sentAgain()
+      const { heard, told } = await held.sentAgain()
+      await told()
       expect(heard.find((m) => m.type === 'it:result')).toEqual({ type: 'it:result', requestId: 'r-kept-0001', ok: true, actionId: 'action-1' })
       expect(submitted().length).toBe(2)
     } finally {
@@ -1762,7 +1770,7 @@ describe('players and maps the site hosts over a page', () => {
       const next = held.page.ports().at(-1)!
       next.onmessage = (m) => heard.push(m.data)
       next.postMessage({ ...action('tabs-0001'), again: true })
-      await act(() => pause(100))
+      await held.page.allHeard(next, heard)
       // It waits while the browser holds it; then another tab sends it, and it is gone from here with nothing said of how
       expect(heard.filter((m) => m.type === 'it:result')).toEqual([])
       submitLostAlways = false
