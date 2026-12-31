@@ -39,6 +39,7 @@ import { isPrivate, listenAt, networkCards } from './network'
 import { createPush, type Push } from './push'
 import { answerSite, BUILT, hostOf, type Site, spelled } from './site'
 import { inTailnet, isLoopback, tailnetName } from './tailnet'
+import { clockBehind } from './time'
 
 /** The content package: it shows pages on their port, takes uploads, and does what the backend asks of it. */
 export type Content = ReturnType<typeof createContent>
@@ -600,12 +601,17 @@ export function makeDoor(config: ServiceConfig, backend: Backend, say: (line: st
     // functions need no new route or argument, and no database or administrator details leave.
     // With it goes the version of It that runs, which a tab opened before an update compares
     // with the site it is running, and asks to be reloaded by where it is older
+    // Where this computer's clock was set back, for how long that holds everything up: a length, since the browser's clock is another
     if (url.pathname === '/session/token' && answered.status === 200 && !answered.headers.has('content-encoding')) {
       try {
+        const until = clockBehind()
         const token = JSON.parse(new TextDecoder().decode(bytes))
         if (token && typeof token.token === 'string' && (token.role === 'owner' || token.role === 'screen')) {
           bytes = new TextEncoder().encode(
-            JSON.stringify({ ...token, service: { functions: backend.behind ? 'retained' : 'current', version: VERSION } }),
+            JSON.stringify({
+              ...token,
+              service: { functions: backend.behind ? 'retained' : 'current', version: VERSION, ...(until ? { behindMs: until - Date.now() } : {}) },
+            }),
           ).buffer
           says.set('cache-control', 'no-store')
         }

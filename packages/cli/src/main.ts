@@ -172,6 +172,7 @@ import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
 import { funnelSaid, funnelWarning, inspectFunnel, servedAs, tailnetAddresses, tailnetName } from './serve/tailnet'
+import { behindSaid } from './serve/time'
 import * as service from './service'
 import {
   type AddonOutcome,
@@ -3591,6 +3592,8 @@ async function status(a: Args) {
         ? `It is still running as ${runs}, older than this program, ${VERSION}. Run \`it setup\` to start it again as ${VERSION}.`
         : `It is still running as ${runs}, older than this program, ${VERSION}: stop \`it serve\` where it is running, and start it again.`
       : undefined
+  // The clock of this computer was set back: whatever else was refused just now was refused for that
+  if (typeof connector.clockBehind === 'number' && !blocked) hint = behindSaid(connector.clockBehind)
   // The Claude Code conversations open on this machine that have not loaded It's add-on, as its connector told It
   const unloaded = typeof machine?.notLoaded === 'number' ? machine.notLoaded : 0
   const reload = unloaded
@@ -4995,6 +4998,17 @@ function crashed(err: unknown): void {
     failing.commandCrashed(cmd, err)
   } catch {}
 }
+/**
+ * A command that was refused, or had no answer, on a computer whose clock was set back: trying
+ * again will do no better until the clock has come to where it was. So that is said first, where
+ * the connector here knows of it. What the refusal says to do stands after it: it may be what
+ * keeps a thing from being done twice, once It works again.
+ */
+async function withClock(p: Problem): Promise<Problem> {
+  if (!['rate_limited', 'unavailable', 'timeout', 'error', 'offline'].includes(p.code)) return p
+  const until = (await connectorHealth().catch(() => null))?.clockBehind
+  return typeof until === 'number' ? new Problem(p.message, p.code, [behindSaid(until), p.hint].filter(Boolean).join(' ')) : p
+}
 main(words).then(
   () => {
     clearInterval(whileItRuns)
@@ -5004,10 +5018,10 @@ main(words).then(
     if (!['wait', 'serve'].includes(words[0] ?? '')) process.exitCode ??= 0
     return left()
   },
-  (err) => {
-    clearInterval(whileItRuns)
+  async (err) => {
     // A write into It's folder that the system refused is a sandbox's doing, and is said as that, never in the system's own words
-    const p = err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err))
+    const p = await withClock(err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err)))
+    clearInterval(whileItRuns)
     counted(p.code)
     crashed(err)
     failure(p, outputArgs(words.slice(1)))

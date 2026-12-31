@@ -7608,6 +7608,60 @@ describe.skipIf(process.platform === 'win32')('what a command printed, when the 
     })
 })
 
+/** Something that answers on a port as this machine's connector does, with each answer sealed by the token as the connector seals it. `more` is what it says of itself beside that. */
+async function connector(m: { it: string }, more: Record<string, unknown> = {}) {
+  const token = 'ab'.repeat(24)
+  const asked: string[] = []
+  const server = http.createServer((req, res) => {
+    asked.push(req.url ?? '')
+    const text = JSON.stringify({ ok: true, version: 'x', pid: 1, ...more })
+    const seal = createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n200\n${text}`).digest('hex')
+    res.writeHead(200, { 'content-type': 'application/json', 'x-it-mac': seal }).end(text)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  writeFileSync(
+    path.join(m.it, 'connector.json'),
+    JSON.stringify({ port: (server.address() as net.AddressInfo).port, token, pid: process.pid, version: 'x', startedAt: 0 }),
+  )
+  return { asked, close: () => new Promise<void>((r) => void server.close(() => r())) }
+}
+
+describe('on a computer whose clock was set back', () => {
+  test('It says until when it waits, where it is asked how it stands and where a command is refused for it, and nowhere else', async () => {
+    const until = Date.now() + 40 * 60_000
+    for (const clockBehind of [until, undefined]) {
+      const m = machine()
+      const b = await backend(m, (asked) =>
+        asked.path === 'machines:me'
+          ? { id: 'machine-1', name: 'the laptop', wanted: [] }
+          : asked.path === 'artifacts:list'
+            ? new Refusal({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' })
+            : new Refusal({ code: 'not_found', message: 'No such page.' }),
+      )
+      const local = await connector(m, clockBehind ? { clockBehind } : {})
+      try {
+        const words = clockBehind ? expect.stringMatching(/clock was set back.*set it right/) : undefined
+        expect(printed(await run(m, ['status'], b.env)).hint).toEqual(words)
+        const refused = await run(m, ['list'], b.env)
+        expect([refused.code, error(refused)]).toEqual([
+          1,
+          { code: 'rate_limited', message: 'Too many requests. Try again in a moment.', ...(words ? { hint: words } : {}) },
+        ])
+        // What keeps a page from being made twice is said as well, after it
+        const unsure = error(await run(m, ['create', 'Plan', '--id', 'plan', '--html', '<p>x</p>'], b.env))
+        expect([unsure.code, unsure.hint]).toEqual(['unavailable', expect.stringMatching(/check with `it list` whether the page is there/)])
+        if (clockBehind) expect(unsure.hint).toMatch(/^This computer’s clock was set back.*Run the same command again/)
+        local.asked.length = 0
+        const other = await run(m, ['state', 'plan'], b.env)
+        expect([error(other).code, error(other).hint, local.asked]).toEqual(['not_found', undefined, []])
+      } finally {
+        await local.close()
+        await b.close()
+      }
+    }
+  }, 60_000)
+})
+
 describe.skipIf(process.platform === 'win32')('with a proxy named in the environment', () => {
   /** Something that takes whatever is sent to it as a proxy would, notes the first line of each thing asked, and passes nothing on. */
   async function collecting() {
@@ -7632,24 +7686,6 @@ describe.skipIf(process.platform === 'win32')('with a proxy named in the environ
       close: () => new Promise<void>((r) => void server.close(() => r())),
     }
   }
-  /** Something that answers on a port as this machine's connector does, with each answer sealed by the token as the connector seals it. */
-  async function connector(m: { it: string }) {
-    const token = 'ab'.repeat(24)
-    const asked: string[] = []
-    const server = http.createServer((req, res) => {
-      asked.push(req.url ?? '')
-      const text = JSON.stringify({ ok: true, version: 'x', pid: 1 })
-      const seal = createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n200\n${text}`).digest('hex')
-      res.writeHead(200, { 'content-type': 'application/json', 'x-it-mac': seal }).end(text)
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    writeFileSync(
-      path.join(m.it, 'connector.json'),
-      JSON.stringify({ port: (server.address() as net.AddressInfo).port, token, pid: process.pid, version: 'x', startedAt: 0 }),
-    )
-    return { asked, close: () => new Promise<void>((r) => void server.close(() => r())) }
-  }
-
   for (const [name, runtime, told] of [
     ['Node told to use the environment’s proxy', process.execPath, { NODE_USE_ENV_PROXY: '1' }],
     ['Bun', bun, {}],

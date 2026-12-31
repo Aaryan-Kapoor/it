@@ -38,6 +38,7 @@ import { startOffline } from './offline'
 import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
 import { watchTask } from './task'
+import { askTime } from './time'
 
 /** How often the file by which the service is asked to stop is looked for, which costs next to nothing. */
 const STOP_LOOK_MS = 100
@@ -269,6 +270,7 @@ async function here(
   since = performance.now()
   const backend = await startBackend(config, say, asked.signal)
   tookSaid(say, 'backend_start', since)
+  if (backend.behind === undefined) void askTime(() => asAdmin(backend, 'bridge:time', {}), say)
   // How long the backend takes to answer its first question once it has started, which it is
   // asked through the door by everything that asks whether It is running: written down only
   // where that is long

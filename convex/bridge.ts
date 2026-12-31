@@ -172,6 +172,9 @@ export const enrollInvited = internalMutation({
   },
 })
 
+/** The time in a mutation, for the service to hold against the clock: where the clock was set back, it stands where it was. Nothing is written. */
+export const time = internalMutation({ args: {}, handler: async () => Date.now() })
+
 export const machine = internalQuery({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {

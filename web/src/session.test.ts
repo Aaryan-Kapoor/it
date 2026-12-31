@@ -100,6 +100,22 @@ describe('whether this browser is paired', () => {
     expect(session.current().service).toEqual({ functions: 'current' })
   })
 
+  test('the door says for how long things wait where the clock was set back, which is kept as a moment by this device’s clock', async () => {
+    let service: unknown = { functions: 'current', behindMs: 60_000 }
+    door(() => paired({ service }))
+    const session = await load()
+    const before = Date.now()
+    await session.begin()
+    const until = session.current().service?.behindUntil
+    expect(until).toBeGreaterThanOrEqual(before + 60_000)
+    expect(until).toBeLessThanOrEqual(Date.now() + 60_000)
+    for (const behindMs of [0, -5, 'soon', null]) {
+      service = { functions: 'current', behindMs }
+      await session.token(true)
+      expect(session.current().service).toEqual({ functions: 'current' })
+    }
+  })
+
   test('a 401 means this browser is not paired, and there is no token to give', async () => {
     door(() => refused)
     const session = await load()
