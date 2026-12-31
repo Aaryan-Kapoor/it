@@ -49,11 +49,13 @@ for (const [name, type] of BROWSERS) {
 /**
  * The site. The first load of the frame that its document answers for is the document's own. It
  * cannot tell whose any later one is, so it closes the channel there and says so (web/src/mount.tsx).
+ * A state is counted where no channel is open to send it over too, as the backend counts each: a
+ * page that is given two under one revision takes the second for one it was told already.
  */
 const SITE = `<!doctype html><body><script>
   const frame = Object.assign(document.createElement('iframe'), { sandbox: 'allow-scripts', width: 400, height: 300, src: '/page.html' })
   let port = null, answered = '', nonce = '', counted = false, unclaimed = false, now = { said: 'first' }, revision = 1
-  window.site = { channels: 0, get open() { return port !== null }, settled: 0, heard: [], state(state) { now = state; port?.postMessage({ type: 'it:state', state, revision: ++revision }) } }
+  window.site = { channels: 0, get open() { return port !== null }, settled: 0, heard: [], state(state) { now = state; revision++; port?.postMessage({ type: 'it:state', state, revision }) } }
   frame.addEventListener('load', () => {
     unclaimed = true
     if (port && !counted) {
@@ -248,6 +250,23 @@ describe.each(BROWSERS)('a page that writes its document again, in %s', (_name, 
     expect(told).toEqual([...new Set(told)])
     expect([told[0], told.at(-1)]).toEqual(['first', 'state 8'])
     expect(await acted(frame, 'press')).toBe('done')
+  })
+
+  test.skipIf(!here(type))('a state that comes between two channels is told over the next one, and shown', async () => {
+    const { tab, frame } = await opened()
+    await frame.evaluate(() => {
+      window.told = []
+      ;(window as any).It.onState((state: { said: string }) => window.told.push(state.said))
+    })
+    // Heard after the site's own listener, which has just closed the channel at that load
+    await tab.evaluate(() =>
+      document.querySelector('iframe')?.addEventListener('load', () => {
+        if (!window.site.open) window.site.state({ said: 'second' })
+      }),
+    )
+    expect(await rewritten(tab, frame)).toBe(1)
+    await expect.poll(() => frame.textContent('#now')).toBe('second')
+    await expect.poll(() => frame.evaluate(() => window.told)).toEqual(['first', 'second'])
   })
 
   test.skipIf(!here(type))(
