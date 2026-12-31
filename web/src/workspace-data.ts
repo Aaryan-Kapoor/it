@@ -24,6 +24,8 @@ import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, ty
 
 const NO_MACHINES: readonly MachineRow[] = []
 
+/** The questions `useWorkspace` asks of a workspace, each by its id. */
+export const askedOfWorkspace = () => (backendTakes(TAKES.workspaceTalk) ? [api.workspaces.standing, api.workspaces.messages] : [api.workspaces.get])
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
 export function useWorkspace(key: string) {
   // Where It fails to say how it stands, the workspace stays as it was last said to, with what is typed
