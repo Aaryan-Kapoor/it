@@ -398,6 +398,7 @@ export const USAGE_MAY_BE = {
         'uninstall',
         'skill',
         'tour',
+        'triage',
         'telemetry',
         'upgrade',
         'runs',
