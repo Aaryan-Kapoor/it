@@ -1153,8 +1153,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     instance: unknown
     /** What the add-on said of itself. */
     addon: unknown
-    /** By the conversation: its id, and what is known of it where it counts as listening. */
-    talks: Map<string, { id: string; heard: Talk | undefined }>
+    /** By the conversation: its id, whether a turn of it runs, where the add-on says so, and what is known of it where it counts as listening. */
+    talks: Map<string, { id: string; turn: boolean | undefined; heard: Talk | undefined }>
     /** Ends the request: with the conversations there is something for, or with nothing where this connector holds none open any more. */
     answer: (rang: string[] | null) => void
   }
@@ -6649,6 +6649,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       taking.set(follow(key), { by: r.instance, at: Date.now() })
     }
   }
+  /** What an add-on says of its conversations by asking about each every second is taken to be said for as long as its request is held open: how their turns stand, and that they are here for the thread of T3 Code that runs them. */
+  function saysAgain(r: Ringer): void {
+    if (!chosen(r.harness)) return
+    for (const [key, t] of r.talks) {
+      if (!t.heard) continue
+      if (t.turn !== undefined) {
+        turnsSaid.set(key, { on: t.turn, at: Date.now() })
+        turnSeen(key)
+      }
+      followThread(key, { harness: r.harness, id: t.id })
+    }
+  }
   /** A conversation is listening for as long as a request is held open for it: that is open because its app is there. Seen to before each pass and each answer, however long this program was held up before. */
   function stillOpen(): void {
     for (const r of ringers) if (chosen(r.harness)) for (const t of r.talks.values()) if (t.heard) t.heard.seen = Date.now()
@@ -6845,6 +6857,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         lookedAgainAt = Date.now()
         void lookAgain()
       }
+      // An add-on that asks about a conversation by itself is done with the request it had held open
+      // for it. One that cannot hang up says so with another, and the two can cross: the one it was
+      // done with would then go on saying that no turn runs
+      for (const r of [...ringers]) if (r.harness === harness && r.instance === body.instance && r.talks.has(key)) r.answer([])
       const s = sessions.get(key) ?? { seen: 0, asked: 0, busy: false, busyAt: 0 }
       const isNew = Date.now() - s.seen > KNOWN_MS
       s.seen = s.asked = Date.now()
@@ -6934,7 +6950,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         last.text += cut
         last.brief += `\n${WAS_CUT_OFF_BRIEF}`
       }
-      return [200, { clicks, ring: !deaf.has(body.instance) }]
+      // `turns`: that a request held open is also heard to say how a turn stands, and is ended by one that waits for nothing
+      return [200, { clicks, ring: !deaf.has(body.instance), turns: true }]
     }
     // An add-on asks to be told once there is something for one of its conversations, or that
     // it is open where it has none to ask for, and is answered then, or after a while with
@@ -6945,22 +6962,26 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (closing) return [200, { ok: false }]
       const runtime = heardAddon(harness, body.instance, body.addon)
       if (!runtime) return [400, { error: 'invalid add-on report' }]
+      const wait = typeof body.wait === 'number' && body.wait > 0 ? Math.min(body.wait, RING_MS) : 0
+      // An app that cannot take back a request of its own has the one it holds ended by one that waits for nothing
+      if (!wait) for (const before of [...ringers]) if (before.harness === harness && before.instance === body.instance) before.answer([])
       if (ringers.size >= RINGERS_MOST || deaf.has(body.instance)) return [200, { ok: false }]
       const r: Ringer = { harness, instance: body.instance, addon: body.addon, talks: new Map(), answer: () => {} }
       const there = new Map<string, There | undefined>()
       const asked: unknown[] = runtime.state === 'active' && Array.isArray(body.talks) ? body.talks.slice(0, RING_TALKS) : []
-      for (const t of asked as ({ session?: unknown; there?: unknown } | null)[]) {
+      for (const t of asked as ({ session?: unknown; turn?: unknown; there?: unknown } | null)[]) {
         if (typeof t?.session !== 'string' || !t.session) continue
         const id = t.session.slice(0, 200)
         const key = keyOf(harness, id)
         // Counted as listening only where its clicks are given to it: an app that is not connected is not
-        r.talks.set(key, { id, heard: chosen(harness) ? sessions.get(key) : undefined })
+        r.talks.set(key, { id, turn: typeof t.turn === 'boolean' ? t.turn : undefined, heard: chosen(harness) ? sessions.get(key) : undefined })
         there.set(key, thereOf(t.there))
       }
       // Before it is looked whether there is something for it: a run may have to give way to it first
       speaksFor(r, there)
-      const rang = rangFor(r)
-      const wait = typeof body.wait === 'number' && body.wait > 0 ? Math.min(body.wait, RING_MS) : 0
+      saysAgain(r)
+      // One that waits for nothing is not listened to for its answer: told of a click by it, an add-on would keep it from another window
+      const rang = wait ? rangFor(r) : []
       if (rang.length || !wait || gone()) return [200, { ok: true, rang }]
       return new Promise((resolve) => {
         const timer = setTimeout(() => r.answer([]), wait)
@@ -8149,6 +8170,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       heardAddon(r.harness, r.instance, r.addon)
       speaksFor(r)
       if (r.harness === 'pi' && chosen('pi')) for (const [key, t] of r.talks) if (t.heard) forgetPiMarks(key)
+      saysAgain(r)
     }
     for (const { with: w } of held.values())
       if (w?.told !== undefined && steady() - w.told > TOLD_MS) {

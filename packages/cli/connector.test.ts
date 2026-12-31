@@ -11029,8 +11029,11 @@ process.stdin.on('end', () => {
     await until(() => rang !== undefined, 20_000)
     expect(await held).toEqual({ ok: true, rang: [id] })
     expect(await known()).toEqual([])
-    await local(`/clicks?harness=pi&session=${id}&receipts=1`, { method: 'POST', body: window })
-    expect(await known()).toEqual([`pi:${id}`])
+    // It asks again every second. The first may come within the half second in which it could be the last word of the run's own add-on
+    await until(async () => {
+      await local(`/clicks?harness=pi&session=${id}&receipts=1`, { method: 'POST', body: window })
+      return (await known())?.includes(`pi:${id}`) === true
+    }, 10_000)
   }, 180_000)
 })
 
@@ -13077,7 +13080,7 @@ describe('an add-on that has the connector hold a request open until there is so
     test(`over its ${over} it is told that it may, hears of a click as it is taken for it, and is given the click when it asks`, async () => {
       const info = await start(over)
       expect((await asks(info, '/addon', { harness: 'pi', instance: 'one', addon }).answer)?.said).toMatchObject({ ok: true, ring: true })
-      expect(await clicksOf(info)).toEqual({ clicks: [], ring: true })
+      expect(await clicksOf(info)).toEqual({ clicks: [], ring: true, turns: true })
       const held = ring(info, ['conversation-1'])
       await dealtWith()
       expect(held.over()).toBe(false)
@@ -13152,12 +13155,38 @@ describe('an add-on that has the connector hold a request open until there is so
     expect((await clicksOf(info, 'conversation-2', 'two')).ring).toBe(true)
   }, 20_000)
 
+  test('an app that cannot hang up has its request ended by one that waits for nothing, and by asking about the conversation, which leaves another program’s alone', async () => {
+    const info = await start()
+    await clicksOf(info)
+    await clicksOf(info, 'conversation-2', 'two')
+    const other = ring(info, ['conversation-2'], { instance: 'two' })
+    for (const ends of [() => ring(info, ['conversation-1'], { wait: 0 }).answer, () => clicksOf(info)]) {
+      const held = ring(info, ['conversation-1'])
+      await dealtWith()
+      expect(held.over()).toBe(false)
+      await ends()
+      expect((await held.answer)?.said).toEqual({ ok: true, rang: [] })
+    }
+    await dealtWith()
+    expect(other.over()).toBe(false)
+  })
+
+  test('a window that ends its request just as a click comes does not keep the click from the other window', async () => {
+    const info = await start()
+    for (const window of ['one', 'two']) await clicksOf(info, 'conversation-1', window)
+    offered(click(1))
+    await until(() => claimed().includes('click-1'))
+    expect((await ring(info, ['conversation-1'], { wait: 0 }).answer)?.said).toEqual({ ok: true, rang: [] })
+    expect((await ring(info, ['conversation-1'], { instance: 'two' }).answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    expect((await clicksOf(info, 'conversation-1', 'two')).clicks.map((c) => c.id)).toEqual(['click-1'])
+  })
+
   test('of two windows with the same conversation open, one is told of a click, and the other only once that one has stopped asking', async () => {
     const info = await start()
     for (const window of ['one', 'two']) await clicksOf(info, 'conversation-1', window)
     const one = ring(info, ['conversation-1'])
     await dealtWith()
-    const two = ring(info, ['conversation-1'], { instance: 'two' })
+    let two = ring(info, ['conversation-1'], { instance: 'two' })
     await dealtWith()
     offered(click(1))
     expect((await one.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
@@ -13176,6 +13205,9 @@ describe('an add-on that has the connector hold a request open until there is so
     expect(two.over()).toBe(false)
     // Nor is it given any where it asks all the same, as one that asks every second does
     expect((await clicksOf(info, 'conversation-1', 'two')).clicks).toEqual([])
+    two = ring(info, ['conversation-1'], { instance: 'two' })
+    await dealtWith()
+    expect(two.over()).toBe(false)
     given = (await clicksOf(info)).clicks
     await local('/ack', { method: 'POST', body: { ids: given.map((c) => c.id), receipts: given.map((c) => c.receipt) } })
     const again = ring(info, ['conversation-1'])

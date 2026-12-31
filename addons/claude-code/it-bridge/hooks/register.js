@@ -11,9 +11,13 @@
 // own message, since it was the person who acted: which page, what was done, and the id by
 // which Claude reads the rest with `it action`. Nothing the page sent is put into those words.
 //
-// It asks the connector on this machine once a second and never holds a request open: in
-// Claude Code 2.1.287, a call left open when a turn ends delays the host's next message until
-// it returns. Ownership, retries and receipts live in the connector.
+// It asks the connector on this machine for the clicks. Once there are none, and while no turn
+// runs, it has the connector hold one request open that is answered when there are (`/ring`),
+// and asks for them then. While a turn runs it asks once a second and holds none open: in Claude
+// Code 2.1.287, and in 2.1.354 still, a call left open when a turn ends delays the host's next
+// message, by five seconds. So the one that is open as a turn begins is ended there and then. A
+// connector from before it could hold one is asked once a second throughout.
+// Ownership, retries and receipts live in the connector.
 const HARNESS = 'claude-code'
 const ADDON_VERSION = 'IT_ADDON_BUILD'
 const INSTANCE = Math.random().toString(36).slice(2)
@@ -103,17 +107,21 @@ async function itFolder($) {
 async function find($) {
   if (Date.now() - lookedAt < (connector ? 30000 : 3000)) return connector
   lookedAt = Date.now()
+  connector = await noted($)
+  return connector
+}
+/** How to reach the connector, as its file says now. */
+async function noted($) {
   const home = await itFolder($)
-  connector = null
   try {
     const c = JSON.parse(await $.fs.read(`${home}/connector.json`))
     // Only a token and a port number are taken from the file. The socket is always the one in
     // that same folder, whatever the file says, so nothing in it can point anywhere else.
     const socket = typeof c.socket === 'string' && c.socket ? `${home}/connector.sock` : null
     const port = Number.isInteger(c.port) && c.port > 0 && c.port < 65536 ? c.port : null
-    if (typeof c.token === 'string' && /^[0-9a-f]{16,128}$/.test(c.token) && (socket || port)) connector = { socket, port, token: c.token }
+    if (typeof c.token === 'string' && /^[0-9a-f]{16,128}$/.test(c.token) && (socket || port)) return { socket, port, token: c.token }
   } catch {}
-  return connector
+  return null
 }
 
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -193,9 +201,10 @@ async function proxied($) {
   return throughProxy
 }
 
-const ask = ($, path, body) => within($, 3000, asking($, path, body))
+const ask = ($, path, body, ms = 3000) => within($, ms, asking($, path, body))
 async function asking($, path, body) {
   if (path === '/session' || path.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon(), there: there() }
+  else if (path === '/ring') body = { ...body, instance: INSTANCE, addon: addon() }
   const c = await find($)
   if (!c) return null
   try {
@@ -291,14 +300,14 @@ function handOver($) {
   const before = turns
   const talk = talks
   const held = letGo
-  const refused = (drop) => {
+  const refused = (words) => {
     for (const c of clicks) submitting.delete(c.id)
     // Only for the conversation they were taken for. If another has taken its place since,
     // they are not this one's to hand over, and its refusal says nothing about how soon the
     // new conversation may be tried. Nor once this add-on has let go of what it held since
     // they went off (see `letGo`).
     if (began !== generation || held !== letGo) return
-    const why = typeof drop === 'string' && Object.hasOwn(REFUSALS, drop) ? REFUSALS[drop] : null
+    const why = typeof words === 'string' && Object.hasOwn(REFUSALS, words) ? REFUSALS[words] : null
     // Not where a turn has begun since it went off, which ends what it was refused for
     if (why && before === turns) {
       refusing = { why, at: Date.now() }
@@ -379,7 +388,10 @@ async function lacks($) {
 function tickFrom($) {
   if (ticking) return true
   try {
-    $.clock.every(1000, () => check($).catch(() => {}))
+    $.clock.every(1000, () => {
+      rung = 0
+      return check($).catch(() => {})
+    })
     ticking = true
     lacking.delete('clock')
     return true
@@ -387,6 +399,64 @@ function tickFrom($) {
     lacking.add('clock')
     return false
   }
+}
+
+const RING_MS = 25_000 // how long the connector is asked to hold a request open while it has nothing for this conversation
+const RING_FIRST_MS = 2000 // and how long the first time, and after one that was not answered: only once that is seen to work is one held for longer
+const RINGS_FAILED_MOST = 3 // how many of those in a row may fail: past that this add-on asks every second for as long as the app runs
+const RUNG_MOST = 10 // how many times in one second such a request may be answered and asked anew: past that the next check does it
+let ring = null // the request the connector holds open now: which conversation it is about
+let unheld = 0 // how many of those in a row were not held and answered
+let ringMs = RING_FIRST_MS // how long the next is to be held open
+let rung = 0 // how many of those were answered since the clock last asked
+/**
+ * Has the connector hold a request open until it has something for this conversation. It tells
+ * the connector what asking every second does: that the conversation is listening, and that no
+ * turn of it runs. One that is not answered, or that the connector will not hold, is not asked
+ * for again before the connector has answered an ordinary question.
+ */
+function hold($, id) {
+  const mine = { id }
+  ring = mine
+  void ask($, '/ring', { harness: HARNESS, wait: ringMs, talks: [{ session: id, turn: false, there: there() }] }, ringMs + 3000).then((got) => {
+    if (ring !== mine) return
+    ring = null
+    const there = got?.ok === true && Array.isArray(got.rang)
+    unheld = there ? 0 : unheld + 1
+    // One that was answered at once shows nothing of an answer that comes late
+    if (!there) ringMs = RING_FIRST_MS
+    else if (!got.rang.length) ringMs = RING_MS
+    if (!there || ++rung > RUNG_MOST) return
+    if (got.rang.length) check($).catch(() => {})
+    else hold($, id)
+  })
+}
+/**
+ * Ends the request that is held open. A module cannot hang up on what it has asked, so the
+ * connector is asked to answer it: an add-on holds one open at a time, and one that is asked to
+ * be held for no time at all takes its place. It also says whether a turn runs now.
+ */
+function drop($) {
+  if (!ring) return
+  const { id } = ring
+  ring = null
+  void ask($, '/ring', { harness: HARNESS, wait: 0, talks: [{ session: id, turn: working() }] })
+}
+
+/**
+ * Ends it where another connector has taken the place of the one that holds it, as its file then
+ * says: that one may not know it yet, or be stopped where it stands, and the new one takes a
+ * conversation it has not heard from within seconds to be closed.
+ */
+async function follow($) {
+  const was = connector
+  if (!ring || !was) return
+  const now = await noted($)
+  if (!now || now.token === was.token || connector !== was) return
+  // Asked of the one that holds it, before the new one is asked anything
+  lookedAt = Date.now()
+  drop($)
+  connector = now
 }
 
 // One check at a time: a slow answer must not let them pile up, one more every second
@@ -415,7 +485,10 @@ async function checkOnce($) {
     if (!absent(err)) throw err
     lacking.add('session')
   }
-  if (!addon().delivery) return lacks($)
+  if (!addon().delivery) {
+    drop($)
+    return lacks($)
+  }
   // The same conversation after /clear carries on under a new id, and pages made under the old
   // id follow it there
   const carriedOn = cleared !== null && id !== cleared
@@ -459,6 +532,10 @@ async function checkOnce($) {
     if (moves[0] === move) moves.shift()
   }
   if (refusing && Date.now() - refusing.at > REFUSING_MS) refusing = null
+  await follow($)
+  // The connector had nothing for this conversation, and says so the moment it has
+  if (ring?.id === id && !working()) return
+  drop($)
   const got = await ask($, `/clicks?harness=${HARNESS}&session=${encodeURIComponent(id)}&receipts=1`, {
     turn: working(),
     ...(refusing ? { refuses: refusing.why } : {}),
@@ -495,6 +572,8 @@ async function checkOnce($) {
     )
   for (const c of got.clicks) if (!given.has(c.id) && !submitting.has(c.id) && !pending.some((p) => p.id === c.id)) pending.push(c)
   if (!running) handOver($)
+  // Whatever is offered is asked for again every second, until Claude has it or it is gone
+  if (got.ring === true && got.turns === true && unheld < RINGS_FAILED_MOST && !offered.size && !working() && !ring) hold($, id)
 }
 
 // The id of a conversation that Claude Code said was ended by /clear, until the id it carries
@@ -558,7 +637,8 @@ export function register(on) {
     starting = false
     return next(e)
   })
-  on('session.end', async (_$, e, next) => {
+  on('session.end', async ($, e, next) => {
+    drop($)
     const id = e?.sessionId ?? e?.session_id
     const ending = typeof id === 'string' && id ? id : null
     // A conversation that was cleared, and ends again before the connector was next asked: the
@@ -598,6 +678,7 @@ export function register(on) {
       // Whatever a prompt was refused for may be over: a click that waits is tried again as soon as it can be, and not after the pause its refusals had grown to
       refusals = 0
       refusing = null
+      drop($)
     }
     return next(e)
   })

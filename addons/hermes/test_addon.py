@@ -220,6 +220,11 @@ class Connector:
         self.padding = 0  # above zero, each click offered is padded by this many characters, past what any real answer holds
         self.there = []  # what each asking for clicks said of the add-on's being in the conversation
         self.asking = None  # set to a function, it is called with the conversation each time clicks are asked for, before the answer is given
+        self.rings = False  # whether it can hold a request open until it has something for a conversation, which one from before that cannot
+        self.reports = 0  # how often it was told by a request of its own that the add-on runs
+        self.held = []  # the conversations of each request it holds open now
+        self.stopped = False  # True ends each of those with no answer, as they end with the connector's program
+        self.changed = threading.Condition()  # told of whatever a request that is held open waits for
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -248,6 +253,33 @@ class Connector:
                 if not re.fullmatch(r"[0-9a-f]{16,64}", nonce) or not re.fullmatch(r"[0-9a-f]{64}", given):
                     return False
                 return hmac.compare_digest(seal(outer.token, nonce, ("%s\n%s\n" % (self.command, self.path)).encode() + sent), given)
+
+            def ring(self, body):
+                sessions = [talk["session"] for talk in body["talks"]]
+                there = lambda: [session for session in sessions if outer.offers.get(session)]
+                until = time.monotonic() + body["wait"] / 1000
+                with outer.changed:
+                    outer.held.append(sessions)
+                    while not there() and time.monotonic() < until and not outer.stopped and not self.hung_up():
+                        outer.changed.wait(0.02)
+                    outer.held.remove(sessions)
+                if outer.stopped:
+                    return
+                try:
+                    self.answer(200, {"ok": True, "rang": there()})
+                except OSError:
+                    pass
+
+            def hung_up(self):
+                self.connection.setblocking(False)
+                try:
+                    return self.connection.recv(1, socket.MSG_PEEK) == b""
+                except BlockingIOError:
+                    return False
+                except OSError:
+                    return True
+                finally:
+                    self.connection.setblocking(True)
 
             def do_GET(self):
                 if not self.known(b""):
@@ -281,10 +313,15 @@ class Connector:
                     if outer.asking:
                         outer.asking(session)
                     offered = list(outer.offers.get(session, []))
-                    return self.answer(200, {"clicks": [{**c, "title": "x" * outer.padding} for c in offered] if outer.padding else offered})
+                    return self.answer(200, {"clicks": [{**c, "title": "x" * outer.padding} for c in offered] if outer.padding else offered, **({"ring": True} if outer.rings else {})})
+                if self.path == "/ring" and outer.rings:
+                    outer.log.append(("ring", tuple(talk["session"] for talk in body["talks"])))
+                    outer.runtime = body
+                    return self.ring(body)
                 if self.path == "/addon":
                     outer.runtime = body
-                    return self.answer(200, {"ok": True})
+                    outer.reports += 1
+                    return self.answer(200, {"ok": True, **({"ring": True} if outer.rings else {})})
                 if self.path == "/ack":
                     outer.log.append(("ack", tuple(body["ids"])))
                     outer.receipts.append(body.get("receipts"))
@@ -312,7 +349,9 @@ class Connector:
             file.write(said)
 
     def offer(self, session, *clicks):
-        self.offers[session] = self.offers.get(session, []) + list(clicks)
+        with self.changed:
+            self.offers[session] = self.offers.get(session, []) + list(clicks)
+            self.changed.notify_all()
 
     def asked(self):
         return [entry[1:] for entry in self.log if entry[0] == "clicks"]
@@ -583,9 +622,13 @@ class Case(unittest.TestCase):
         compressed.clear()
         reset_to.clear()
         ended_by_reset.clear()
-        self.connector = Connector(self.home)
+        self.connector = self.connects()
         self.connector.write_file()
         self.loaded = []
+
+    def connects(self):
+        """The connector the add-on of a test finds."""
+        return Connector(self.home)
 
     def tearDown(self):
         for hermes in self.loaded:

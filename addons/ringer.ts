@@ -67,7 +67,7 @@ export async function ringer(home = mkdtempSync(path.join(os.tmpdir(), 'it-ring-
           const body = text ? JSON.parse(text) : undefined
           const session = url.searchParams.get('session')
           state.asked.push({ path: url.pathname, session, body })
-          const may = state.rings ? { ring: true } : {}
+          const may = state.rings ? { ring: true, turns: true } : {}
           if (url.pathname === '/clicks') return void answer({ clicks: state.offered[session ?? ''] ?? [], ...may })
           if (url.pathname === '/ack') {
             for (const id of Object.keys(state.offered)) state.offered[id] = state.offered[id]!.filter((c) => !body.ids.includes(c.id))
@@ -76,6 +76,8 @@ export async function ringer(home = mkdtempSync(path.join(os.tmpdir(), 'it-ring-
           if (url.pathname !== '/ring') return void answer({ ok: true, ...may })
           if (!state.rings) return void answer({ error: 'no such thing' }, 404)
           if (state.full) return void answer({ ok: false })
+          // One that waits for nothing ends the one before
+          if (!body.wait) for (const before of [...state.held]) if (before.body.instance === body.instance) before.answer([])
           const ids: string[] = body.talks.map((t: { session: string }) => t.session)
           const there = ids.filter((id) => state.restless || state.offered[id]?.length)
           if (there.length || !body.wait) return void answer({ ok: true, rang: there })
