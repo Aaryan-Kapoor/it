@@ -93,7 +93,7 @@ await cam.stop()
 
 `It.store.set(key, value)` and `It.store.get(key)` keep what the page itself changes. What is kept there is kept with the page, so it is there the next time the page is opened, on any display. It arrives with the page's state, which is empty until it arrives, a moment after the page opens. It is not there yet when the page's scripts first run: `It.store.get` waits for nothing and answers from what has arrived, so as the page starts it returns `undefined` even for something that was saved. Read what was saved in `It.onState`, as below.
 
-**Store each change as it is made, and each thing under a key of its own.** Call `It.store.set` at every stroke, move or keystroke, one key for each stroke, card or cell (`It.store.set('stroke-' + id, stroke)`) and never a whole board under one key: It sends what is set within a moment as one write, the other displays are sent only the values that changed, and this page sees what it set in `It.store.get` and `It.state` at once. Do not hold writes back, send them one at a time or try them again yourself: It does all three.
+**Store each change as it is made, and each thing under a key of its own.** Call `It.store.set` at every stroke, move or keystroke, one key for each stroke, card or cell (`It.store.set('stroke-' + id, stroke)`) and never a whole board under one key: It sends what is set within a moment as one write, the other displays are sent only the values that changed, and this page sees what it set in `It.store.get` and `It.state` at once. So draw right after setting it, and do not wait for `It.onState`, which runs only once the change is kept. Where It refuses it, `It.onState` runs with what was there before, and the promise rejects: say that it was not kept. Do not hold writes back, send them one at a time or try them again yourself: It does all three.
 
 A draft is put back once, when the state first arrives, and never over what is being typed: not when the state changes later, and not when the user began typing before it arrived. It is saved at every letter. A failed save keeps the text and offers a retry. Keep the page open until it says "Saved." Closing it while changes are unsaved can lose them.
 
@@ -156,7 +156,7 @@ So give every field an `id`, keep in memory nothing you could not draw again fro
 - **A file input cannot be kept,** by `It.store` or by you: the browser lets no page keep or set the file chosen in one. Send the file with an action.
 - **What the user decides still comes to you as an action,** with `It.action`, or `It.stage` and `It.commit`. `It.store` does not change what was staged, so stage the values the controls show when the user submits. Your answer goes back into the state.
 
-A control that is not a form field, such as a tab or the item that is open, works the same way: draw it from its stored value, and store it whenever the user changes it.
+A control that is not a form field, such as a tab or the item that is open, works the same way: draw it from its stored value, and whenever the user changes it, store it and draw at once, as in `It.store.set('tab', 'notes').catch(notKept); draw()`.
 
 ```html
 <!-- Controls, each kept with It.store under its name and shown by `it state board` under `_page`:
