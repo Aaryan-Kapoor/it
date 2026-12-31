@@ -16,6 +16,31 @@ export interface OpenClaude {
   startedAt: number
 }
 
+/**
+ * Whether a conversation that was last written to at `wrote` was closed with that, as the notes
+ * in Claude Code's folder show. Each Claude Code, of any kind, notes its conversation before it
+ * writes anything of it, and as it ends it takes the note away and writes its last line, both
+ * within a few milliseconds. So no note names a closed conversation, and the folder of the notes
+ * last changed as it was last written to.
+ *
+ * That no note names it is not enough. Two in containers of their own that share the folder can
+ * have the same process id, and so the same note, which the first of them to close takes away. The
+ * other goes on writing with none, or is silent over a long command. And a note counts whether or
+ * not its process is found here, since the process id of one in a container means nothing here.
+ * Where the notes cannot be read, nothing is known to be closed.
+ */
+export function claudeClosed(folder: string, id: string, wrote: number): boolean {
+  const dir = path.join(folder, 'sessions')
+  try {
+    const names = readdirSync(dir).filter((name) => /^\d{1,10}\.json$/.test(name))
+    const noted = names.map((name) => (JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as { sessionId?: unknown } | null)?.sessionId)
+    if (noted.some((its) => typeof its !== 'string' || its.toLowerCase() === id.toLowerCase())) return false
+    return Math.abs(wrote - statSync(dir).mtimeMs) <= 1000
+  } catch {
+    return false
+  }
+}
+
 /** How many files are read of one folder, at most: far more Claude Codes than anyone runs at once. */
 const MOST = 200
 /** And how long one may be: the file is a few hundred bytes. */

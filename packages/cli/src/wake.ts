@@ -97,6 +97,10 @@ export const wokenNote = (harness: string, platform: NodeJS.Platform = process.p
 export const WAS_CUT_OFF =
   '[It] An earlier turn of this conversation that It had reopened was cut off before it ended, so some of what it was working on may already be done. What is above may be that same work given again, or something new, or both: go by the action ids. Look at the page’s state, and at what you last did in this conversation, before you do any of it, and do not do twice what was already done.'
 
+/** The same in a few words, for a window that is given what is above it as a short line which stands in the conversation. */
+export const WAS_CUT_OFF_BRIEF =
+  '[It] A turn that It had reopened this conversation with was cut off, and may have done some of this already: look before you do it.'
+
 /**
  * What is said straight after `WAS_CUT_OFF`, of what the turn that was cut off had started and
  * left running. A turn that is cut off has what it left ended before its conversation is
@@ -685,7 +689,13 @@ export function carryOn(
     // It began in this program's own control group, as every child does
     const cgroup = windows ? undefined : cgroupOf('self')
     /** Ends what is left of the run, by its number and by its name: see `endTree`. */
-    const endLeft = () => endTree(child.pid!, since!, { ...marks, run: windows ? job : marks.run, told: SINCE_TOLD, ...(cgroup ? { cgroup } : {}) })
+    const endLeft = () =>
+      endTree(
+        child.pid!,
+        since!,
+        { ...marks, run: windows ? job : marks.run, told: SINCE_TOLD, ...(cgroup ? { cgroup } : {}) },
+        opts.signal?.reason === AT_ONCE ? 1000 : undefined,
+      )
     const begun = Date.now()
     let ending = false
     const exited = new Promise<boolean>((done) => child.once('exit', () => done(true)))
@@ -910,6 +920,8 @@ export async function endTree(
   pid: number,
   since: string,
   of?: { harness: string; session?: string; workspace?: string; boot?: string; told?: number; run?: string; cgroup?: string },
+  /** How long what was asked to end is given to do so, before it is ended by force. */
+  force = 5000,
 ): Promise<'ended' | 'gone' | 'unknown'> {
   if (process.platform === 'win32') return since === IN_JOB && of?.run ? endJob(of.run) : 'unknown'
   // Noted before the machine was last started: nothing of it is left, whatever has its number now
@@ -1022,13 +1034,15 @@ export async function endTree(
       }
     } else {
       empty = 0
-      signal(waited >= 5000 ? 'SIGKILL' : 'SIGTERM', waited >= 5000 ? still : new Map([...still].filter(([p, at]) => signalled.get(p) !== at)))
+      signal(waited >= force ? 'SIGKILL' : 'SIGTERM', waited >= force ? still : new Map([...still].filter(([p, at]) => signalled.get(p) !== at)))
     }
     if (waited < 7000) await new Promise((resolve) => setTimeout(resolve, 250))
   }
   return 'unknown'
 }
 
+/** Why a run is stopped that is to be gone within a second or so, since a person has its conversation open beside it: it is ended by force sooner than one that is only stopped. */
+export const AT_ONCE = 'at once'
 /**
  * How a reopened run is known again on Windows, where this goes into the run's note in place of
  * when it began: by the job it was started in, which is named by the run's own name with It.
@@ -2184,6 +2198,32 @@ interface ModeRow {
   timestamp?: unknown
   message?: { content?: unknown }
 }
+/**
+ * Whether the last line of a conversation's file is the one Claude Code writes as it closes, and it
+ * was a window that closed. That line is what the conversation has cost so far, for whoever opens
+ * it next. Every way of closing writes it last, a window's and that of `claude -p`, and a turn that
+ * goes on or has ended is followed by other lines. A Claude Code that was killed writes none, and one
+ * that comes to write something else is not known to have closed.
+ *
+ * What `claude -p` leaves is not told of as closed: a script or an agent may carry the
+ * conversation on a moment later with the next one, and work between the two. Each line of a turn
+ * says what wrote it, `cli` in a window, and `sdk-cli` for `claude -p`, also where an agent in a
+ * window began it.
+ */
+export function claudeWindowClosed(session: string, cwd: string, configDir: string): boolean {
+  const file = claudeRecord(session, cwd, configDir)
+  if (!file) return false
+  try {
+    const lines = tail(file, 256 * 1024).split('\n')
+    // Written whole, each line ends with a new one
+    if (lines.length < 2 || lines.at(-1) !== '' || (JSON.parse(lines.at(-2)!) as { type?: unknown }).type !== 'cost-state') return false
+    const turns = lines.findLast((line) => line.startsWith('{') && line.includes('"entrypoint":'))
+    return turns !== undefined && (JSON.parse(turns) as { entrypoint?: unknown }).entrypoint === 'cli'
+  } catch {
+    return false
+  }
+}
+
 /** The text of a turn's message, whichever shape Claude Code wrote it in. */
 function messageText(row: ModeRow): string {
   const content = row.message?.content

@@ -902,7 +902,7 @@ describe('the OpenClaw add-on', () => {
     const own = readFileSync(path.join(here, 'index.js'), 'utf8')
     const lines = own.slice(own.indexOf('/**\n * The answer in what the connector sent'), own.indexOf('/**\n * Asks the connector one thing.'))
     expect(lines).toContain('function answerIn(raw) {')
-    expect(lines).toContain('function exchange(c, method, route, headers, text) {')
+    expect(lines).toContain('function exchange(c, method, route, headers, text, held) {')
     for (const other of ['../opencode/plugins/it-bridge.js', '../pi/extensions/it.js']) expect(readFileSync(path.join(here, other), 'utf8')).toContain(lines)
     // And none of them asks through what a proxy named in the environment can stand in
     for (const file of ['index.js', 'home.js', '../opencode/plugins/it-bridge.js', '../pi/extensions/it.js'])

@@ -994,6 +994,14 @@ export const TURN_ON_AGAIN_MS = 15_000
 export const CODEX_INTERRUPTED =
   'its last turn in that conversation was interrupted, and Codex starts nothing by itself after that: send it a message there, and what you did reaches it'
 /**
+ * Why a machine holds back a click for a Claude Code conversation that is open and whose last turn
+ * the person stopped. Claude Code then takes nothing from an add-on until the person has sent it
+ * something themselves, so the click waits, and is handed over with the turn their message begins
+ * or right after it. Kept with the click and said on its page as `CODEX_INTERRUPTED` is. What to do
+ * comes first: a page's bar has room for the beginning of it, on a phone for a few words.
+ */
+export const CLAUDE_STOPPED = 'send it a message there first, since its last turn was stopped and it takes nothing by itself after that'
+/**
  * Why a machine holds back, for a few seconds, the reopening of a closed Claude Code or Codex
  * conversation where T3 Code runs on it: a thread of T3 Code may hold the conversation, and a
  * reopening would run it a second time beside that thread, so It first asks T3 Code. Kept with
@@ -1001,6 +1009,8 @@ export const CODEX_INTERRUPTED =
  * since nothing has failed, for no longer than the machine waits for T3 Code.
  */
 export const T3_CHECKING = 'It is checking whether a thread of T3 Code holds this conversation, so as not to start it a second time beside that thread'
+/** Of what a machine holds a click back for, all that nothing has failed by: the conversation is open, or is being looked for, and the page says that the click is not handed over yet. */
+export const NOT_YET: readonly string[] = [CODEX_INTERRUPTED, CLAUDE_STOPPED, T3_CHECKING]
 /** What a person is told where they would switch reopening on for a machine It does not reopen conversations on. */
 export const noWakeHere = (system: string | null | undefined): string =>
   system === 'win32'

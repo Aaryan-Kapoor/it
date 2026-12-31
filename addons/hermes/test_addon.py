@@ -218,7 +218,13 @@ class Connector:
         self.paths = []  # every path clicks were asked for by
         self.seals_with = None  # set to another token, it stands for some other program that took the port
         self.padding = 0  # above zero, each click offered is padded by this many characters, past what any real answer holds
+        self.there = []  # what each asking for clicks said of the add-on's being in the conversation
         self.asking = None  # set to a function, it is called with the conversation each time clicks are asked for, before the answer is given
+        self.rings = False  # whether it can hold a request open until it has something for a conversation, which one from before that cannot
+        self.reports = 0  # how often it was told by a request of its own that the add-on runs
+        self.held = []  # the conversations of each request it holds open now
+        self.stopped = False  # True ends each of those with no answer, as they end with the connector's program
+        self.changed = threading.Condition()  # told of whatever a request that is held open waits for
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -248,6 +254,33 @@ class Connector:
                     return False
                 return hmac.compare_digest(seal(outer.token, nonce, ("%s\n%s\n" % (self.command, self.path)).encode() + sent), given)
 
+            def ring(self, body):
+                sessions = [talk["session"] for talk in body["talks"]]
+                there = lambda: [session for session in sessions if outer.offers.get(session)]
+                until = time.monotonic() + body["wait"] / 1000
+                with outer.changed:
+                    outer.held.append(sessions)
+                    while not there() and time.monotonic() < until and not outer.stopped and not self.hung_up():
+                        outer.changed.wait(0.02)
+                    outer.held.remove(sessions)
+                if outer.stopped:
+                    return
+                try:
+                    self.answer(200, {"ok": True, "rang": there()})
+                except OSError:
+                    pass
+
+            def hung_up(self):
+                self.connection.setblocking(False)
+                try:
+                    return self.connection.recv(1, socket.MSG_PEEK) == b""
+                except BlockingIOError:
+                    return False
+                except OSError:
+                    return True
+                finally:
+                    self.connection.setblocking(True)
+
             def do_GET(self):
                 if not self.known(b""):
                     outer.refused += 1
@@ -275,14 +308,20 @@ class Connector:
                     query = parse_qs(url.query)
                     harness, session = query.get("harness", [""])[0], query.get("session", [""])[0]
                     outer.paths.append(self.path)
+                    outer.there.append((session, body.get("there")))
                     outer.log.append(("clicks", harness, session))
                     if outer.asking:
                         outer.asking(session)
                     offered = list(outer.offers.get(session, []))
-                    return self.answer(200, {"clicks": [{**c, "title": "x" * outer.padding} for c in offered] if outer.padding else offered})
+                    return self.answer(200, {"clicks": [{**c, "title": "x" * outer.padding} for c in offered] if outer.padding else offered, **({"ring": True} if outer.rings else {})})
+                if self.path == "/ring" and outer.rings:
+                    outer.log.append(("ring", tuple(talk["session"] for talk in body["talks"])))
+                    outer.runtime = body
+                    return self.ring(body)
                 if self.path == "/addon":
                     outer.runtime = body
-                    return self.answer(200, {"ok": True})
+                    outer.reports += 1
+                    return self.answer(200, {"ok": True, **({"ring": True} if outer.rings else {})})
                 if self.path == "/ack":
                     outer.log.append(("ack", tuple(body["ids"])))
                     outer.receipts.append(body.get("receipts"))
@@ -310,7 +349,9 @@ class Connector:
             file.write(said)
 
     def offer(self, session, *clicks):
-        self.offers[session] = self.offers.get(session, []) + list(clicks)
+        with self.changed:
+            self.offers[session] = self.offers.get(session, []) + list(clicks)
+            self.changed.notify_all()
 
     def asked(self):
         return [entry[1:] for entry in self.log if entry[0] == "clicks"]
@@ -581,9 +622,13 @@ class Case(unittest.TestCase):
         compressed.clear()
         reset_to.clear()
         ended_by_reset.clear()
-        self.connector = Connector(self.home)
+        self.connector = self.connects()
         self.connector.write_file()
         self.loaded = []
+
+    def connects(self):
+        """The connector the add-on of a test finds."""
+        return Connector(self.home)
 
     def tearDown(self):
         for hermes in self.loaded:
@@ -869,6 +914,31 @@ class InTheTerminal(Case):
         self.assertTrue(until(lambda: len(self.connector.acks()) == 2))
         self.assertEqual(hermes.messages[1], ("[It] for A [action k1]", "user", None))
         self.assertEqual([e for e in self.connector.log if e[0] == "session"], [])
+
+    def test_how_long_it_has_the_conversation_open_is_said_and_begins_anew_as_the_person_comes_back_to_it(self):
+        def last(session):
+            return [there for asked, there in self.connector.there if asked == session][-1]
+
+        hermes = self.terminal()
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: len(self.connector.there) > 2))
+        first, before = self.connector.there[0][1], last(A)
+        self.assertEqual(before["run"], "")
+        self.assertEqual(before["at"], first["at"])
+        self.assertGreater(before["ms"], first["ms"])
+        self.assertLess(abs(before["at"] + before["ms"] - time.time() * 1000), 2000)
+        # Compressed, it is the same conversation going on
+        compressed[A] = "20261002_120000_cd56ef"
+        hermes.compress(A, "20261002_120000_cd56ef")
+        self.assertTrue(until(lambda: any(asked != A for asked, _ in self.connector.there)))
+        self.assertEqual(self.connector.there[-1][1]["at"], first["at"])
+        # To another conversation and back, with no turn and no hook of either
+        hermes.resume(B)
+        time.sleep(0.3)
+        asked = len(self.connector.there)
+        hermes.resume("20261002_120000_cd56ef")
+        self.assertTrue(until(lambda: len(self.connector.there) > asked))
+        self.assertGreater(self.connector.there[-1][1]["at"], first["at"])
 
     def test_a_conversation_hermes_put_away_is_not_taken_up_again_under_another_id(self):
         hermes = self.terminal()

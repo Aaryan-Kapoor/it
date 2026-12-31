@@ -582,6 +582,193 @@ describe('the Claude Code add-on', () => {
     }
   })
 
+  /** What Claude Code answers for an add-on's prompt once the person has stopped a turn, until they send something. */
+  const STOPPED = { drop: 'the session was stopped and nobody has sent input since' }
+  /** What the last asking for clicks said of Claude Code refusing. */
+  const refuses = () => asked.filter((a) => a.path.startsWith('/clicks')).at(-1)!.body.refuses as string | undefined
+
+  test('a Claude Code whose last turn was stopped is said to refuse by a word of its own and not asked again, and is given the click with the turn the person begins', async () => {
+    const host = await start()
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    expect(refuses()).toBeUndefined()
+    host.submits[0]!.settle(STOPPED)
+    await host.settle()
+    // Said with each asking, and nothing is submitted or held here, though a connector from before this goes on offering it
+    for (let i = 0; i < 3; i++) await host.tick()
+    expect(refuses()).toBe('stopped')
+    expect(JSON.stringify(asked)).not.toContain('nobody has sent input')
+    expect(host.submits.length).toBe(1)
+    expect(acks()).toEqual([])
+    // They send something: the click goes with what the first tool of that turn gives back
+    await host.fire('turn.start')
+    await host.tick()
+    expect(refuses()).toBeUndefined()
+    const result = await host.fire('tool.call', {}, { context: [] })
+    expect(result.context).toEqual(['one'])
+    await host.settle()
+    expect(acks()).toEqual(['click-1'])
+    expect(host.submits.length).toBe(1)
+  })
+
+  test('a turn of the person’s that runs no tool is followed by the click at once, and one of a helper’s says nothing of them', async () => {
+    const host = await start()
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    host.submits[0]!.settle(STOPPED)
+    await host.settle()
+    await host.fire('turn.start', { agentId: 'a-helper' })
+    await host.tick()
+    expect(refuses()).toBe('stopped')
+    await host.fire('turn.start')
+    await host.tick()
+    await host.fire('turn.complete')
+    expect(host.submits.length).toBe(2)
+    host.submits[1]!.settle()
+    await host.settle()
+    expect(acks()).toEqual(['click-1'])
+  })
+
+  test('a refusal that comes back once a turn has begun, or for another conversation than is here now, is not taken for one that still holds', async () => {
+    const host = await start()
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    await host.fire('turn.start')
+    host.submits[0]!.settle(STOPPED)
+    await host.settle()
+    await host.tick()
+    expect(refuses()).toBeUndefined()
+    await host.fire('turn.complete')
+    // Stopped, and the person goes on to another conversation in the same window
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 1100)
+      await host.tick()
+      host.submits.at(-1)!.settle(STOPPED)
+      await host.settle()
+      await host.tick()
+      expect(refuses()).toBe('stopped')
+      await host.fire('session.end', { reason: 'resume', sessionId: 'session-1' })
+      host.state.session = 'another'
+      await host.tick()
+      expect(refuses()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a click taken while the one before it was being refused is let go of with it, and is not handed over once it is offered to nobody here', async () => {
+    const host = await start()
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    offered = [
+      { id: 'click-1', text: 'one' },
+      { id: 'click-2', text: 'two' },
+    ]
+    await host.tick()
+    host.submits[0]!.settle(STOPPED)
+    await host.settle()
+    // The connector has given both back, and has yet to offer them again as the person's turn runs
+    offered = []
+    await host.tick()
+    await host.fire('turn.start')
+    const result = await host.fire('tool.call', {}, { context: [] })
+    expect(result.context ?? []).toEqual([])
+    await host.fire('turn.complete')
+    expect(host.submits.length).toBe(1)
+    expect(acks()).toEqual([])
+  })
+
+  test('a conversation that is cleared after a stop takes clicks again, and is handed what waits with nothing typed in it', async () => {
+    const host = await start()
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    host.submits[0]!.settle(STOPPED)
+    await host.settle()
+    await host.tick()
+    expect(refuses()).toBe('stopped')
+    await host.fire('session.end', { reason: 'clear', sessionId: 'session-1' })
+    host.state.session = 'session-2'
+    await host.tick()
+    expect(refuses()).toBeUndefined()
+    expect(host.submits.length).toBe(2)
+    host.submits[1]!.settle()
+    await host.settle()
+    expect(acks()).toEqual(['click-1'])
+  })
+
+  test('nothing is put beside what a tool gave back as an error, as one that the person stopped is, since Claude would never see it: it goes with the next result, or with the end of the turn', async () => {
+    const host = await start()
+    await host.fire('turn.start')
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    // As Claude Code gives back a stopped command, and a helper or a question the person said no to
+    for (const text of ['Exit code 137\n[Request interrupted by user for tool use]', 'The user doesn’t want to proceed with this tool use.'])
+      expect((await host.fire('tool.call', {}, { isError: true, text, context: [] })).context).toEqual([])
+    expect((await host.fire('tool.call', {}, { result: { stdout: 'half', interrupted: true }, text: 'half', context: [] })).context).toEqual([])
+    await host.settle()
+    expect(acks()).toEqual([])
+    // The turn goes on
+    expect((await host.fire('tool.call', {}, { result: { stdout: '', interrupted: false }, text: '', context: [] })).context).toEqual(['one'])
+    await host.settle()
+    expect(acks()).toEqual(['click-1'])
+    // Nothing but errors, and the turn is over
+    offered = [{ id: 'click-2', text: 'two' }]
+    await host.tick()
+    await host.fire('tool.call', {}, { isError: true, text: 'Exit code 1', context: [] })
+    await host.fire('turn.complete')
+    expect(host.submits.length).toBe(1)
+    host.submits[0]!.settle()
+    await host.settle()
+    expect(acks()).toEqual(['click-1', 'click-2'])
+  })
+
+  test('a Claude Code that refused and has begun no turn since is tried again after a while, in case it no longer refuses', async () => {
+    const host = await start()
+    offered = [{ id: 'click-1', text: 'one' }]
+    await host.tick()
+    host.submits[0]!.settle(STOPPED)
+    await host.settle()
+    await host.tick()
+    expect(host.submits.length).toBe(1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 30_001)
+      await host.tick()
+      expect(refuses()).toBeUndefined()
+      expect(host.submits.length).toBe(2)
+      host.submits[1]!.settle()
+      await host.settle()
+      expect(acks()).toEqual(['click-1'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('the pause that refusals have grown to is over as soon as a turn begins, whatever they were for', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const host = await start()
+      offered = [{ id: 'click-1', text: 'one' }]
+      for (const wait of [0, 1100, 5100, 30_100]) {
+        vi.setSystemTime(Date.now() + wait)
+        await host.tick()
+        host.submits.at(-1)!.settle({ drop: 'another hook said no' })
+        await host.settle()
+      }
+      expect(refuses()).toBeUndefined()
+      const tried = host.submits.length
+      vi.setSystemTime(Date.now() + 2000)
+      await host.tick()
+      expect(host.submits.length).toBe(tried)
+      await host.fire('turn.start')
+      await host.fire('turn.complete')
+      expect(host.submits.length).toBe(tried + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('how often one conversation refused does not hold up the conversation that takes its place', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
@@ -705,6 +892,44 @@ describe('the Claude Code add-on', () => {
     await host.settle()
     expect(acks()).toEqual(['click-1'])
     expect(wokes()).toEqual([false])
+  })
+
+  test('how long this window has had the conversation is said with each asking: /clear changes nothing of it, and going to another conversation and back begins it anew', async () => {
+    const host = await start()
+    const there = async () => {
+      await host.tick()
+      return asked.at(-1)!.body.there as { ms: number; at: number; run: string }
+    }
+    const first = await there()
+    expect(first).toEqual({ ms: expect.any(Number), at: expect.any(Number), run: '' })
+    expect(Math.abs(Date.now() - first.at)).toBeLessThan(2000)
+    await new Promise((r) => setTimeout(r, 60))
+    const later = await there()
+    expect(later.at).toBe(first.at)
+    expect(later.ms).toBeGreaterThanOrEqual(first.ms + 50)
+    await host.fire('session.end', { reason: 'clear', sessionId: 'session-1' })
+    host.state.session = 'session-2'
+    expect((await there()).at).toBe(first.at)
+    for (const [to, was] of [
+      ['another', 'session-2'],
+      ['session-2', 'another'],
+    ]) {
+      await host.fire('session.end', { reason: 'resume', sessionId: was })
+      host.state.session = to!
+      expect((await there()).ms).toBeLessThan(50)
+    }
+    expect((await there()).at).toBeGreaterThan(first.at)
+  })
+
+  test('a run that It started says which one it is', async () => {
+    vi.resetModules()
+    const { register } = await import('./it-bridge/hooks/register.js')
+    const host = fakeHost()
+    host.env.IT_RUN = 'the-run'
+    register(host.on)
+    await host.fire('session.start')
+    await host.tick()
+    expect(asked.at(-1)!.body.there).toMatchObject({ run: 'the-run' })
   })
 
   test('after /clear the conversation has a new id: the connector is told which it was, and commands are told the new one', async () => {

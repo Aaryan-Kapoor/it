@@ -12,7 +12,9 @@
 // (`bridge`), and differs only in how it learns of a conversation, how it hands a message over,
 // and how it learns that the message got into the conversation. One OpenCode holds many
 // conversations, so this add-on asks the connector about each conversation that has had a
-// message here since OpenCode started. It asks once a second and never holds a request open.
+// message here since OpenCode started. Once there is nothing for them, it has the connector hold
+// one request open for them all that is answered when there is (`/ring`), and asks about those
+// it names. A connector from before it could do that is asked about each once a second.
 // Ownership, retries and receipts live in the connector.
 //
 // OpenCode never changes the id of a conversation: its /new and /clear start another one and
@@ -43,6 +45,10 @@ const WHEN =
 const EVERY_MS = 1000 // the connector stops counting a conversation as listening after 5 seconds
 const ANSWER_MS = 1500 // how long the connector may stay silent, and how long OpenCode is given to say who started a conversation
 const DEADLINE_MS = 3000 // how long one question to the connector may take from start to finish, however its answer arrives
+const RING_MS = 25_000 // how long the connector is asked to hold a request open while it has nothing for the conversations asked about
+const RING_FIRST_MS = 2000 // and how long the first time, and after one that was not answered: only once that is seen to work is one held for longer
+const RINGS_FAILED_MOST = 3 // how many of those in a row may fail: past that this add-on asks every second for as long as the app runs
+const RUNG_MOST = 10 // how many times in one second such a request may be answered and asked anew: past that the next round does it
 const MOST_BYTES = 256 * 1024 // an answer longer than this is not read to its end, and counts as no answer
 const PROMPT_MS = 5000 // how long OpenCode is given to say that it will take a message
 const SHOWN_MS = 30_000 // how long it is then given to show that message in the conversation
@@ -113,8 +119,11 @@ function answerIn(raw) {
  * there, though the question is for this very machine: the proxy would be shown which
  * conversation is asked about, and what was done on its pages. Null when there was no answer:
  * none at all, one that took too long or was too long, or one that is not an answer.
+ *
+ * `held` is given for a request the connector is to hold open: it may stay silent for as long as
+ * it was asked to (`held.ms`), `held.stop()` hangs up, and the app can exit while it is open.
  */
-function exchange(c, method, route, headers, text) {
+function exchange(c, method, route, headers, text, held) {
   return new Promise((resolve) => {
     const pieces = []
     let size = 0
@@ -129,11 +138,13 @@ function exchange(c, method, route, headers, text) {
     }
     // Counted from the start and not put off by bytes that keep arriving, so that an answer
     // sent a little at a time cannot hold a check up for ever
-    const deadline = setTimeout(() => answer(null), DEADLINE_MS)
+    const deadline = setTimeout(() => answer(null), held ? held.ms + DEADLINE_MS : DEADLINE_MS)
     deadline.unref?.()
+    if (held) held.stop = () => answer(null)
     try {
       socket = c.socket ? net.connect({ path: c.socket }) : net.connect({ host: '127.0.0.1', port: c.port })
-      socket.setTimeout(ANSWER_MS, () => answer(null))
+      if (held) socket.unref?.()
+      else socket.setTimeout(ANSWER_MS, () => answer(null))
       // Whatever goes wrong, the connection ends by closing, and a second answer to a promise is ignored
       socket.on('error', () => answer(null))
       socket.on('close', () => answer(null))
@@ -187,12 +198,18 @@ function bridge(app) {
   let lookedAt = 0
   let timer = null
   let asking = false // one round of questions to the connector is in progress
+  let owed = false // the connector has said meanwhile that there is something, so another round follows that one
+  let ring = null // the request the connector holds open now: what it is about, and how to hang up
+  let unheld = 0 // how many of those in a row were not held and answered
+  let ringMs = RING_FIRST_MS // how long the next is to be held open
+  let rung = 0 // how many of those were answered since the last tick of the timer
   // The conversations asked about, by the id the connector knows each one's pages by. `into` is
   // the conversation its clicks are handed to, which is the one the person sees: the same id,
   // or for a subagent's own conversation the one that started it. Each one remembers the clicks
   // being handed over now, the clicks OpenCode was given and has not yet shown in the
   // conversation, and how many times in a row a click for it came to nothing. No click is kept
-  // for handing over between one answer of the connector and the next.
+  // for handing over between one answer of the connector and the next. `quiet` says that the
+  // connector had nothing for it when it was last asked, and can say when it has.
   const sessions = new Map()
   const given = new Set() // clicks the agent already has, which must never be handed over a second time
 
@@ -217,12 +234,20 @@ function bridge(app) {
   const addon = () => ({ api: 1, version: ADDON_VERSION, delivery: app.missing.length === 0, idle: false, missing: [...app.missing], since: SINCE })
 
   /**
+   * How long this OpenCode has had a conversation, by a clock that only goes forward and by the
+   * clock of the day, and the run of It's own that it is, where It started it. The connector goes
+   * by them to tell an OpenCode that had it open all along from one that came to it while a run
+   * of It's own went on there. A request that is held open says it for each of its conversations.
+   */
+  const there = (s) => ({ ms: Math.round(performance.now() - s.entered.on), at: s.entered.at, run: process.env.IT_RUN ?? '' })
+  /**
    * Asks the connector one thing. The answer is null whenever there was none to be believed:
    * none at all, one that took too long or was too long, or one over a port that was not sealed
    * with the token.
    */
-  async function ask(pathname, body) {
-    if (pathname === '/session' || pathname.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
+  async function ask(pathname, body, s, held) {
+    if (pathname === '/session' || pathname === '/ring' || pathname.startsWith('/clicks?'))
+      body = { ...body, instance: INSTANCE, addon: addon(), ...(s ? { there: there(s) } : {}) }
 
     const c = await find()
     if (!c) return null
@@ -233,7 +258,7 @@ function bridge(app) {
     // connector's port after a crash learns nothing, and nothing it answers is believed.
     const nonce = randomBytes(16).toString('hex')
     const proof = c.socket ? { 'x-it-token': c.token } : { 'x-it-nonce': nonce, 'x-it-mac': seal(c.token, nonce, `${method}\n${pathname}\n${text ?? ''}`) }
-    const got = await exchange(c, method, pathname, { ...proof, 'content-type': 'application/json' }, text)
+    const got = await exchange(c, method, pathname, { ...proof, 'content-type': 'application/json' }, text, held)
     // No answer, or an answer that says the word is wrong: the connector restarted, so its file is read again
     if (!got || got.status === 401) lookedAt = 0
     if (got?.status !== 200) return null
@@ -257,7 +282,17 @@ function bridge(app) {
       sessions.set(id, known)
       return known
     }
-    const s = { id, into, sending: [], watched: new Map(), waiting: null, tries: 0, notBefore: 0 }
+    const s = {
+      id,
+      into,
+      sending: [],
+      watched: new Map(),
+      waiting: null,
+      tries: 0,
+      notBefore: 0,
+      quiet: false,
+      entered: { on: performance.now(), at: Date.now() },
+    }
     sessions.set(id, s)
     while (sessions.size > MOST) sessions.delete(sessions.keys().next().value)
     start()
@@ -267,7 +302,10 @@ function bridge(app) {
   /** Asking begins, if it has not: once a second, about every conversation listened for, or else to say that this OpenCode is open. */
   function start() {
     if (timer) return
-    timer = setInterval(() => void round(), EVERY_MS)
+    timer = setInterval(() => {
+      rung = 0
+      void round()
+    }, EVERY_MS)
     // The timer alone must not keep OpenCode running once its own work is done
     timer.unref?.()
   }
@@ -404,9 +442,11 @@ function bridge(app) {
   }
 
   async function check(s) {
-    const got = await ask(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(s.id)}&receipts=1`)
+    const got = await ask(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(s.id)}&receipts=1`, undefined, s)
     // The conversation may have been dropped while the connector was answering
     if (!got || !Array.isArray(got.clicks) || sessions.get(s.id) !== s) return
+    // Whatever is offered is asked about again every second, until it is with the agent or gone
+    s.quiet = got.ring === true && unheld < RINGS_FAILED_MOST && !got.clicks.length
     const clicks = got.clicks.filter((c) => c && typeof c.id === 'string' && c.id && typeof c.text === 'string' && c.text)
     const again = clicks.filter((c) => given.has(c.id))
     // Offered something the agent already has: the earlier report of it was lost, so it is sent again
@@ -420,29 +460,85 @@ function bridge(app) {
     void handOver(s, fresh)
   }
 
-  /** Asks about every conversation, one after the other. A round never overlaps the one before. */
+  // Asking tells the connector that someone is listening, and it then sets the conversation's
+  // clicks aside for this add-on. So a conversation is only asked about once a click could be
+  // handed to it. And one that has refused twice running is not asked about while it is being
+  // left alone: asking would keep its click set aside here, where `it wait` and the site cannot
+  // have it.
+  const askable = (s) => sessions.get(s.id) === s && app.ready(s) && !(s.tries >= 2 && Date.now() < s.notBefore)
+
+  /**
+   * Has the connector hold one request open until it has something for one of these
+   * conversations, or where there are none for as long as OpenCode is open. It tells the
+   * connector what asking every second does: that OpenCode is open, and that each of them is
+   * listening. A request that is held open already is left open while it is about the same, and
+   * hung up on once it is not. One that is not answered, or that the connector will not hold,
+   * is not asked for again before the connector has answered an ordinary question.
+   */
+  function hold(some) {
+    const about = JSON.stringify([some.map((s) => s.id).sort(), addon()])
+    if (ring?.about === about) return
+    drop()
+    const mine = { about, ms: ringMs, stop: () => {} }
+    ring = mine
+    void ask('/ring', { harness: HARNESS, wait: ringMs, talks: some.map((s) => ({ session: s.id, there: there(s) })) }, undefined, mine).then((got) => {
+      if (ring !== mine) return
+      ring = null
+      const there = got?.ok === true && Array.isArray(got.rang)
+      unheld = there ? 0 : unheld + 1
+      // One that was answered at once shows nothing of an answer that comes late
+      if (!there) ringMs = RING_FIRST_MS
+      else if (!got.rang.length) ringMs = RING_MS
+      for (const s of some) if (!there || got.rang.includes(s.id)) s.quiet = false
+      if (!there || ++rung > RUNG_MOST) return
+      owed = true
+      void round()
+    })
+  }
+  /** Hangs up on the request that is held open. */
+  function drop() {
+    const was = ring
+    ring = null
+    was?.stop()
+  }
+  /**
+   * Hangs up where another connector has taken the place of the one that holds the request, as
+   * its file then says: that one may not know it yet, or be stopped where it stands, and the new
+   * one takes a conversation it has not heard from within seconds to be closed.
+   */
+  async function follow() {
+    const was = connector
+    if (!ring || !was) return
+    lookedAt = 0
+    if (!(await find())) connector = was
+    if (connector.token === was.token) return
+    drop()
+    for (const s of sessions.values()) s.quiet = false
+  }
+
+  /**
+   * Asks about every conversation that there may be something for, one after the other, and has
+   * the connector say when there is something for the others. A round never overlaps the one before.
+   */
   async function round() {
     if (asking) return
     asking = true
     try {
-      if (!addon().delivery || ![...sessions.values()].some((s) => app.ready(s))) {
-        await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
-        return
-      }
-      let polled = false
-      for (const s of [...sessions.values()]) {
-        // Asking tells the connector that someone is listening, and it then sets the
-        // conversation's clicks aside for this add-on. So a conversation is only asked about
-        // once a click could be handed to it. And one that has refused twice running is not
-        // asked about while it is being left alone: asking would keep its click set aside
-        // here, where `it wait` and the site cannot have it.
-        if (sessions.get(s.id) === s && app.ready(s) && !(s.tries >= 2 && Date.now() < s.notBefore)) {
-          polled = true
-          await check(s)
-        }
-      }
-      // Backoff releases the clicks, not the evidence that this host is still open.
-      if (!polled) await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
+      await follow()
+      do {
+        owed = false
+        const here = () => (addon().delivery ? [...sessions.values()].filter(askable) : [])
+        for (const s of here()) if (askable(s) && !s.quiet) await check(s)
+        const now = here()
+        const quiet = now.filter((s) => s.quiet)
+        // Where there is none to ask about, that OpenCode is open is still said: a conversation
+        // that is left alone releases its clicks, not the evidence that this host is still open
+        const holds = now.length
+          ? quiet.length > 0
+          : ring !== null || (await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() }))?.ring === true
+        if (holds && timer && unheld < RINGS_FAILED_MOST) hold(quiet)
+        else drop()
+      } while (owed)
     } catch {
     } finally {
       asking = false
@@ -452,6 +548,7 @@ function bridge(app) {
   function dispose() {
     if (timer) clearInterval(timer)
     timer = null
+    drop()
     for (const s of sessions.values()) s.waiting?.(true)
     sessions.clear()
   }

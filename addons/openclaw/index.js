@@ -16,8 +16,10 @@
 //
 // One gateway holds many conversations. Commands the agent runs are told which conversation
 // they are in through OpenClaw's `resolve_exec_env` hook, and each conversation seen there is
-// asked about from then on, once a second, without ever holding a request open. Ownership,
-// retries and receipts live in the connector.
+// asked about from then on. Once there is nothing for them, the connector is had to hold one
+// request open for them all that is answered when there is (`/ring`), and those it names are
+// asked about then. A connector from before it could do that is asked about each once a second.
+// Ownership, retries and receipts live in the connector.
 //
 // OpenClaw names a conversation by a key that /new and /reset do not change, so the connector
 // is never told that an id has changed.
@@ -31,6 +33,10 @@ const HARNESS = 'openclaw'
 const EVERY_MS = 1000 // the connector stops counting a conversation as listening after 5 seconds
 const ANSWER_MS = 1500 // how long the connector may stay silent before it is given up on
 const DEADLINE_MS = 3000 // how long one question may take from start to finish, however its answer arrives
+const RING_MS = 25_000 // how long the connector is asked to hold a request open while it has nothing for the conversations asked about
+const RING_FIRST_MS = 2000 // and how long the first time, and after one that was not answered: only once that is seen to work is one held for longer
+const RINGS_FAILED_MOST = 3 // how many of those in a row may fail: past that this add-on asks every second for as long as the app runs
+const RUNG_MOST = 10 // how many times in one second such a request may be answered and asked anew: past that the next check does it
 const MOST_BYTES = 256 * 1024 // an answer longer than this is not read to its end, and counts as no answer
 const QUIET_MS = 30 * 24 * 60 * 60 * 1000 // a conversation that has run no command for this long is not asked about any more: a month, which is as long as a click waits for anyone. A gateway is always there, and a page left up for a week is still answered
 const MOST = 40 // how many conversations are asked about at once, which is as many as the connector watches
@@ -88,8 +94,11 @@ function answerIn(raw) {
  * there, though the question is for this very machine: the proxy would be shown which
  * conversation is asked about, and what was done on its pages. Null when there was no answer:
  * none at all, one that took too long or was too long, or one that is not an answer.
+ *
+ * `held` is given for a request the connector is to hold open: it may stay silent for as long as
+ * it was asked to (`held.ms`), `held.stop()` hangs up, and the app can exit while it is open.
  */
-function exchange(c, method, route, headers, text) {
+function exchange(c, method, route, headers, text, held) {
   return new Promise((resolve) => {
     const pieces = []
     let size = 0
@@ -104,11 +113,13 @@ function exchange(c, method, route, headers, text) {
     }
     // Counted from the start and not put off by bytes that keep arriving, so that an answer
     // sent a little at a time cannot hold a check up for ever
-    const deadline = setTimeout(() => answer(null), DEADLINE_MS)
+    const deadline = setTimeout(() => answer(null), held ? held.ms + DEADLINE_MS : DEADLINE_MS)
     deadline.unref?.()
+    if (held) held.stop = () => answer(null)
     try {
       socket = c.socket ? net.connect({ path: c.socket }) : net.connect({ host: '127.0.0.1', port: c.port })
-      socket.setTimeout(ANSWER_MS, () => answer(null))
+      if (held) socket.unref?.()
+      else socket.setTimeout(ANSWER_MS, () => answer(null))
       // Whatever goes wrong, the connection ends by closing, and a second answer to a promise is ignored
       socket.on('error', () => answer(null))
       socket.on('close', () => answer(null))
@@ -141,7 +152,7 @@ function exchange(c, method, route, headers, text) {
  * Asks the connector one thing. Null when there was no answer to be believed: none at all, one
  * that took too long or was too long, or one over a port that was not sealed with the token.
  */
-async function ask(c, route, body) {
+async function ask(c, route, body, held) {
   const text = body === undefined ? undefined : JSON.stringify(body)
   const method = text ? 'POST' : 'GET'
   // Over the socket, which only this user can open, the token is shown. Over a port it never
@@ -149,7 +160,7 @@ async function ask(c, route, body) {
   // connector's port after a crash learns nothing, and nothing it answers is believed.
   const nonce = randomBytes(16).toString('hex')
   const proof = c.socket ? { 'x-it-token': c.token } : { 'x-it-nonce': nonce, 'x-it-mac': seal(c.token, nonce, `${method}\n${route}\n${text ?? ''}`) }
-  const got = await exchange(c, method, route, { ...proof, 'content-type': 'application/json' }, text)
+  const got = await exchange(c, method, route, { ...proof, 'content-type': 'application/json' }, text, held)
   if (!got) return null
   if (!c.socket && got.status === 200 && got.headers['x-it-mac'] !== seal(c.token, nonce, `200\n${got.text}`)) return null
   let json = null
@@ -193,9 +204,10 @@ const unattended = (key) =>
  */
 function make(api) {
   /**
-   * Conversations to ask about: key -> { agent, seen, handing, tries, notBefore, leftUntil, lefts }. `handing` is
+   * Conversations to ask about: key -> { agent, seen, handing, tries, notBefore, leftUntil, lefts, quiet }. `handing` is
    * null, or says since when a click has been on its way to the agent, how to stop waiting for it,
-   * and whether OpenClaw has said that it took the message.
+   * and whether OpenClaw has said that it took the message. `quiet` says that the connector had
+   * nothing for it when it was last asked, and can say when it has.
    */
   const sessions = new Map()
   const given = new Set() // clicks the agent already has, which must never be handed over a second time
@@ -203,6 +215,11 @@ function make(api) {
   let lookedAt = 0
   let timer
   let checking = false
+  let owed = false // the connector has said meanwhile that there is something, so another check follows that one
+  let ring = null // the request the connector holds open now: what it is about, and how to hang up
+  let unheld = 0 // how many of those in a row were not held and answered
+  let ringMs = RING_FIRST_MS // how long the next is to be held open
+  let rung = 0 // how many of those were answered since the last tick of the timer
   let unsaved = false // a conversation was added or dropped since the list was last written down
   let moved = false // only times have changed
   let savedAt = 0
@@ -243,12 +260,12 @@ function make(api) {
       ...(typeof api.runtime?.config?.current === 'function' ? [] : ['settings']),
     ],
   })
-  async function tell(route, body) {
-    if (route === '/session' || route.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
+  async function tell(route, body, held) {
+    if (route === '/session' || route === '/ring' || route.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
 
     const c = find()
     if (!c) return null
-    const answer = await ask(c, route, body)
+    const answer = await ask(c, route, body, held)
     // No answer, or an answer that says the word is wrong: the connector restarted, so its file is read again
     if (!answer || answer.status === 401) lookedAt = 0
     return answer?.status === 200 ? answer.json : null
@@ -264,7 +281,7 @@ function make(api) {
       }
       return
     }
-    sessions.set(key, { agent, seen, handing: null, tries: 0, notBefore: 0, leftUntil: 0, lefts: 0 })
+    sessions.set(key, { agent, seen, handing: null, tries: 0, notBefore: 0, leftUntil: 0, lefts: 0, quiet: false })
     unsaved = true
     // Past the most the connector watches, the conversation that has been quiet longest gives way
     while (sessions.size > MOST) {
@@ -447,6 +464,8 @@ function make(api) {
     const got = await tell(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(key)}&receipts=1`)
     // The conversation may have been dropped, or dropped and seen again, while the connector was answering
     if (!got || !Array.isArray(got.clicks) || sessions.get(key) !== s) return
+    // Whatever is offered is asked about again every second, until it is with the agent or gone
+    s.quiet = got.ring === true && unheld < RINGS_FAILED_MOST && !got.clicks.length
     const clicks = got.clicks.filter((c) => c && typeof c.id === 'string' && typeof c.text === 'string' && c.text)
     const again = clicks.filter((c) => given.has(c.id))
     // Offered something the agent already has: the earlier report of it was lost, so it is sent again
@@ -455,36 +474,96 @@ function make(api) {
     if (fresh.length && !s.handing && Date.now() >= s.notBefore) handOver(rt, key, s, fresh)
   }
 
+  /**
+   * Has the connector hold one request open until it has something for one of these
+   * conversations, or where there are none for as long as the gateway is there. It tells the
+   * connector what asking every second does: that OpenClaw is open, and that each of them is
+   * listening. A request that is held open already is left open while it is about the same, and
+   * hung up on once it is not. One that is not answered, or that the connector will not hold,
+   * is not asked for again before the connector has answered an ordinary question.
+   */
+  function hold(some) {
+    const about = JSON.stringify([some.map(([key]) => key).sort(), addon()])
+    if (ring?.about === about) return
+    drop()
+    const mine = { about, ms: ringMs, stop: () => {} }
+    ring = mine
+    void tell('/ring', { harness: HARNESS, wait: ringMs, talks: some.map(([key]) => ({ session: key })) }, mine).then((got) => {
+      if (ring !== mine) return
+      ring = null
+      const there = got?.ok === true && Array.isArray(got.rang)
+      unheld = there ? 0 : unheld + 1
+      // One that was answered at once shows nothing of an answer that comes late
+      if (!there) ringMs = RING_FIRST_MS
+      else if (!got.rang.length) ringMs = RING_MS
+      for (const [key, s] of some) if (!there || got.rang.includes(key)) s.quiet = false
+      if (!there || ++rung > RUNG_MOST) return
+      owed = true
+      check().catch(() => {})
+    })
+  }
+  /** Hangs up on the request that is held open. */
+  function drop() {
+    const was = ring
+    ring = null
+    was?.stop()
+  }
+
+  /**
+   * Hangs up where another connector has taken the place of the one that holds the request, as
+   * its file then says: that one may not know it yet, or be stopped where it stands, and hands
+   * over nothing of what the new one has.
+   */
+  function follow() {
+    const now = ring && connector ? connectorInfo() : null
+    if (!now || now.token === connector.token) return
+    connector = now
+    lookedAt = Date.now()
+    drop()
+    for (const s of sessions.values()) s.quiet = false
+  }
+
   async function check() {
     if (checking) return
     checking = true
     try {
-      const now = Date.now()
-      // OpenClaw has had long enough to say what became of a click. From here on it counts as
-      // refused: the conversation is treated like any other again, and the click is tried again.
-      // One that OpenClaw took waits behind a running turn, and is given that long from the
-      // conversation's last command: tried again while the turn was still at work, it would
-      // be a second message in line behind it, and the agent would be given the click twice.
-      for (const s of sessions.values())
-        if (s.handing && now - (s.handing.taken ? Math.max(s.handing.since, s.seen) : s.handing.since) > HANDING_MS) s.handing.giveUp()
-      for (const [key, s] of sessions) {
-        if (s.handing || now - s.seen <= QUIET_MS) continue
-        sessions.delete(key)
-        unsaved = true
-      }
-      if (unsaved || (moved && now - savedAt > SAVE_MS)) save()
-      // Asking tells the connector that someone is listening, so nothing is asked unless a click could be handed over
-      const rt = host()
-      const eligible = [...sessions].filter(([, s]) => now >= s.leftUntil)
-      if (!rt || !eligible.length) {
-        await tell('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
-        return
-      }
-      // One that is being left alone is not asked about until its while is up
-      await Promise.all(eligible.map(([key, s]) => checkOne(rt, key, s).catch(() => {})))
+      follow()
+      do {
+        owed = false
+        await look()
+      } while (owed)
     } finally {
       checking = false
     }
+  }
+
+  async function look() {
+    const now = Date.now()
+    // OpenClaw has had long enough to say what became of a click. From here on it counts as
+    // refused: the conversation is treated like any other again, and the click is tried again.
+    // One that OpenClaw took waits behind a running turn, and is given that long from the
+    // conversation's last command: tried again while the turn was still at work, it would
+    // be a second message in line behind it, and the agent would be given the click twice.
+    for (const s of sessions.values())
+      if (s.handing && now - (s.handing.taken ? Math.max(s.handing.since, s.seen) : s.handing.since) > HANDING_MS) s.handing.giveUp()
+    for (const [key, s] of sessions) {
+      if (s.handing || now - s.seen <= QUIET_MS) continue
+      sessions.delete(key)
+      unsaved = true
+    }
+    if (unsaved || (moved && now - savedAt > SAVE_MS)) save()
+    // Asking tells the connector that someone is listening, so nothing is asked unless a click could be handed over
+    const rt = host()
+    // One that is being left alone is not asked about until its while is up
+    const eligible = rt ? [...sessions].filter(([, s]) => now >= s.leftUntil) : []
+    await Promise.all(eligible.filter(([, s]) => !s.quiet).map(([key, s]) => checkOne(rt, key, s).catch(() => {})))
+    const quiet = eligible.filter(([key, s]) => s.quiet && sessions.get(key) === s && now >= s.leftUntil)
+    // Where there is none to ask about, that the gateway is there is still said
+    const holds = eligible.length
+      ? quiet.length > 0
+      : ring !== null || (await tell('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() }))?.ring === true
+    if (holds && timer && unheld < RINGS_FAILED_MOST) hold(quiet)
+    else drop()
   }
 
   // Every shell command the agent runs is told which conversation it belongs to. That is how a
@@ -519,12 +598,16 @@ function make(api) {
       }
       // What was just read is what is written down already
       unsaved = already
-      timer = setInterval(() => void check().catch(() => {}), EVERY_MS)
+      timer = setInterval(() => {
+        rung = 0
+        void check().catch(() => {})
+      }, EVERY_MS)
       timer.unref?.()
     },
     stop() {
       clearInterval(timer)
       timer = undefined
+      drop()
       if (unsaved || moved) save()
     },
   }

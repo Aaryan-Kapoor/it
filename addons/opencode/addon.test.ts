@@ -416,6 +416,31 @@ describe('the OpenCode add-on', () => {
     expect(c.polls().every((a) => a.session === 'ses_parent')).toBe(true)
   })
 
+  it('says with each asking since when it has the conversation, and which run of It it is, where it is one', async () => {
+    standIn()
+    const c = await connector()
+    const { hooks } = await load()
+    const there = (session: string) =>
+      c
+        .polls()
+        .filter((a) => a.session === session)
+        .at(-1)!.body.there as { ms: number; at: number; run: string }
+    await begin(hooks, 'ses_one')
+    await seconds(1)
+    const first = there('ses_one')
+    expect(first).toEqual({ ms: expect.any(Number), at: expect.any(Number), run: '' })
+    await begin(hooks, 'ses_two')
+    process.env.IT_RUN = 'the-run'
+    try {
+      await seconds(2)
+    } finally {
+      delete process.env.IT_RUN
+    }
+    expect(there('ses_one')).toMatchObject({ at: first.at, run: 'the-run' })
+    expect(there('ses_one').ms).toBeGreaterThan(first.ms)
+    expect(there('ses_two').at).toBeGreaterThan(first.at)
+  })
+
   it('asks about as many conversations at once as the connector listens for, and past that the one used longest ago gives way', async () => {
     standIn()
     const c = await connector()

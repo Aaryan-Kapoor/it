@@ -156,3 +156,44 @@ test('a Hermes that lacks something besides being allowed is told what it lacks,
   expect(said?.detail).toMatch(/does not let It’s add-on submit a message/)
   expect(said?.detail).not.toMatch(/allow_gateway_injection/)
 })
+
+test('An add-on that was first heard from in a run of It’s own is gone soon after that run is over, unless it is heard from again', () => {
+  const report = { api: ADDON_API, version: ADDONS.opencode!.build, delivery: true, idle: false }
+  const began = { at: 1000, wall: Date.now() }
+  const heard = (since?: number, first = 2000) => {
+    const seen = new AddonRuntimes()
+    seen.hear('opencode', 'one', since === undefined ? report : { ...report, since }, first)
+    seen.hear('opencode', 'one', since === undefined ? report : { ...report, since }, 9000)
+    return seen
+  }
+  const seen = heard(began.wall)
+  expect(seen.over('opencode', 'one', began, 10_000)).toBe(true)
+  // It has the time in which one that is still there would have spoken, and is still said to be the app's add-on
+  expect(seen.blocksWake('opencode', 12_999)).toBe(true)
+  expect(seen.blocksWake('opencode', 13_000)).toBe(false)
+  expect(seen.status('opencode', 13_000).state).toBe('active')
+  // What it said as the run ended, read just after, is its last word and no sign of life
+  const last = heard()
+  last.over('opencode', 'one', began, 10_000)
+  last.hear('opencode', 'one', report, 10_100)
+  expect(last.gone('opencode', 'one', 10_100)).toBe(true)
+  expect(last.blocksWake('opencode', 13_000)).toBe(false)
+  // Heard from later than that, it is there: a person's window, or an app that the run left running
+  const there = heard()
+  there.over('opencode', 'one', began, 10_000)
+  there.hear('opencode', 'one', report, 10_900)
+  expect(there.gone('opencode', 'one', 10_900)).toBe(false)
+  expect(there.blocksWake('opencode', 40_000)).toBe(true)
+  // One that was heard from before the run, or says that it began before it, was never the run's
+  for (const other of [heard(began.wall - 1), heard(undefined, 500)]) {
+    expect(other.over('opencode', 'one', began, 10_000)).toBe(false)
+    expect(other.blocksWake('opencode', 38_999)).toBe(true)
+  }
+  expect(heard().over('opencode', 'unheard', began, 10_000)).toBe(false)
+  // Let go of for want of room, it holds back no longer than it would have
+  const full = heard()
+  full.over('opencode', 'one', began, 10_000)
+  for (let n = 0; n < 100; n++) full.hear('opencode', `idle-${n}`, { ...report, idle: true }, 10_600)
+  expect(full.blocksWake('opencode', 12_999)).toBe(true)
+  expect(full.blocksWake('opencode', 13_000)).toBe(false)
+})

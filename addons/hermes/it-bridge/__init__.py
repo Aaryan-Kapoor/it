@@ -10,9 +10,12 @@ the page:
   - the Hermes TUI, the desktop app and the messaging gateway: the click is given to Hermes at
     once, and Hermes itself keeps it until the running turn is over.
 
-It asks the connector on this machine once a second and never holds a request open. Ownership,
-retries and receipts live in the connector. Nothing is kept here except which clicks the agent
-already has, so that none is handed over twice.
+It asks the connector on this machine for the clicks. Once there are none, it has the connector
+hold one request open for all its conversations that is answered when there are (`/ring`), and
+asks about those it names. That request waits in a thread of its own. A connector from before it
+could do that is asked about each conversation once a second. Ownership, retries and receipts
+live in the connector. Nothing is kept here except which clicks the agent already has, so that
+none is handed over twice.
 """
 
 import contextvars
@@ -38,6 +41,10 @@ ADDON_VERSION = "IT_ADDON_BUILD"
 POLL_SECONDS = 1.0  # the connector takes a conversation to be listening if it asked in the last 5 seconds
 ASK_SECONDS = 2.0  # how long the connector may stay silent before it is given up on
 DEADLINE_SECONDS = 3.0  # how long one question may take from start to finish, however its answer arrives
+RING_SECONDS = 25.0  # how long the connector is asked to hold a request open while it has nothing for the conversations asked about
+RING_FIRST_SECONDS = 2.0  # and how long the first time, and after one that was not answered: only once that is seen to work is one held for longer
+RINGS_FAILED_MOST = 3  # how many of those in a row may fail: past that this add-on asks every second for as long as Hermes runs
+RUNG_MOST = 10  # how many such requests in a row may be answered with less than a second between them: past that, a second is waited
 MOST_BYTES = 256 * 1024  # an answer longer than this, head and all, is not read to its end, and counts as no answer
 SETTLE_SECONDS = 1.0  # how long a turn must have been over before a click is handed over, when only the hooks can be seen
 REFUSED_SECONDS = 60.0  # how long a conversation is left alone after Hermes would not take a message for it
@@ -67,11 +74,12 @@ class _Bounded(io.RawIOBase):
     a little at a time for ever. Either would otherwise keep this add-on's one thread reading.
     """
 
-    def __init__(self, sock, deadline):
+    def __init__(self, sock, deadline, silent):
         super().__init__()
         self._sock = sock
         self._raw = sock.makefile("rb", buffering=0)
         self._deadline = deadline
+        self._silent = silent
         self._size = 0
 
     def readable(self):
@@ -82,7 +90,7 @@ class _Bounded(io.RawIOBase):
         left = self._deadline - time.monotonic()
         if left <= 0:
             raise TimeoutError("the answer took too long")
-        self._sock.settimeout(min(ASK_SECONDS, left))
+        self._sock.settimeout(min(self._silent, left))
         count = self._raw.readinto(buffer) or 0
         self._size += count
         if self._size > MOST_BYTES:
@@ -99,10 +107,44 @@ class _Bounded(io.RawIOBase):
 class _Answer(http.client.HTTPResponse):
     """An answer whose every byte, from its first line on, is read through `_Bounded`."""
 
-    def __init__(self, sock, deadline, *args, **kwargs):
+    def __init__(self, sock, deadline, silent, *args, **kwargs):
         super().__init__(sock, *args, **kwargs)
         self.fp.close()
-        self.fp = io.BufferedReader(_Bounded(sock, deadline))
+        self.fp = io.BufferedReader(_Bounded(sock, deadline, silent))
+
+
+class _Held:
+    """A request that the connector holds open for this add-on, in a thread of its own."""
+
+    def __init__(self, about, seconds):
+        self.seconds = seconds  # how long the connector is asked to hold it
+        self.about = about  # the conversations it is about, and what the add-on said of itself with it
+        self.rang = None  # once it is over: the conversations there is something for, or None if the connector holds none open
+        self.over = False
+        self._sock = None
+        self._lock = threading.Lock()
+
+    def on(self, sock):
+        """It goes over this connection. An error if it was given up on before it could be asked."""
+        with self._lock:
+            if self.over:
+                raise OSError("given up on")
+            self._sock = sock
+
+    def end(self, rang=None):
+        """It is over: it was answered, or it is given up on, and then whoever waits for its answer stops waiting. Whether it was not over before."""
+        with self._lock:
+            if self.over:
+                return False
+            self.over = True
+            self.rang = rang
+            sock, self._sock = self._sock, None
+        try:
+            if sock is not None:
+                sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        return True
 
 
 def _seal(token, nonce, what):
@@ -288,6 +330,22 @@ class _Talk:
         self.seen = 0.0
         self.looked_up = None  # the last other id the terminal showed, which Hermes's record was asked about
         self.carried = None  # the last id its commands were seen to carry that was not its own
+        self.quiet = None  # the id under which the connector last had nothing for it, where the connector can say when it has
+        self.entered()
+
+    def entered(self):
+        """This Hermes has come to the conversation now, by a clock that only goes forward and by the clock of the day.
+
+        The connector goes by it to tell a Hermes that had the conversation open all along from one
+        that came to it while a run of It's own went on there.
+        """
+        self.since = (time.monotonic(), time.time())
+        self.away = False
+
+    def there(self):
+        """How long this Hermes has had the conversation, and the run of It's own that it is, where It started it."""
+        on, at = self.since
+        return {"ms": round((time.monotonic() - on) * 1000), "at": round(at * 1000), "run": os.environ.get("IT_RUN") or ""}
 
     def became(self, session):
         """The same conversation goes on under another id. Its pages follow it, once the connector has been told.
@@ -326,6 +384,11 @@ class _Bridge:
         self._look_again_at = 0.0
         self._thread = None
         self._stop = threading.Event()
+        self._wake = threading.Event()  # set where the next look is not to wait its second out: the connector says that there is something, or the add-on is stopped
+        self._held = None  # the request the connector holds open now. This and `_rings` are the asking thread's alone
+        self._unheld = 0  # how many of those in a row were not held and answered
+        self._ring_seconds = RING_FIRST_SECONDS  # how long the next is to be held open
+        self._rings = False  # whether the connector can hold one open, as far as it has said
 
     # ---------- the connector ----------
 
@@ -354,11 +417,29 @@ class _Bridge:
         self._look_again_at = now + (30 if found else 3)
         return found
 
-    def _ask(self, path, body=None):
+    def _replaced(self):
+        """Whether another connector has taken the place of the one last asked, as its file then says.
+
+        The one before may not know it yet, or be stopped where it stands, and a request that it
+        holds open would go on. The new one takes a conversation it has not heard from within
+        seconds to be closed.
+        """
+        was = self._connector
+        if was is None:
+            return False
+        self._look_again_at = 0.0
+        found = self._find()
+        if found is None:
+            self._connector = was
+            return False
+        return found[2] != was[2]
+
+    def _ask(self, path, body=None, held=None):
         """One question to the connector. Its answer, or None if there was none to be believed.
 
         None is also what an answer comes to that took too long or was too long. That is settled
-        before its seal is looked at and before any of it is read as JSON.
+        before its seal is looked at and before any of it is read as JSON. `held` is given for a
+        request the connector is to hold open: it may stay silent for as long as it was asked to.
         """
         found = self._find()
         if not found:
@@ -378,9 +459,14 @@ class _Bridge:
         else:
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=ASK_SECONDS)
             proof = {"x-it-nonce": nonce, "x-it-mac": _seal(token, nonce, ("%s\n%s\n" % (method, path)).encode("utf-8") + sent)}
-        deadline = time.monotonic() + DEADLINE_SECONDS
-        connection.response_class = lambda sock, *args, **kwargs: _Answer(sock, deadline, *args, **kwargs)
+        takes = DEADLINE_SECONDS if held is None else held.seconds + DEADLINE_SECONDS
+        silent = ASK_SECONDS if held is None else takes
+        deadline = time.monotonic() + takes
+        connection.response_class = lambda sock, *args, **kwargs: _Answer(sock, deadline, silent, *args, **kwargs)
         try:
+            if held is not None:
+                connection.connect()
+                held.on(connection.sock)
             connection.request(method, path, body=sent or None, headers={**proof, "content-type": "application/json"})
             answer = connection.getresponse()
             text = answer.read()
@@ -392,7 +478,9 @@ class _Bridge:
                 return None
             return json.loads(text)
         except Exception:
-            self._look_again_at = 0.0
+            # One that this add-on gave up on itself says nothing of the connector
+            if held is None or not held.over:
+                self._look_again_at = 0.0
         finally:
             try:
                 connection.close()
@@ -568,6 +656,7 @@ class _Bridge:
         talk.opens += 1
         talk.refused = 0
         talk.wait_until = 0.0
+        talk.entered()
 
     def conversation_closed(self, session_id="", **_):
         """Hermes has put a conversation away, which it names by the transcript the conversation is in now.
@@ -640,6 +729,8 @@ class _Bridge:
 
     def _heard(self, talk):
         """A hook has just spoken for this conversation, which is asked about from now on. Called with the lock held."""
+        if talk.closed:
+            talk.entered()
         talk.closed = False
         talk.seen = time.monotonic()
         if len(self._talks) > MOST_TALKS:
@@ -784,6 +875,7 @@ class _Bridge:
 
     def stop(self):
         self._stop.set()
+        self._wake.set()
 
     def _refused_here(self):
         """Whether Hermes refuses every message this add-on could hand it in this process.
@@ -816,32 +908,119 @@ class _Bridge:
         }
 
     def _run(self):
-        while not self._stop.wait(POLL_SECONDS):
+        rung = 0
+        while True:
+            woken = self._wake.wait(POLL_SECONDS) if rung < RUNG_MOST else self._stop.wait(POLL_SECONDS)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            rung = rung + 1 if woken else 0
             try:
-                said = self._addon()
+                self._look()
             except Exception:
-                continue
-            try:
-                self._ask("/addon", {"harness": HARNESS, "instance": self._instance, "addon": said})
-            except Exception:
-                pass
-            if not said["delivery"]:
-                continue
-            with self._lock:
-                talks = list(self._talks.values())
+                pass  # nothing here may stop the asking, or reach Hermes
+        self._drop()
+
+    def _look(self):
+        """Asks about each conversation there may be something for, and has the connector say when there is something for the others."""
+        said = self._addon()
+        with self._lock:
+            talks = list(self._talks.values())
+        held = self._held
+        replaced = held is not None and not held.over and self._replaced()
+        if replaced:
+            held.end()
+        if held is not None and held.over:
+            self._held = None
+            if held.rang is None:
+                self._rings = False
+                self._ring_seconds = RING_FIRST_SECONDS
+            elif not held.rang:
+                # One that was answered at once shows nothing of an answer that comes late
+                self._ring_seconds = RING_SECONDS
+            if not replaced:
+                self._unheld = self._unheld + 1 if held.rang is None else 0
+            for talk in talks:
+                if held.rang is None or talk.quiet in held.rang:
+                    talk.quiet = None
+        # That the add-on runs is said by a request that is held open, and is otherwise said each time
+        if not self._rings:
+            answer = self._ask("/addon", {"harness": HARNESS, "instance": self._instance, "addon": said})
+            self._rings = isinstance(answer, dict) and answer.get("ring") is True and self._unheld < RINGS_FAILED_MOST
+        if said["delivery"]:
             for talk in talks:
                 try:
                     self._check(talk)
                 except Exception:
-                    pass  # nothing here may stop the asking, or reach Hermes
+                    talk.quiet = None  # nothing here may stop the asking
+        if self._rings and not self._stop.is_set():
+            self._hold([talk for talk in talks if talk.quiet] if said["delivery"] else [], said)
+        else:
+            self._drop()
+
+    def _hold(self, talks, said):
+        """Has the connector hold one request open until it has something for one of these conversations, or while there are none for as long as Hermes is open.
+
+        It tells the connector what asking every second does: that Hermes is open, and that each
+        of them is listening. A request that is held open already is left open while it is about
+        the same, and given up on once it is not. One that is not answered, or that the connector
+        will not hold, is not asked for again before the connector has answered an ordinary question.
+        """
+        # What it says of a conversation is as asking about it says it: since when this Hermes has it, and which
+        # run of It's own this is, if any. So one that Hermes has come back to since is told of anew
+        there = [(session, talk.there()) for talk, session in [(talk, talk.quiet) for talk in talks] if session]
+        about = (sorted((session, said_of["at"]) for session, said_of in there), said)
+        if self._held is not None and self._held.about == about:
+            return
+        self._drop()
+        held = self._held = _Held(about, self._ring_seconds)
+        body = {
+            "harness": HARNESS,
+            "instance": self._instance,
+            "addon": said,
+            "wait": int(held.seconds * 1000),
+            "talks": [{"session": session, "there": said_of} for session, said_of in there],
+        }
+
+        def wait():
+            answer = self._ask("/ring", body, held)
+            rang = answer.get("rang") if isinstance(answer, dict) and answer.get("ok") is True else None
+            rang = [r for r in rang if isinstance(r, str)] if isinstance(rang, list) else None
+            # One that was not held open is looked at with the next second, and not at once
+            if held.end(rang) and rang is not None:
+                self._wake.set()
+
+        # In a context of its own, as the thread that asks is. Where no thread can be had now, it is
+        # over as one the connector would not hold is: each conversation is asked about again each second
+        try:
+            threading.Thread(target=contextvars.Context().run, args=(wait,), name="it-bridge-ring", daemon=True).start()
+        except Exception:
+            held.end()
+
+    def _drop(self):
+        """Gives up on the request that is held open."""
+        held, self._held = self._held, None
+        if held is not None:
+            held.end()
 
     def _check(self, talk):
         # A conversation is only asked about while a click could be handed to it. Asking tells
         # the connector that it is listening, and the connector then sets its clicks aside
         # for this add-on, where nothing else (`it wait`, the site) can have them.
         self._catch_up(talk)
-        if talk.closed or time.monotonic() < talk.wait_until or not self._reachable(talk):
+        if talk.closed or time.monotonic() < talk.wait_until:
+            talk.quiet = None
             return
+        if not self._reachable(talk):
+            talk.quiet = None
+            talk.away = True  # the terminal shows another conversation, and may come back to this one
+            return
+        if talk.away:
+            talk.entered()
+        # The connector had nothing for it when it was last asked, and says so the moment it has
+        if talk.quiet == talk.id and not talk.was:
+            return
+        talk.quiet = None
         while True:
             with self._lock:
                 session = talk.id
@@ -855,10 +1034,13 @@ class _Bridge:
                 if talk.was[:1] == [old]:
                     talk.was.pop(0)
 
-        answer = self._ask("/clicks?harness=%s&session=%s&receipts=1" % (HARNESS, quote(session, safe="")))
+        answer = self._ask("/clicks?harness=%s&session=%s&receipts=1" % (HARNESS, quote(session, safe="")), {"there": talk.there()})
         offered = answer.get("clicks") if isinstance(answer, dict) else None
         if not isinstance(offered, list):
             return
+        # Whatever is offered is asked for again every second, until it is with the agent or gone
+        if not offered and self._rings and answer.get("ring") is True:
+            talk.quiet = session
         # The connector offers a click on every asking until it is told the agent has it. So
         # what it offers now is all there is to hand over, and nothing is kept here between askings.
         clicks = [c for c in offered if isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"] and isinstance(c.get("text"), str) and c["text"]]

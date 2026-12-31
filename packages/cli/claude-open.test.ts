@@ -1,12 +1,12 @@
 // Which Claude Code conversations are open at a person's keyboard, as Claude Code keeps note of
 // them in its folder's `sessions`: the ones the site asks the person to load It's add-on in.
 import childProcess from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { ClaudeDiscovery, KEPT_FOR_CLICKS_MS, KEPT_FOR_NOTICE_MS, openClaude, ranFor, sameProcess } from './src/claude-open'
+import { ClaudeDiscovery, claudeClosed, KEPT_FOR_CLICKS_MS, KEPT_FOR_NOTICE_MS, openClaude, ranFor, sameProcess } from './src/claude-open'
 
 const folders: string[] = []
 afterEach(async () => {
@@ -504,5 +504,40 @@ describe('the Claude Code conversations open at a person’s keyboard', async ()
     expect((await openClaude([folder])).map((c) => c.id)).toEqual([id(5)])
     const wrong = folderWith([session(process.pid, { sessionId: id(5), procStart: '1' })])
     expect(await openClaude([wrong])).toEqual([])
+  })
+})
+
+describe('whether a Claude Code conversation was closed, by the notes', () => {
+  /** When the folder of the notes last changed. */
+  const changed = (folder: string) => statSync(path.join(folder, 'sessions')).mtimeMs
+
+  test('is not so for as long as any note names it, of whatever kind and whether or not its process is found here, and is once the note is gone', () => {
+    // 9 runs nowhere here, as one in a container that shares the folder
+    const folder = folderWith([session(1), session(2, { kind: 'sdk-cli' }), session(9)])
+    for (const n of [1, 2, 9]) expect(claudeClosed(folder, id(n), changed(folder))).toBe(false)
+    expect(claudeClosed(folder, id(1).toUpperCase(), changed(folder))).toBe(false)
+    rmSync(path.join(folder, 'sessions', '2.json'))
+    expect(claudeClosed(folder, id(2), changed(folder))).toBe(true)
+  })
+
+  test('is not known of one that was written to at another time than its note went, which lost its note to another Claude Code and may be at work', () => {
+    const folder = folderWith([session(1)])
+    expect(claudeClosed(folder, id(3), changed(folder) + 50)).toBe(true)
+    expect(claudeClosed(folder, id(3), changed(folder) - 50)).toBe(true)
+    // It has written since, or was silent as its note went
+    expect(claudeClosed(folder, id(3), changed(folder) + 1500)).toBe(false)
+    expect(claudeClosed(folder, id(3), changed(folder) - 1500)).toBe(false)
+  })
+
+  test('is not known where Claude Code keeps no notes, or one of them cannot be read just now', () => {
+    const folder = folderWith([])
+    const at = changed(folder)
+    expect(claudeClosed(folder, id(1), at)).toBe(true)
+    writeFileSync(path.join(folder, 'sessions', '4.json'), '{"pid":4,"sess')
+    expect(claudeClosed(folder, id(1), changed(folder))).toBe(false)
+    writeFileSync(path.join(folder, 'sessions', '4.json'), '{"pid":4}')
+    expect(claudeClosed(folder, id(1), changed(folder))).toBe(false)
+    rmSync(path.join(folder, 'sessions'), { recursive: true })
+    expect(claudeClosed(folder, id(1), at)).toBe(false)
   })
 })

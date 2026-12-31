@@ -1,6 +1,6 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
-import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
+import { ALIVE, LIMITS, type MessageFate, NOT_YET, NOUN, QUOTA, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import {
   Component,
@@ -2464,10 +2464,11 @@ function useStatusSaid({
   // second copy of. Said for as long as it waits there, since the reason is kept with the click
   // itself. (Backends from before they kept one say none) A Codex conversation whose last turn
   // the person interrupted is open, and nothing failed: Codex takes it with their next message
-  // there, so it is said to be waiting, and not to be something It could not reopen. So is one whose
-  // machine asks T3 Code, for a few seconds, whether a thread of it holds the conversation
+  // there, so it is said to be waiting, and not to be something It could not reopen. So is a Claude
+  // Code conversation whose last turn they stopped, and one whose machine asks T3 Code, for a few
+  // seconds, whether a thread of it holds the conversation
   if (last.delivery === 'pending' && last.heldBack) {
-    const nothingFailed = last.heldBack === CODEX_INTERRUPTED || last.heldBack === T3_CHECKING
+    const nothingFailed = NOT_YET.includes(last.heldBack)
     return (
       <span className="status" data-tone={nothingFailed ? 'wait' : 'bad'}>
         {`${nothingFailed ? `Not handed to ${agent ?? 'your agent'} yet` : `Couldn’t reopen ${agent ?? 'your agent'}`}${waiting > 1 ? ` (${waiting})` : ''}: ${last.heldBack}`}

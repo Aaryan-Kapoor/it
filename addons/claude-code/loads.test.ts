@@ -38,7 +38,33 @@ function refused(text: string): string[] {
   return found
 }
 
+/**
+ * The add-on's own functions that are handed `$` and whose name stands for something else in the
+ * file as well: another function, a variable, or what a function is given. Claude Code 2.1.287
+ * follows `$` into such a function by its name, and refuses the module where the name is not one.
+ */
+function namedTwice(text: string): string[] {
+  const handed = [...text.matchAll(/\bfunction\s+(\w+)\s*\(\s*\$|\b(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?\(\s*\$/g)].map((m) => m[1] ?? m[2]!)
+  return [...new Set(handed)].filter((name) => {
+    const declared = [...text.matchAll(new RegExp(`\\b(?:function|const|let|var|class)\\s+${name}\\b`, 'g'))].length
+    // Between the brackets of a function, or alone before its arrow
+    const given = [...text.matchAll(/\bfunction\b[^(]*\(([^)]*)\)|\(([^()]*)\)\s*=>|\b(\w+)\s*=>/g)].filter((m) =>
+      new RegExp(`\\b${name}\\b`).test((m[1] ?? m[2] ?? m[3]!).replace(/=[^,]*/g, '')),
+    ).length
+    return declared + given > 1
+  })
+}
+
 describe('the Claude Code add-on, read as Claude Code reads it', () => {
+  test('names each of its functions that is handed `$` once, and nothing else by that name', () => {
+    expect(namedTwice(code)).toEqual([])
+    // As a function that hangs up, and what Claude Code says of a prompt it dropped
+    expect(namedTwice('const refused = (drop) => drop\nfunction drop($) {}')).toEqual(['drop'])
+    expect(namedTwice('function drop($) {}\nfunction other() { const drop = 1 }')).toEqual(['drop'])
+    expect(namedTwice('const ask = ($, path) => path\nclicks.map((ask) => ask)')).toEqual(['ask'])
+    expect(namedTwice('function drop($) {}\nif (result.drop !== undefined) drop($)')).toEqual([])
+  })
+
   test('uses `$` only as `$.noun.event(...)` at a call site, or passed on whole', () => {
     expect(refused(code)).toEqual([])
   })

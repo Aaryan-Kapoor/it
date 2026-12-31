@@ -496,6 +496,7 @@ vi.mock('./src/lib', async (original) => {
 
 import {
   ADDONS_HEARD_MS,
+  CLAUDE_STOPPED,
   CODEX_INTERRUPTED,
   type ConnectorInfo,
   infoFile,
@@ -3620,6 +3621,737 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     }
   })
 
+  /**
+   * An app whose command runs until the test lets it end, with a conversation of its that is closed
+   * and that It reopens. The add-on is a person's window, or the run's own: the test speaks for it.
+   */
+  const runsOf = async (harness: string, ids: string[]) => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-runs-bin-'))
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+    made.push(bin, folder)
+    const command = { 'claude-code': 'claude', opencode: 'opencode', hermes: 'hermes', pi: 'pi' }[harness]!
+    writeFileSync(
+      path.join(bin, command),
+      `#!/bin/sh\ncat > ${bin}/given.$$\necho "$@" > ${bin}/args.$$\nmv ${bin}/given.$$ ${bin}/run-$(ls ${bin} | grep -c '^run-')\nwhile [ ! -e ${bin}/end-$$ ] && [ ! -e ${bin}/end ]; do sleep 0.05; done\n`,
+      { mode: 0o755 },
+    )
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) {
+      process.env[key] = path.join(folder, key)
+      mkdirSync(path.join(folder, key, 'opencode'), { recursive: true })
+    }
+    await start('socket', { wanted: [harness], found: [{ id: harness, version: '9.0.0', addon: 'connected' }] }, () => {
+      for (const id of ids) noteConversation({ harness, id }, folder)
+    })
+    const me = (runs: unknown[] = []) => stand.watching.get('machines:me')!({ wanted: [harness], wakes: [{ harness, since: Date.now() - 60_000 }], runs })
+    me()
+    const given = () => readdirSync(bin).flatMap((f) => (/^run-\d+$/.test(f) ? [readFileSync(path.join(bin, f), 'utf8')] : []))
+    /** The runs begun so far, once each has been given what it was reopened for. */
+    const runs = () => given().length
+    const pids = () => readdirSync(bin).flatMap((f) => (f.startsWith('args.') ? [{ pid: f.slice(5), args: readFileSync(path.join(bin, f), 'utf8') }] : []))
+    const its = {
+      bin,
+      me,
+      runs,
+      given,
+      /** Lets the run of one conversation end, or every run from now on. */
+      end: (id?: string) => {
+        if (id === undefined) return writeFileSync(path.join(bin, 'end'), '')
+        for (const { pid, args } of pids()) if (args.includes(id)) writeFileSync(path.join(bin, `end-${pid}`), '')
+      },
+      over: (n: number) => until(() => said.filter((line) => line.includes('ended its reopened run')).length >= n, 20_000),
+      press: (n: number, id = ids[0]!) => offered({ ...click(n), at: Date.now(), session: { harness, id } }),
+      /** A copy of the add-on says its word for a conversation, as it does every second, and is given what is there for it. */
+      asks: async (copy: string, id = ids[0]!, since?: number, there?: { ms: number; at: number; run: string }) =>
+        (
+          await local<{ clicks: { id: string; text: string; brief: string }[] }>(`/clicks?harness=${harness}&session=${id}`, {
+            method: 'POST',
+            body: {
+              instance: copy,
+              ...(there ? { there } : {}),
+              addon: {
+                api: 1,
+                version: ADDONS[harness]!.build,
+                delivery: true,
+                idle: harness === 'claude-code' || harness === 'pi',
+                ...(since ? { since } : {}),
+              },
+            },
+          })
+        )?.clicks ?? [],
+      speaks: async (copy: string, id?: string, since?: number, there?: { ms: number; at: number; run: string }) =>
+        (await its.asks(copy, id, since, there)).map((c) => c.id),
+      /** The name of the latest run with It, which the run's own add-on says it is. */
+      run: () => stand.calls.findLast((c) => c.name === 'machines:runBegan')!.args.run as string,
+    }
+    return its
+  }
+  const IDS: Record<string, string[]> = {
+    opencode: ['ses_one', 'ses_two'],
+    hermes: ['20261225_101010_abcd', '20261225_101011_abcd'],
+    'claude-code': ['11111111-2222-4333-8444-555555555555'],
+    pi: ['aaaaaaaa-2222-4333-8444-555555555555'],
+  }
+  /** What a window's add-on says of its being in a conversation, from the moment this is called on. */
+  const comes = (run = '') => {
+    const [on, at] = [performance.now(), Date.now()]
+    return () => ({ ms: Math.round(performance.now() - on), at, run })
+  }
+  /** Says a word for a copy again and again, as an add-on does for as long as its app is open, until told to stop. What it was given is kept. */
+  const keepsSpeaking = (say: () => Promise<string[]>) => {
+    const got: string[] = []
+    let on = true
+    const over = (async () => {
+      while (on) {
+        got.push(...(await say()))
+        await pause(300)
+      }
+    })()
+    return {
+      got,
+      stop: () => {
+        on = false
+        return over
+      },
+    }
+  }
+
+  describe.skipIf(process.platform === 'win32')('what a run of It’s own leaves behind', () => {
+    test.each(['opencode', 'hermes', 'claude-code', 'pi'])(
+      'a click on a page of %s two seconds after the run it was last reopened for is over is reopened for then, and not half a minute later',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        offered()
+        // The add-on inside the run speaks for as long as the run goes on, and is gone with it
+        await app.speaks('the-run', undefined, Date.now())
+        await pause(500)
+        await app.speaks('the-run', undefined, Date.now())
+        app.end()
+        await app.over(1)
+        await pause(2000)
+        const at = performance.now()
+        app.press(2)
+        // Left to what the run had said, it would be twenty seconds or thirty
+        await until(() => app.runs() === 2, 15_000)
+        expect(performance.now() - at).toBeLessThan(12_000)
+        expect(app.given()[1]).toContain('[action click-2]')
+      },
+      60_000,
+    )
+
+    test.each(['opencode', 'hermes', 'claude-code'])(
+      'a conversation of %s that a person opens while It runs it is not run a second time once that run is over, and their window is given the click once',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        offered()
+        const run = keepsSpeaking(() => app.speaks('the-run'))
+        await pause(400)
+        const window = keepsSpeaking(() => app.speaks('a-window'))
+        await pause(600)
+        await run.stop()
+        app.end()
+        await app.over(1)
+        app.press(2)
+        await until(() => window.got.includes('click-2'))
+        offered()
+        // Longer than an add-on that is gone is waited for
+        await pause(5000)
+        await window.stop()
+        expect(app.runs()).toBe(1)
+        expect(called('delivery:claim').filter((id) => id === 'click-2')).toHaveLength(1)
+        expect(called('delivery:release')).toEqual([])
+      },
+      60_000,
+    )
+
+    test.each(['opencode', 'hermes'])(
+      'a window of %s that a person opened while It ran its conversation holds back reopening after that run as any window does, also where it says nothing for a while',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        offered()
+        const run = keepsSpeaking(() => app.speaks('the-run', undefined, Date.now()))
+        await pause(400)
+        const window = keepsSpeaking(() => app.speaks('a-window', undefined, Date.now()))
+        await pause(600)
+        await run.stop()
+        app.end()
+        await app.over(1)
+        // The computer is so busy, or the window so stopped, that it is not heard from now
+        await window.stop()
+        app.press(2)
+        await pause(10_000)
+        expect(app.runs()).toBe(1)
+      },
+      60_000,
+    )
+
+    test('an add-on that says its conversation’s new id in the very moment the run is over has it noted: a click on a page made under the old id reaches it, and nothing is run beside it', async () => {
+      const app = await runsOf('hermes', IDS.hermes!)
+      const [was, id] = IDS.hermes as [string, string]
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('a-window')
+      app.end()
+      await app.over(1)
+      const addon = { api: 1, version: ADDONS.hermes!.build, delivery: true, idle: false }
+      await local('/session', { method: 'POST', body: { harness: 'hermes', session: id, was, instance: 'a-window', addon } })
+      await pause(700)
+      const window = keepsSpeaking(() => app.speaks('a-window', id))
+      app.press(2, was)
+      await until(() => window.got.includes('click-2'))
+      await pause(4000)
+      await window.stop()
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test.each(['claude-code', 'pi'])(
+      'a run of %s that was begun beside a window which had only been silent for a while is ended as soon as the window speaks, and the window is given the click, told that some of it may be done',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        const there = comes()
+        const window = keepsSpeaking(() => app.speaks('a-window', undefined, undefined, there()))
+        await pause(700)
+        await window.stop()
+        app.press(1)
+        // Kept for the window at first, and given back as the window says nothing
+        await until(() => app.runs() === 1, 20_000)
+        const back = called('delivery:release').length
+        const its = comes(app.run())
+        await app.speaks('the-run', undefined, undefined, its())
+        await pause(1000)
+        await app.speaks('the-run', undefined, undefined, its())
+        expect(called('delivery:release')).toHaveLength(back)
+        offered()
+        // The window goes on
+        const at = performance.now()
+        await app.speaks('a-window', undefined, undefined, there())
+        await app.over(1)
+        expect(performance.now() - at).toBeLessThan(5000)
+        await until(() => called('delivery:release').length > back)
+        expect(called('delivery:handedOff')).toEqual([])
+        app.press(1)
+        const texts: string[] = []
+        const briefs: string[] = []
+        const again = keepsSpeaking(async () => {
+          const got = await app.asks('a-window', undefined, undefined, there())
+          texts.push(...got.map((c) => c.text))
+          briefs.push(...got.map((c) => c.brief))
+          if (got.length) await local('/ack', { method: 'POST', body: { ids: got.map((c) => c.id) } })
+          return got.map((c) => c.id)
+        })
+        await until(() => again.got.length > 0)
+        offered()
+        expect(again.got).toEqual(['click-1'])
+        expect(texts[0]).toContain('[action click-1]')
+        expect(texts[0]).toContain(WAS_CUT_OFF)
+        // An idle Claude Code is given the short line alone
+        const { WAS_CUT_OFF_BRIEF } = await import('./src/wake')
+        expect(briefs[0]).toContain(WAS_CUT_OFF_BRIEF)
+        // Told once: the next click is given as any is
+        app.press(2)
+        await until(() => again.got.includes('click-2'))
+        expect(texts[1]).not.toContain(WAS_CUT_OFF)
+        expect(briefs[1]).not.toContain(WAS_CUT_OFF_BRIEF)
+        await again.stop()
+        expect(app.runs()).toBe(1)
+      },
+      60_000,
+    )
+
+    /** A copy of the add-on has a request held open for a conversation, until it is told that there is something, or its app is gone (`gone`). What it was told is kept. */
+    const holds = (copy: string, harness: string, there: { ms: number; at: number; run: string }, id = IDS[harness]![0]!) => {
+      const addon = { api: 1, version: ADDONS[harness]!.build, delivery: true, idle: harness === 'claude-code' || harness === 'pi' }
+      const body = JSON.stringify({ harness, instance: copy, addon, wait: 25_000, talks: [{ session: id, there }] })
+      const { where, proof } = reach(JSON.parse(readFileSync(infoFile(), 'utf8')), 'POST', '/ring', body)
+      const told: { rang?: string[]; over: boolean } = { over: false }
+      const req = http.request({ ...where, path: '/ring', method: 'POST', agent: false, headers: { ...proof, 'content-type': 'application/json' } }, (res) => {
+        let text = ''
+        res.on('data', (piece) => (text += piece)).on('end', () => Object.assign(told, { over: true, rang: JSON.parse(text).rang }))
+      })
+      req.on('error', () => (told.over = true))
+      req.end(body)
+      return { told, gone: () => req.destroy() }
+    }
+
+    test.each(['claude-code', 'pi'])(
+      'a run of %s beside a window gives way to it as well where the window’s first word is a request it has held open, which is answered once all that the run had is there again',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        const there = comes()
+        await app.speaks('a-window', undefined, undefined, there())
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        const back = called('delivery:release').length
+        offered()
+        const window = holds('a-window', harness, there())
+        await app.over(1)
+        await until(() => called('delivery:release').length > back)
+        // A later click is offered before the one the run had: the window is told of neither
+        const session = { harness, id: IDS[harness]![0]! }
+        const [one, two] = [1, 2].map((n) => ({ ...click(n), at: Date.now() - 10 + n, session }))
+        offered(two!)
+        await pause(700)
+        const early = window.told.over ? holds('a-window', harness, there()) : window
+        await pause(300)
+        expect(early.told.rang ?? []).toEqual([])
+        offered(one!, two!)
+        await until(() => early.told.over)
+        expect(early.told.rang).toEqual(IDS[harness])
+        const got: string[] = []
+        await until(async () => got.push(...(await app.speaks('a-window', undefined, undefined, there())).filter((id) => !got.includes(id))) > 1)
+        expect(got).toEqual(['click-1', 'click-2'])
+        expect(app.runs()).toBe(1)
+      },
+      60_000,
+    )
+
+    test('a window that has a request held open is told of nothing while a run gives way to it, also not of what the run’s own add-on was given and never took', async () => {
+      const { app, there } = await besideWindow()
+      const command = path.join(app.bin, 'pi')
+      expect(existsSync(command)).toBe(true)
+      app.press(2)
+      const its = comes(app.run())
+      await until(async () => (await app.speaks('the-run', undefined, undefined, its())).includes('click-2'))
+      offered()
+      // By now it is no longer the run's own to take before any other
+      await pause(3200)
+      const window = holds('a-window', 'pi', there())
+      await until(() => said.some((line) => line.includes('is open after all')))
+      expect(called('delivery:release')).not.toContain('click-2')
+      expect(window.told).toEqual({ over: false })
+      await app.over(1)
+      await until(() => called('delivery:release').includes('click-2'))
+      expect(window.told).toEqual({ over: false })
+      window.gone()
+    }, 60_000)
+
+    test('a run whose own add-on has a request held open as it ends is seen to be gone: what is done after is run for within seconds', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const its = comes(app.run())
+      await app.speaks('the-run', undefined, Date.now(), its())
+      const held = holds('the-run', 'opencode', its())
+      await pause(1500)
+      expect(held.told.over).toBe(false)
+      app.end()
+      held.gone()
+      await app.over(1)
+      app.press(2)
+      const at = performance.now()
+      await until(() => app.runs() === 2, 20_000)
+      expect(performance.now() - at).toBeLessThan(6000)
+    }, 60_000)
+
+    test('a window opened in a run, which has only had a request held open since, is known to be there once the run is over: nothing is run beside it, and it is told of what is done then', async () => {
+      const app = await runsOf('pi', IDS.pi!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const its = comes(app.run())
+      await app.speaks('the-run', undefined, undefined, its())
+      const there = comes()
+      const window = holds('a-window', 'pi', there())
+      await pause(1500)
+      expect(window.told.over).toBe(false)
+      expect(said.filter((line) => line.includes('is open after all'))).toEqual([])
+      app.end()
+      await app.over(1)
+      app.press(2)
+      await until(() => window.told.over)
+      // Asked for once more where the end of the run alone had it look
+      await until(async () => (await app.speaks('a-window', undefined, undefined, there())).includes('click-2'))
+      await pause(4000)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('what a run’s own add-on was told of as the run ended goes to a window that is there at once, and is not kept for the run’s own first', async () => {
+      const app = await runsOf('pi', IDS.pi!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const its = comes(app.run())
+      await app.speaks('the-run', undefined, undefined, its())
+      const run = holds('the-run', 'pi', its())
+      await pause(300)
+      const window = holds('a-window', 'pi', comes()())
+      await pause(300)
+      app.press(2)
+      await until(() => run.told.over)
+      const at = performance.now()
+      expect(run.told.rang).toEqual(IDS.pi)
+      expect(window.told.over).toBe(false)
+      app.end()
+      await until(() => window.told.over)
+      expect(performance.now() - at).toBeLessThan(2700)
+      expect(window.told.rang).toEqual(IDS.pi)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    /** A run is going in a conversation where a window was before it began, and has been silent since. */
+    const besideWindow = async (harness = 'pi') => {
+      const app = await runsOf(harness, IDS[harness]!)
+      const there = comes()
+      await app.speaks('a-window', undefined, undefined, there())
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const back = called('delivery:release').length
+      return { app, there, back }
+    }
+    /** That run goes on, and does what it was reopened for. */
+    const goesOn = async ({ app, back }: Awaited<ReturnType<typeof besideWindow>>) => {
+      await pause(1500)
+      expect(said.filter((line) => line.includes('is open after all'))).toEqual([])
+      expect(called('delivery:release')).toHaveLength(back)
+      app.end()
+      await app.over(1)
+      await until(() => called('delivery:handedOff').includes('click-1'))
+    }
+
+    test.each(['claude-code', 'pi'])(
+      'a window of %s that comes back to a conversation from another while It runs it ends nothing: the run was right',
+      async (harness) => {
+        const its = await besideWindow(harness)
+        // It went to another conversation, and has come back since the run began
+        await its.app.speaks('a-window', 'another-conversation', undefined, comes()())
+        const again = comes()
+        await pause(300)
+        await its.app.speaks('a-window', undefined, undefined, again())
+        await goesOn(its)
+      },
+      60_000,
+    )
+
+    test('a window whose add-on does not say since when it has the conversation open, or of which that is so by one clock alone, ends nothing', async () => {
+      const its = await besideWindow()
+      await its.app.speaks('a-window')
+      await its.app.speaks('a-window', undefined, undefined, { ...its.there(), at: Date.now() })
+      await its.app.speaks('a-window', undefined, undefined, { ...its.there(), ms: 0 })
+      // Nor does a run of It's own that says it was there
+      await its.app.speaks('another-run', undefined, undefined, { ...its.there(), run: 'another' })
+      await goesOn(its)
+    }, 60_000)
+
+    test('a run that has taken a further click is not ended for a window, since that click would be lost with it', async () => {
+      const its = await besideWindow()
+      its.app.press(2)
+      const own = comes(its.app.run())
+      await until(async () => (await its.app.speaks('the-run', undefined, undefined, own())).includes('click-2'))
+      offered()
+      await local('/ack', { method: 'POST', body: { ids: ['click-2'] } })
+      await its.app.speaks('a-window', undefined, undefined, its.there())
+      await goesOn(its)
+    }, 60_000)
+
+    test('a window that said nothing for a quarter of an hour, and one that the connector before this one had heard, end a run beside them as any does', async () => {
+      const its = await besideWindow()
+      const [now, wall, real] = [performance.now.bind(performance), Date.now, performance.now]
+      try {
+        performance.now = () => now() + 15 * 60_000
+        Date.now = () => wall() + 15 * 60_000
+        await its.app.speaks('a-window', undefined, undefined, { ...its.there(), at: wall() - 60_000 })
+        await its.app.over(1)
+      } finally {
+        performance.now = real
+        Date.now = wall
+      }
+      expect(said.filter((line) => line.includes('is open after all'))).toHaveLength(1)
+      // The connector is replaced while the window is silent, and the next one runs its conversation
+      await stop?.()
+      stop = null
+      stand.watching.clear()
+      said.length = 0
+      await start('socket', { wanted: ['pi'], found: [{ id: 'pi', version: '9.0.0', addon: 'connected' }] }, () => {}, home)
+      its.app.me()
+      its.app.press(1)
+      await until(() => its.app.runs() === 2, 30_000)
+      offered()
+      await its.app.speaks('a-window', undefined, undefined, its.there())
+      await its.app.over(1)
+      expect(said.filter((line) => line.includes('is open after all'))).toHaveLength(1)
+    }, 90_000)
+
+    test('everything a run that gives way had goes back, and the window is given nothing until all of it is offered again, oldest first', async () => {
+      const its = await besideWindow()
+      const session = { harness: 'pi', id: IDS.pi![0]! }
+      const [one, two, three] = [1, 2, 3].map((n) => ({ ...click(n), at: Date.now() - 10 + n, session }))
+      // A second click was given to the run's add-on, which has not said that it has it
+      offered(two!)
+      const own = comes(its.app.run())
+      await until(async () => (await its.app.speaks('the-run', undefined, undefined, own())).includes('click-2'))
+      offered()
+      const asks = () => its.app.speaks('a-window', undefined, undefined, its.there())
+      expect(await asks()).toEqual([])
+      // Its word that it has it comes as it is being ended, and a third click is made
+      await local('/ack', { method: 'POST', body: { ids: ['click-2'] } })
+      offered(three!)
+      expect(await asks()).toEqual([])
+      await its.app.over(1)
+      await until(() => ['click-1', 'click-2'].every((id) => called('delivery:release').slice(its.back).includes(id)))
+      expect(called('delivery:handedOff')).toEqual([])
+      // Offered again one after the other
+      offered(two!, three!)
+      await pause(700)
+      expect(await asks()).toEqual([])
+      offered(one!, two!, three!)
+      const got: string[] = []
+      await until(async () => got.push(...(await asks()).filter((id) => !got.includes(id))) > 2)
+      expect(got).toEqual(['click-1', 'click-2', 'click-3'])
+      expect(its.app.runs()).toBe(1)
+    }, 60_000)
+
+    test('a window whose last turn was stopped has the run give way as well: what the run had waits with what to do said on its page, and comes with the next message, with word of the run', async () => {
+      const { app, there } = await besideWindow('claude-code')
+      const heldFor = (why: string) => stand.calls.filter((c) => c.name === 'delivery:holdBack' && c.args.why === why).flatMap((c) => c.args.ids as string[])
+      const asks = async (refuses?: string) =>
+        (
+          await local<{ clicks: { id: string; text: string }[] }>(`/clicks?harness=claude-code&session=${IDS['claude-code']![0]}`, {
+            method: 'POST',
+            body: {
+              instance: 'a-window',
+              there: there(),
+              addon: { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true },
+              ...(refuses ? { refuses } : {}),
+            },
+          })
+        )?.clicks ?? []
+      expect(await asks('stopped')).toEqual([])
+      await app.over(1)
+      await until(() => called('delivery:release').includes('click-1'))
+      const session = { harness: 'claude-code', id: IDS['claude-code']![0]! }
+      const [one, two] = [1, 2].map((n) => ({ ...click(n), at: Date.now() - 10 + n, session }))
+      offered(one!, two!)
+      await until(async () => {
+        expect(await asks('stopped')).toEqual([])
+        return heldFor(CLAUDE_STOPPED).length === 2
+      })
+      expect(heldFor(CLAUDE_STOPPED)).toEqual(['click-1', 'click-2'])
+      const got: { id: string; text: string }[] = []
+      await until(async () => got.push(...(await asks()).filter((c) => !got.some((g) => g.id === c.id))) > 1)
+      expect(got.map((c) => c.id)).toEqual(['click-1', 'click-2'])
+      expect(got.some((c) => c.text.includes(WAS_CUT_OFF))).toBe(true)
+      expect(called('delivery:handedOff')).toEqual([])
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('a window that goes on under a new id as the run gives way to it, by /clear, is given what is done in the conversation from before once it goes back to that one', async () => {
+      const app = await runsOf('claude-code', IDS['claude-code']!)
+      // A run that does not end when it is asked to: it is ended by force, a second later
+      const command = path.join(app.bin, 'claude')
+      writeFileSync(command, readFileSync(command, 'utf8').replace('#!/bin/sh\n', "#!/bin/sh\ntrap '' TERM INT HUP\n"), { mode: 0o755 })
+      const there = comes()
+      await app.speaks('a-window', undefined, undefined, there())
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('a-window', undefined, undefined, there())
+      expect(said.filter((line) => line.includes('is open after all'))).toHaveLength(1)
+      const [old, next] = [IDS['claude-code']![0]!, '22222222-2222-4333-8444-555555555555']
+      const addon = { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }
+      await local('/session', { method: 'POST', body: { harness: 'claude-code', session: next, was: old, instance: 'a-window', addon, there: there() } })
+      expect(said.filter((line) => line.includes('ended its reopened run'))).toEqual([])
+      // It goes on there while the run ends, and until all that the run had is given back
+      const cleared = keepsSpeaking(() => app.speaks('a-window', next, undefined, there()))
+      await app.over(1)
+      await until(() => called('delivery:release').includes('click-1'))
+      await pause(1000)
+      await cleared.stop()
+      const [now, real] = [performance.now.bind(performance), performance.now]
+      try {
+        performance.now = () => now() + 16_000
+        const again = comes()
+        const back = keepsSpeaking(() => app.speaks('a-window', undefined, undefined, again()))
+        await pause(500)
+        app.press(2)
+        await until(() => back.got.includes('click-2'), 8000)
+        await back.stop()
+      } finally {
+        performance.now = real
+      }
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('a window that a person opened in a run whose own add-on never spoke goes on as listening once the run is over: what is done in that very moment is kept for it', async () => {
+      const app = await runsOf('pi', IDS.pi!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const there = comes()
+      await app.speaks('a-window', undefined, undefined, there())
+      app.end()
+      await app.over(1)
+      app.press(2)
+      // Its next word comes a while after, as on a busy computer
+      await pause(2000)
+      expect(await app.speaks('a-window', undefined, undefined, there())).toEqual(['click-2'])
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('a window of OpenCode that is first heard from in a run whose own add-on never spoke is known for a window by its own word, and nothing is run beside it once it is silent', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('a-window', undefined, Date.now(), comes()())
+      app.end()
+      await app.over(1)
+      app.press(2)
+      await pause(9000)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('an OpenCode that a person opens in the very second the run is over, which names no conversation yet, holds back reopening for as long as it is open', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('the-run', undefined, Date.now())
+      app.end()
+      await app.over(1)
+      const open = keepsSpeaking(async () => {
+        const addon = { api: 1, version: ADDONS.opencode!.build, delivery: true, idle: false, since: Date.now() }
+        await local('/addon', { method: 'POST', body: { harness: 'opencode', instance: 'a-window', addon } })
+        return []
+      })
+      app.press(2)
+      await pause(6000)
+      expect(app.runs()).toBe(1)
+      await open.stop()
+    }, 60_000)
+
+    test('an OpenCode that was open before the run, and is heard from in its conversation only then, is not taken for the run’s own, however long it is silent after', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      const before = Date.now()
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      // It says that it began before the run did, as one on a computer that was asleep meanwhile
+      await app.speaks('a-window', undefined, before - 5000)
+      app.end()
+      await app.over(1)
+      app.press(2)
+      await pause(6000)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('an app that the run left running, as a server its agent started, holds back reopening for as long as its add-on speaks', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const left = keepsSpeaking(() => app.speaks('left-running'))
+      await pause(500)
+      app.end()
+      await app.over(1)
+      await pause(4000)
+      app.press(2)
+      await until(() => left.got.includes('click-2'))
+      await pause(4000)
+      expect(app.runs()).toBe(1)
+      await left.stop()
+    }, 60_000)
+
+    test('two runs of one app at once: the end of one takes back nothing of the other, and both conversations are reopened soon after the last is over', async () => {
+      const [one, two] = IDS.opencode as [string, string]
+      const app = await runsOf('opencode', [one, two])
+      offered(
+        { ...click(1), at: Date.now(), session: { harness: 'opencode', id: one } },
+        { ...click(2), at: Date.now(), session: { harness: 'opencode', id: two } },
+      )
+      await until(() => app.runs() === 2, 20_000)
+      offered()
+      await app.speaks('run-one', one)
+      const other = keepsSpeaking(() => app.speaks('run-two', two))
+      app.end(one)
+      await app.over(1)
+      app.press(3, one)
+      await pause(5000)
+      expect(app.runs()).toBe(2)
+      await other.stop()
+      app.end()
+      await app.over(2)
+      await until(() => app.runs() === 3, 15_000)
+      expect(app.given()[2]).toContain('[action click-3]')
+    }, 60_000)
+
+    test('clicks made during a run that its add-on never took come back as it ends, and go together, each once and in order, to the next', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      await app.speaks('the-run')
+      const session = { harness: 'opencode', id: IDS.opencode![0]! }
+      const waiting = [
+        { ...click(2), at: Date.now() - 2, session },
+        { ...click(3), at: Date.now() - 1, session },
+      ]
+      offered(...waiting)
+      await until(() => called('delivery:claim').includes('click-3'))
+      offered()
+      app.end()
+      await app.over(1)
+      // At once, and not once an add-on that has stopped asking has been waited for
+      await until(() => called('delivery:release').includes('click-3'), 2500)
+      expect(called('delivery:release').sort()).toEqual(['click-2', 'click-3'])
+      offered(...waiting)
+      await until(() => app.runs() === 2, 15_000)
+      offered()
+      const text = app.given()[1]!
+      expect(text.indexOf('[action click-2]')).toBeGreaterThan(-1)
+      expect(text.indexOf('[action click-3]')).toBeGreaterThan(text.indexOf('[action click-2]'))
+      await until(() => called('delivery:handedOff').includes('click-3'))
+      expect(app.runs()).toBe(2)
+      expect(called('delivery:handedOff').filter((id) => id === 'click-2')).toHaveLength(1)
+    }, 60_000)
+
+    test('what was kept for the add-on of a run that the person stops goes back to It, which gives it to nobody, and what they do two seconds later is reopened for', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      await app.speaks('the-run')
+      app.press(2)
+      await until(() => called('delivery:claim').includes('click-2'))
+      offered()
+      const run = stand.calls.find((c) => c.name === 'machines:runBegan')!.args.run
+      app.me([{ harness: 'opencode', sessionId: IDS.opencode![0], stop: true, run }])
+      await app.over(1)
+      await until(() => called('delivery:release').includes('click-2'), 2500)
+      await pause(2000)
+      app.end()
+      app.press(3)
+      await until(() => app.runs() === 2, 15_000)
+      expect(app.given()[1]).toContain('[action click-3]')
+      expect(app.given()[1]).not.toContain('[action click-2]')
+      expect(app.given()[1]).toContain(WAS_STOPPED)
+    }, 60_000)
+
+    test('a connector that takes the place of another takes no add-on it hears from for that of a run it did not begin', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      const was = home
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('the-run')
+      await stop?.()
+      stop = null
+      stand.watching.clear()
+      await start('socket', { wanted: ['opencode'], found: [{ id: 'opencode', version: '9.0.0', addon: 'connected' }] }, () => {}, was)
+      app.me()
+      await app.speaks('the-run')
+      app.press(2)
+      await pause(6000)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+  })
+
   test('a click whose reopening failed is put in Codex’s queue at once when its conversation is opened, without waiting out the pause', async () => {
     await start()
     stand.closed.add('thread-1')
@@ -3636,6 +4368,46 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await until(() => stand.codex.length === 1)
     expect(stand.codex[0]!.args).toContain('--thread=thread-1')
   })
+
+  // Claude Code wrote of the conversation a moment ago: which is a window at work, or one that was just closed
+  test.skipIf(process.platform === 'win32').each([
+    ['is reopened for at once where Claude Code has taken away its note of having it open', 'closed', true],
+    ['waits until it is quiet where that note is there', 'open', false],
+    ['waits until it is quiet where Claude Code keeps no notes', 'unknown', false],
+    ['waits until it is quiet where its note went before that, taken away by another Claude Code', 'lost', false],
+    ['waits until it is quiet where its note went just then and what it wrote last is a turn’s and not a closing', 'at work', false],
+    ['waits until it is quiet where it was closed with `claude -p`, which a script may carry on in a moment', 'a step', false],
+  ] as const)(
+    'a click for a Claude Code conversation that was written to a moment ago %s',
+    async (_, notes, atOnce) => {
+      const bin = mkdtempSync(path.join(os.tmpdir(), 'it-claude-bin-'))
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+      made.push(bin, folder)
+      writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncat > ${bin}/given\n`, { mode: 0o755 })
+      process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+      await start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] }, () =>
+        noteConversation({ harness: 'claude-code', id: CLAUDE_ID }, folder),
+      )
+      stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+      const claude = process.env.CLAUDE_CONFIG_DIR!
+      mkdirSync(path.join(claude, 'projects', 'here'), { recursive: true })
+      writeFileSync(
+        path.join(claude, 'projects', 'here', `${CLAUDE_ID}.jsonl`),
+        `{"type":"user","entrypoint":"${notes === 'a step' ? 'sdk-cli' : 'cli'}"}\n{"type":"${notes === 'at work' ? 'assistant' : 'cost-state'}"}\n`,
+      )
+      if (notes !== 'unknown') {
+        mkdirSync(path.join(claude, 'sessions'))
+        const sessionId = notes === 'open' ? CLAUDE_ID : randomUUID()
+        writeFileSync(path.join(claude, 'sessions', '1.json'), JSON.stringify({ pid: 1, sessionId, startedAt: Date.now(), kind: 'interactive' }))
+        if (notes === 'lost') utimesSync(path.join(claude, 'sessions'), new Date(), new Date(Date.now() - 5000))
+      }
+      offered(blocked(1))
+      if (atOnce) return until(() => existsSync(path.join(bin, 'given')), 8000)
+      await pause(8000)
+      expect(existsSync(path.join(bin, 'given'))).toBe(false)
+    },
+    40_000,
+  )
 
   test('what this machine gave up on for a conversation is tried again when that conversation is heard from, and It is asked to give back what was set aside', async () => {
     await start()
@@ -3814,6 +4586,180 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     offered({ ...click(8), heldBack: CODEX_INTERRUPTED })
     await until(() => stand.codex.length === 1)
     expect(holdsBack()[1]).toEqual({ ids: ['click-8'], why: null })
+  })
+
+  describe('a Claude Code that takes nothing from its add-on until the person has sent it something', () => {
+    const session = { harness: 'claude-code', id: CLAUDE_ID }
+    const made = (n: number) => ({ ...click(n), at: Date.now() - 100 + n, session })
+    const asks = async (refuses?: string, instance = 'a-window') =>
+      (
+        await local<{ clicks: { id: string }[] }>(`/clicks?harness=claude-code&session=${CLAUDE_ID}`, {
+          method: 'POST',
+          body: { instance, addon: { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }, ...(refuses ? { refuses } : {}) },
+        })
+      )?.clicks.map((c) => c.id)
+    const begin = () => start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] })
+
+    test('has the click it was given back at It, whose page says to send it a message, and is given everything once and in order after that', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks())?.includes('click-1') === true)
+      // Its app refused it
+      expect(await asks('stopped')).toEqual([])
+      await until(() => called('delivery:release').includes('click-1'))
+      expect(called('delivery:handedOff')).toEqual([])
+      offered(made(1))
+      await until(async () => {
+        await asks('stopped')
+        return holdsBack().length === 1
+      })
+      expect(holdsBack()).toEqual([{ ids: ['click-1'], why: CLAUDE_STOPPED }])
+      expect(CLAUDE_STOPPED).toContain('send it a message there')
+      expect(CLAUDE_STOPPED.length).toBeLessThanOrEqual(300)
+      await until(() => said.some((line) => line.includes('its last turn was stopped')))
+      // A second one is not taken either: its page says the same at once
+      const claims = called('delivery:claim').length
+      offered({ ...made(1), heldBack: CLAUDE_STOPPED }, made(2))
+      await until(async () => {
+        await asks('stopped')
+        return holdsBack().length === 2
+      })
+      expect(holdsBack()[1]).toEqual({ ids: ['click-2'], why: CLAUDE_STOPPED })
+      expect(called('delivery:claim')).toHaveLength(claims)
+      // The person has sent it something
+      const got: string[] = []
+      await until(async () => {
+        for (const id of (await asks()) ?? []) if (!got.includes(id)) got.push(id)
+        return got.length === 2
+      })
+      expect(got).toEqual(['click-1', 'click-2'])
+      expect(called('delivery:release')).toEqual(['click-1'])
+    }, 30_000)
+
+    test('is given nothing after a click that was given back until that one is offered again', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks())?.includes('click-1') === true)
+      await asks('stopped')
+      await until(() => called('delivery:release').includes('click-1'))
+      // The person's turn begins at once, and what It offers has yet to show the first again
+      offered(made(2))
+      for (let i = 0; i < 3; i++) {
+        expect(await asks()).toEqual([])
+        await pause(200)
+      }
+      offered(made(1), made(2))
+      const got: string[] = []
+      await until(async () => {
+        for (const id of (await asks()) ?? []) if (!got.includes(id)) got.push(id)
+        return got.length === 2
+      })
+      expect(got).toEqual(['click-1', 'click-2'])
+    }, 30_000)
+
+    test('is given nothing after a click that It could not be given back, until it has taken it and offers it again', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks())?.includes('click-1') === true)
+      let fails = true
+      stand.answer = (name) => {
+        if (name === 'delivery:release' && fails) throw new Error('It did not answer in time, so whether that went through is not known.')
+        return undefined
+      }
+      await asks('stopped')
+      offered(made(2))
+      // They send it something at once, and the line to It is still gone for longer than one that was taken back is waited for
+      const end = performance.now() + 6500
+      while (performance.now() < end) {
+        expect(await asks()).toEqual([])
+        await pause(300)
+      }
+      fails = false
+      const tries = called('delivery:release').length
+      expect(tries).toBeGreaterThan(3)
+      await until(() => called('delivery:release').length > tries)
+      expect(await asks()).toEqual([])
+      offered(made(1), made(2))
+      const got: string[] = []
+      await until(async () => {
+        for (const id of (await asks()) ?? []) if (!got.includes(id)) got.push(id)
+        return got.length === 2
+      })
+      expect(got).toEqual(['click-1', 'click-2'])
+      const told = called('delivery:release').length
+      await pause(1500)
+      expect(called('delivery:release')).toHaveLength(told)
+    }, 30_000)
+
+    test('is given them in a second window it is open in, which was not stopped, and what that one is being given is not taken back', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks(undefined, 'another'))?.includes('click-1') === true)
+      expect(await asks('stopped')).toEqual([])
+      offered(made(1), made(2))
+      await until(async () => {
+        await asks('stopped')
+        return (await asks(undefined, 'another'))?.includes('click-2') === true
+      })
+      expect(called('delivery:release')).toEqual([])
+      expect(holdsBack()).toEqual([])
+    }, 30_000)
+
+    test('is given nothing itself while a second window it is open in takes them, though it asks first', async () => {
+      await begin()
+      await asks(undefined, 'another')
+      await asks('stopped')
+      offered(made(1))
+      await until(async () => {
+        expect(await asks('stopped')).toEqual([])
+        return called('delivery:claim').includes('click-1')
+      })
+      await pause(50)
+      expect(await asks('stopped')).toEqual([])
+      expect(await asks(undefined, 'another')).toEqual(['click-1'])
+    }, 30_000)
+
+    test('is given them in a second window whose add-on asks for nothing and has a request held open, however long the first goes on saying that it takes none', async () => {
+      await begin()
+      await asks(undefined, 'another')
+      const addon = { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }
+      const rang: string[] = []
+      void local<{ rang?: string[] }>('/ring', {
+        method: 'POST',
+        body: { harness: 'claude-code', instance: 'another', addon, wait: 25_000, talks: [{ session: CLAUDE_ID }] },
+        timeoutMs: 30_000,
+      }).then((got) => rang.push(...(got?.rang ?? [])))
+      // Longer than an add-on that asks every second counts as listening after its last word
+      for (const end = performance.now() + 6500; performance.now() < end; await pause(500)) expect(await asks('stopped')).toEqual([])
+      offered(made(1))
+      await until(async () => {
+        expect(await asks('stopped')).toEqual([])
+        return rang.length > 0
+      })
+      expect(rang).toEqual([CLAUDE_ID])
+      expect(await asks(undefined, 'another')).toEqual(['click-1'])
+      expect(holdsBack()).toEqual([])
+      expect(called('delivery:release')).toEqual([])
+    }, 30_000)
+
+    test('is not said to refuse by a word this connector does not know, nor once its window is gone', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks('a word of a later add-on'))?.includes('click-1') === true)
+      expect(called('delivery:release')).toEqual([])
+      await asks('stopped')
+      offered({ ...made(2), heldBack: CLAUDE_STOPPED })
+      await asks('stopped')
+      await pause(300)
+      expect(holdsBack().filter((h) => h.why === null)).toEqual([])
+      // Closed, it is heard from no more: whatever becomes of the click, its page does not go on saying to send a message there
+      await until(() => holdsBack().some((h) => h.why === null && h.ids.includes('click-2')), 9000)
+    }, 30_000)
   })
 
   test('one made in a Codex turn that a hook said was running, and that was interrupted since, waits for the next turn and is handed to its hook', async () => {
@@ -8210,6 +9156,29 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     noOtherWay()
   })
 
+  test('a Claude Code conversation whose last turn was stopped goes to its thread through T3 Code, as the person’s own message there, and its page is not told to send one', async () => {
+    withT3Code()
+    await start(
+      'socket',
+      { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] },
+      noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }),
+    )
+    const asks = () =>
+      local(`/clicks?harness=claude-code&session=${CLAUDE}`, {
+        method: 'POST',
+        body: { instance: 'its', addon: { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }, refuses: 'stopped' },
+      })
+    await asks()
+    backend(click(1))
+    await until(async () => {
+      await asks()
+      return stand.t3.sent.length === 1
+    }, 20_000)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    expect(stand.calls.filter((c) => c.name === 'delivery:holdBack' && c.args.why !== null)).toEqual([])
+  }, 30_000)
+
   test('a Codex conversation goes to its thread through T3 Code while Codex has It’s add-on turned off, and never into Codex’s queue', async () => {
     withT3Code()
     await start('socket', OFF, noted({ 'codex:thread-1': 't3-thread-a' }))
@@ -10036,6 +11005,36 @@ process.stdin.on('end', () => {
     expect(readFileSync(at.given(0), 'utf8')).toContain('[action click-1]')
     await until(() => ended().length > 0, 90_000)
   }, 180_000)
+
+  test('that ends is closed, and where a window has it open too, whose add-on has a request held open for it (`/ring`), that add-on is had to ask, which makes it known again', async () => {
+    const id = randomUUID()
+    const at = installed('pi', 'wait')
+    await start('port', { wanted: ['pi'], found: [{ id: 'pi', version: '1.0.0', addon: 'connected' }] }, () =>
+      noteConversation({ harness: 'pi', id }, at.folder),
+    )
+    me('pi')
+    offered(click(1, 'pi', id))
+    await until(() => existsSync(at.pids(0)), 90_000)
+    pids.push(...Object.values(JSON.parse(readFileSync(at.pids(0), 'utf8')) as Record<string, number>))
+    const window = { harness: 'pi', instance: 'window', addon: { api: 1, version: ADDONS.pi!.build, delivery: true, idle: true } }
+    const known = () => local<{ sessions: string[] }>('/health').then((h) => h?.sessions)
+    await local(`/clicks?harness=pi&session=${id}&receipts=1`, { method: 'POST', body: window })
+    let rang: unknown
+    const held = local<{ rang: string[] }>('/ring', { method: 'POST', body: { ...window, wait: 25_000, talks: [{ session: id }] }, timeoutMs: 30_000 }).then(
+      (got) => (rang = got),
+    )
+    expect(await known()).toEqual([`pi:${id}`])
+    expect(rang).toBeUndefined()
+    me('pi', [{ harness: 'pi', sessionId: id, stop: true, run: begun()[0] }])
+    await until(() => rang !== undefined, 20_000)
+    expect(await held).toEqual({ ok: true, rang: [id] })
+    expect(await known()).toEqual([])
+    // It asks again every second. The first may come within the half second in which it could be the last word of the run's own add-on
+    await until(async () => {
+      await local(`/clicks?harness=pi&session=${id}&receipts=1`, { method: 'POST', body: window })
+      return (await known())?.includes(`pi:${id}`) === true
+    }, 10_000)
+  }, 180_000)
 })
 
 describe('how what is done on a conversation’s pages would reach it, as the connector answers `it create` and `it status`', () => {
@@ -11336,6 +12335,42 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(readJson(path.join(home, 'cut-off.json'))).toEqual([`claude-code:${claudeSessionFor(KEY)}`])
   }, 30_000)
 
+  test('of Claude Code that has ended leaves its conversation closed: the first click on the page it made reopens it, and does not wait until its file has been quiet', async () => {
+    const app = standInApp('claude', 1)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const session = claudeSessionFor(KEY)
+    await start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] })
+    stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code' }))
+    await until(() => app.started(), 20_000)
+    offer()
+    // What Claude Code writes of the conversation as it works, and the add-on inside it, which asks for clicks until the run is over
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR!, 'projects', 'here')
+    mkdirSync(projects, { recursive: true })
+    writeFileSync(path.join(projects, `${session}.jsonl`), '{"type":"user"}\n')
+    const addon = { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }
+    await local(`/clicks?harness=claude-code&session=${session}`, { method: 'POST', body: { instance: 'the-run', addon } })
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    const at = performance.now()
+    offer({
+      id: 'click-1',
+      artifact: 'page-1',
+      title: 'A page',
+      name: 'pick',
+      payload: '{}',
+      at: Date.now(),
+      attended: true,
+      session: { harness: 'claude-code', id: session },
+    })
+    await until(() => app.read('given', 1).length > 0, 25_000)
+    expect(performance.now() - at).toBeLessThan(12_000)
+    expect(app.read('args', 1)).toContain(`--resume ${session}`)
+    expect(app.read('given', 1)).toContain('[action click-1]')
+  }, 60_000)
+
   test('in a folder that is not there yet is started there, the folder made with every folder above it that was missing', async () => {
     const app = standInApp('codex')
     const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
@@ -11994,3 +13029,385 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
 
 /** A folder as the system names it, through any link on the way, as a program run in it finds itself. */
 const realpathOf = (folder: string) => fs.realpathSync(folder)
+
+describe('an add-on that has the connector hold a request open until there is something for it (`/ring`)', () => {
+  const RECEIPT = /^[A-Za-z0-9_-]{16,64}$/
+  const click = (n: number, session = 'conversation-1') => ({
+    id: `click-${n}`,
+    artifact: 'plan',
+    title: 'A page',
+    name: 'approve',
+    payload: '{"plan":"B"}',
+    at: Date.now() - 1000 + n,
+    attended: true,
+    session: { harness: 'pi', id: session },
+  })
+  const offered = (...clicks: ReturnType<typeof click>[]) => stand.watching.get('delivery:inboxPage')!(clicks)
+  const claimed = () => stand.calls.filter((c) => c.name === 'delivery:claim').flatMap((c) => c.args.ids as string[])
+  const addon = { api: 1, version: ADDONS.pi!.build, delivery: true, idle: true }
+  /** One question of an add-on's, on a connection of its own, which it can hang up on. */
+  const asks = (info: ConnectorInfo, pathname: string, said: Record<string, unknown>) => {
+    const body = JSON.stringify(said)
+    const { where, proof } = reach(info, 'POST', pathname, body)
+    let over = false
+    let req!: http.ClientRequest
+    const answer = new Promise<{ status: number; said: any } | null>((resolve) => {
+      req = http.request({ ...where, path: pathname, method: 'POST', agent: false, headers: { ...proof, 'content-type': 'application/json' } }, (res) => {
+        let text = ''
+        res.on('data', (piece) => (text += piece)).on('end', () => resolve({ status: res.statusCode ?? 0, said: JSON.parse(text) }))
+      })
+      req.on('error', () => resolve(null))
+      req.end(body)
+    })
+    void answer.then(() => (over = true))
+    return { answer, over: () => over, hangUp: () => req.destroy() }
+  }
+  const ring = (info: ConnectorInfo, sessions: string[], more: Record<string, unknown> = {}) =>
+    asks(info, '/ring', { harness: 'pi', instance: 'one', addon, wait: 20_000, talks: sessions.map((session) => ({ session })), ...more })
+  const clicksOf = async (info: ConnectorInfo, session = 'conversation-1', instance = 'one') =>
+    (await asks(info, `/clicks?harness=pi&session=${session}&receipts=1`, { instance, addon }).answer)?.said as {
+      clicks: { id: string; receipt?: string }[]
+      ring?: boolean
+    }
+  const listening = async () => (await local<{ sessions: string[] }>('/health'))?.sessions ?? []
+  /** Whatever was sent before this has been dealt with by the time another request is answered. */
+  const dealtWith = async () => {
+    await local('/health')
+    await local('/health')
+  }
+
+  for (const over of ['socket', 'port'] as const)
+    test(`over its ${over} it is told that it may, hears of a click as it is taken for it, and is given the click when it asks`, async () => {
+      const info = await start(over)
+      expect((await asks(info, '/addon', { harness: 'pi', instance: 'one', addon }).answer)?.said).toMatchObject({ ok: true, ring: true })
+      expect(await clicksOf(info)).toEqual({ clicks: [], ring: true, turns: true })
+      const held = ring(info, ['conversation-1'])
+      await dealtWith()
+      expect(held.over()).toBe(false)
+      offered(click(1))
+      // The answer names the conversation and carries nothing of the click: an app that stopped with it open was given nothing
+      expect(await held.answer).toEqual({ status: 200, said: { ok: true, rang: ['conversation-1'] } })
+      const given = (await clicksOf(info)).clicks
+      expect(given.map((c) => c.id)).toEqual(['click-1'])
+      expect(given[0]!.receipt).toMatch(RECEIPT)
+      // Until it says that it has the click there is something for it, and a request is not held open
+      expect((await ring(info, ['conversation-1']).answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+      await local('/ack', { method: 'POST', body: { ids: ['click-1'], receipts: [given[0]!.receipt] } })
+      const next = ring(info, ['conversation-1'])
+      await dealtWith()
+      expect(next.over()).toBe(false)
+    })
+
+  test('one request is held for all its conversations, and names those there is something for', async () => {
+    const info = await start()
+    for (const session of ['conversation-1', 'conversation-2', 'conversation-3']) await clicksOf(info, session)
+    const held = ring(info, ['conversation-1', 'conversation-2', 'conversation-3'])
+    await dealtWith()
+    offered(click(2, 'conversation-2'))
+    expect((await held.answer)?.said).toEqual({ ok: true, rang: ['conversation-2'] })
+  })
+
+  test('it is answered that nothing came once it was held for as long as it asked, and at once where it asked to wait for nothing', async () => {
+    const info = await start()
+    await clicksOf(info)
+    const began = performance.now()
+    expect((await ring(info, ['conversation-1'], { wait: 300 }).answer)?.said).toEqual({ ok: true, rang: [] })
+    expect(performance.now() - began).toBeGreaterThan(250)
+    for (const wait of [0, -1, 'long', undefined]) expect((await ring(info, ['conversation-1'], { wait }).answer)?.said).toEqual({ ok: true, rang: [] })
+  })
+
+  test('its conversation is listening for as long as it is held, and for a moment after the app has gone', async () => {
+    const info = await start()
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    const began = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // Most of a minute goes by with nothing asked
+      vi.setSystemTime(began + 40_000)
+      expect(await listening()).toEqual(['pi:conversation-1'])
+      expect(held.over()).toBe(false)
+      held.hangUp()
+      await dealtWith()
+      expect(await listening()).toEqual(['pi:conversation-1'])
+      vi.setSystemTime(began + 46_000)
+      expect(await listening()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a click for an app that was stopped where it stands goes back to waiting: it was told, and asked for nothing', async () => {
+    const info = await start()
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    offered(click(1))
+    expect((await held.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    await until(() => stand.calls.some((c) => c.name === 'delivery:release' && c.args.id === 'click-1'), 12_000)
+    expect((await local<{ held: number }>('/health'))?.held).toBe(0)
+    expect(await listening()).toEqual([])
+    // Whatever kept it from coming, none is held for it again: it asks every second for as long as it runs. Any other goes on as it was
+    expect((await clicksOf(info)).ring).toBe(false)
+    expect((await asks(info, '/addon', { harness: 'pi', instance: 'one', addon }).answer)?.said.ring).toBe(false)
+    expect((await ring(info, ['conversation-1']).answer)?.said).toEqual({ ok: false })
+    expect((await clicksOf(info, 'conversation-2', 'two')).ring).toBe(true)
+  }, 20_000)
+
+  test('an app that cannot hang up has its request ended by one that waits for nothing, and by asking about the conversation, which leaves another program’s alone', async () => {
+    const info = await start()
+    await clicksOf(info)
+    await clicksOf(info, 'conversation-2', 'two')
+    const other = ring(info, ['conversation-2'], { instance: 'two' })
+    for (const ends of [() => ring(info, ['conversation-1'], { wait: 0 }).answer, () => clicksOf(info)]) {
+      const held = ring(info, ['conversation-1'])
+      await dealtWith()
+      expect(held.over()).toBe(false)
+      await ends()
+      expect((await held.answer)?.said).toEqual({ ok: true, rang: [] })
+    }
+    await dealtWith()
+    expect(other.over()).toBe(false)
+  })
+
+  test('a window that ends its request just as a click comes does not keep the click from the other window', async () => {
+    const info = await start()
+    for (const window of ['one', 'two']) await clicksOf(info, 'conversation-1', window)
+    offered(click(1))
+    await until(() => claimed().includes('click-1'))
+    expect((await ring(info, ['conversation-1'], { wait: 0 }).answer)?.said).toEqual({ ok: true, rang: [] })
+    expect((await ring(info, ['conversation-1'], { instance: 'two' }).answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    expect((await clicksOf(info, 'conversation-1', 'two')).clicks.map((c) => c.id)).toEqual(['click-1'])
+  })
+
+  test('of two windows with the same conversation open, one is told of a click, and the other only once that one has stopped asking', async () => {
+    const info = await start()
+    for (const window of ['one', 'two']) await clicksOf(info, 'conversation-1', window)
+    const one = ring(info, ['conversation-1'])
+    await dealtWith()
+    let two = ring(info, ['conversation-1'], { instance: 'two' })
+    await dealtWith()
+    offered(click(1))
+    expect((await one.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    // Told in the same moment, both would ask, and both would be given it. An agent that is slow to
+    // take it has it offered again every second, and it stays that window's meanwhile
+    let given: { id: string; receipt?: string }[] = []
+    for (let i = 0; i < 4; i++) {
+      given = (await clicksOf(info)).clicks
+      expect(given.map((c) => c.id)).toEqual(['click-1'])
+      await new Promise((r) => setTimeout(r, 900))
+    }
+    // Another that comes meanwhile is that window's too
+    offered(click(1), click(2))
+    await until(() => claimed().includes('click-2'))
+    await dealtWith()
+    expect(two.over()).toBe(false)
+    // Nor is it given any where it asks all the same, as one that asks every second does
+    expect((await clicksOf(info, 'conversation-1', 'two')).clicks).toEqual([])
+    two = ring(info, ['conversation-1'], { instance: 'two' })
+    await dealtWith()
+    expect(two.over()).toBe(false)
+    given = (await clicksOf(info)).clicks
+    await local('/ack', { method: 'POST', body: { ids: given.map((c) => c.id), receipts: given.map((c) => c.receipt) } })
+    const again = ring(info, ['conversation-1'])
+    await dealtWith()
+    // The one that was not told last time is the first now. It takes nothing, as one stopped where it stands does
+    const began = performance.now()
+    offered(click(3))
+    expect((await two.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    await dealtWith()
+    expect(again.over()).toBe(false)
+    expect((await again.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    expect(performance.now() - began).toBeGreaterThan(2900)
+    expect((await clicksOf(info)).clicks.map((c) => c.id)).toEqual(['click-3'])
+  }, 30_000)
+
+  test('a window that goes on asking and hands over nothing keeps a click from the other for ten seconds and no longer, and one it takes just before then is given to no other', async () => {
+    const info = await start()
+    const talks = ['conversation-1', 'conversation-2']
+    for (const window of ['one', 'two']) for (const talk of talks) await clicksOf(info, talk, window)
+    const first = ring(info, talks)
+    await dealtWith()
+    const second = ring(info, talks, { instance: 'two' })
+    await dealtWith()
+    const ids = async (talk: string, window: string) => (await clicksOf(info, talk, window)).clicks.map((c) => c.id)
+    const began = performance.now()
+    const gone = () => performance.now() - began
+    // The first waits for the person at a question in one conversation, and is slow to take the click in the other
+    const offers = [click(1), click(2, 'conversation-2')]
+    offered(...offers)
+    expect((await first.answer)?.said.ok).toBe(true)
+    let taken = false
+    while (!second.over() && gone() < 20_000) {
+      // What comes meanwhile for the one that waits does not begin the ten seconds anew
+      if (gone() > offers.length * 2000 && offers.length < 5) {
+        offers.push(click(offers.length + 1))
+        offered(...offers)
+      }
+      await clicksOf(info)
+      if (!taken) {
+        const { clicks } = await clicksOf(info, 'conversation-2')
+        if (clicks.length && gone() > 9_400) {
+          await local('/ack', { method: 'POST', body: { ids: clicks.map((c) => c.id), receipts: clicks.map((c) => c.receipt) } })
+          expect(gone()).toBeLessThan(10_000)
+          taken = true
+        }
+      }
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    expect(gone()).toBeGreaterThan(10_000)
+    expect(gone()).toBeLessThan(14_000)
+    expect((await second.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    expect([taken, await ids('conversation-2', 'two')]).toEqual([true, []])
+    const got = await ids('conversation-1', 'two')
+    expect(got[0]).toBe('click-1')
+    // It is the other's now, and the first is given nothing that comes after it either
+    expect(await ids('conversation-1', 'one')).toEqual([])
+    await until(async () => (await ids('conversation-1', 'two')).join() === 'click-1,click-3,click-4,click-5', 10_000)
+  }, 60_000)
+
+  test('past so many requests held open the next is refused, whose add-on then asks every second as before, and is held once there is room', async () => {
+    const info = await start()
+    const held: ReturnType<typeof ring>[] = []
+    // Not all at once: a system lets only so many wait to be connected
+    for (let n = 0; n < 500; n++) {
+      held.push(ring(info, [], { instance: `app-${n}`, wait: 25_000 }))
+      if (n % 50 === 49) await dealtWith()
+    }
+    await until(async () => (await ring(info, [], { instance: 'one-more', wait: 1 }).answer)?.said.ok === false, 20_000)
+    expect(held.some((h) => h.over())).toBe(false)
+    for (const h of held) h.hangUp()
+    await until(async () => (await ring(info, [], { instance: 'one-more', wait: 1 }).answer)?.said.ok === true, 20_000)
+  }, 60_000)
+
+  test('more of them than are asked for at once are asked for in turn, and the one at work, which asks every second, always', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const info = await start()
+    const idle = Array.from({ length: 60 }, (_, n) => `idle-${String(n).padStart(2, '0')}`)
+    for (const id of idle) await clicksOf(info, id)
+    const held = ring(info, idle)
+    await dealtWith()
+    const listened = () => (stand.asking.get('delivery:inboxPage') as { listening: { id: string }[] }).listening.map((s) => s.id)
+    const everAsked = new Set<string>()
+    for (let i = 0; i < 8; i++) {
+      vi.setSystemTime(Date.now() + 10)
+      await clicksOf(info, 'at-work', 'two')
+      await pass()
+      offered()
+      expect(listened()).toHaveLength(40)
+      expect(listened()).toContain('at-work')
+      for (const id of listened()) everAsked.add(id)
+    }
+    expect([held.over(), idle.filter((id) => !everAsked.has(id))]).toEqual([false, []])
+  }, 60_000)
+
+  test('a conversation this connector has not heard from is named at once, so that it is asked for as by an add-on that finds a connector that has started again', async () => {
+    const info = await start()
+    expect((await ring(info, ['conversation-1']).answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    // Asking for its clicks is what makes it known, with its pages' earlier ids and all else
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    expect(held.over()).toBe(false)
+  })
+
+  test('one for an app that is not connected is held and not listened for, and is answered once the app is', async () => {
+    const info = await start('socket', { wanted: ['codex'] })
+    expect(await clicksOf(info)).toEqual({ clicks: [] })
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    expect(held.over()).toBe(false)
+    expect(await listening()).toEqual([])
+    offered(click(1))
+    await dealtWith()
+    expect([claimed(), held.over()]).toEqual([[], false])
+    wants(['codex', 'pi'])
+    expect((await held.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+  })
+
+  test('where the person disconnects the app meanwhile, its conversation is given nothing more', async () => {
+    const info = await start()
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    wants(['codex'])
+    offered(click(1))
+    await dealtWith()
+    expect([claimed(), held.over()]).toEqual([[], false])
+    held.hangUp()
+  })
+
+  test('a connector that is stopping answers it that it holds none open, and does not wait for it', async () => {
+    const info = await start()
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    const began = performance.now()
+    await stop?.()
+    stop = null
+    expect((await held.answer)?.said).toEqual({ ok: false })
+    expect(performance.now() - began).toBeLessThan(5000)
+  })
+
+  test('one that comes for more than fits into one answer, and is slow over the first of it, goes on being told', async () => {
+    const info = await start()
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    const all = Array.from({ length: 9 }, (_, n) => click(n + 1))
+    offered(...all)
+    expect((await held.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    await until(() => claimed().length === 9)
+    // Eight at the most are given at once. Its agent is busy with them for longer than one that was told may stay away
+    let given: { id: string; receipt?: string }[] = []
+    for (const end = performance.now() + 5000; performance.now() < end; ) {
+      const got = await clicksOf(info)
+      expect(got.ring).toBe(true)
+      given = got.clicks
+      expect(given).toHaveLength(8)
+      await new Promise((r) => setTimeout(r, 900))
+    }
+    await local('/ack', { method: 'POST', body: { ids: given.map((c) => c.id), receipts: given.map((c) => c.receipt) } })
+    const last = await clicksOf(info)
+    expect([last.clicks.map((c) => c.id), last.ring]).toEqual([['click-9'], true])
+  }, 30_000)
+
+  test('an add-on that says nothing of itself is refused, and one that cannot take clicks is held as an app that is open and no more', async () => {
+    const info = await start()
+    expect((await ring(info, ['conversation-1'], { addon: undefined }).answer)?.status).toBe(400)
+    const held = ring(info, ['conversation-1'], { addon: { ...addon, delivery: false, missing: ['submit'] } })
+    await dealtWith()
+    expect(held.over()).toBe(false)
+    expect(await listening()).toEqual([])
+  })
+
+  test('what a page sent in one go is there together when the add-on is told, though the second came while the first was being taken', async () => {
+    // Nothing here waits for the connector's next second: none passes
+    standIn()
+    const info = await start()
+    await clicksOf(info)
+    const held = ring(info, ['conversation-1'])
+    await dealtWith()
+    let answerClaim: (ids: string[]) => void = () => {}
+    stand.answer = (name, args) => (name === 'delivery:claim' && args.ids.includes('click-1') ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
+    offered(click(1))
+    await until(() => claimed().includes('click-1'))
+    offered(click(1), click(2))
+    await dealtWith()
+    expect(held.over()).toBe(false)
+    answerClaim(['click-1'])
+    expect((await held.answer)?.said).toEqual({ ok: true, rang: ['conversation-1'] })
+    expect((await clicksOf(info)).clicks.map((c) => c.id)).toEqual(['click-1', 'click-2'])
+    expect(claimed()).toEqual(['click-1', 'click-2'])
+  })
+
+  test('an add-on from before it could ask this goes on asking every second, and is given its clicks as it was', async () => {
+    const info = await start()
+    expect(await local('/clicks?harness=pi&session=conversation-1')).toMatchObject({ clicks: [] })
+    offered(click(1))
+    await until(async () => ((await local<{ clicks: { id: string }[] }>('/clicks?harness=pi&session=conversation-1'))?.clicks.length ?? 0) === 1)
+    expect((await local<{ clicks: { id: string }[] }>('/clicks?harness=pi&session=conversation-1'))?.clicks[0]).not.toHaveProperty('receipt')
+    expect(info.version).toBe(VERSION)
+  })
+})

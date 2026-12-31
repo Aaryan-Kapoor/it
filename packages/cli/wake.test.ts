@@ -58,6 +58,7 @@ import {
   claudeRefusesRoot,
   claudeResume,
   claudeRunMode,
+  claudeWindowClosed,
   claudeWroteAt,
   codexHolder,
   codexInterruptedAt,
@@ -1977,6 +1978,27 @@ describe.skipIf(process.platform === 'win32')('ending a run that was noted befor
     }
   }
 
+  test('ends by force what does not end when it is asked to, after five seconds, or as soon as it is told to', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-endtree-'))
+    try {
+      const took = async (n: number, force?: number) => {
+        const ready = path.join(folder, `ready-${n}`)
+        const run = spawn('sh', ['-c', `trap '' TERM; echo > "${ready}"; while :; do sleep 0.05; done`], { detached: true, stdio: 'ignore' })
+        run.unref()
+        await until(() => existsSync(ready))
+        const began = performance.now()
+        expect(await endTree(run.pid!, identity([run.pid!]).get(run.pid!)!, undefined, force)).toBe('ended')
+        return performance.now() - began
+      }
+      const [usual, soon] = await Promise.all([took(1), took(2, 1000)])
+      expect(usual).toBeGreaterThan(4900)
+      expect(soon).toBeGreaterThan(900)
+      expect(soon).toBeLessThan(3500)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   test('says what became of it: ended where it and what it started were there, gone where nothing of it is, and gone too where another process has its number, which is left alone', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-endtree-'))
     try {
@@ -2911,4 +2933,42 @@ setInterval(() => {}, 1000)
       ),
     ).toBe('Stand-in was not found')
   }, 180_000)
+})
+
+describe('whether a window of Claude Code wrote of a conversation that it closed', () => {
+  // The scratch folder is there once the tests run
+  const config = () => path.join(scratch, 'claude-closed')
+  const id = '3f6c2f0e-1a2b-4c3d-9e8f-000000000003'
+  const closed = (text: string) => {
+    const dir = path.join(config(), 'projects', '-home-someone')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, `${id}.jsonl`), text)
+    return claudeWindowClosed(id, '/home/someone', config())
+  }
+  const said = (by: string, long = 1) => `{"type":"assistant","text":"${'a long answer '.repeat(long)}","entrypoint":"${by}"}\n`
+  const cost = '{"type":"cost-state","costUSD":0}\n'
+
+  test('is told by the last line of the file it keeps of it, and not known where that is another, is not whole, or is not there', () => {
+    expect(closed(said('cli') + cost)).toBe(true)
+    expect(closed(said('cli', 10_000) + cost + cost)).toBe(true)
+    // It was opened again, and a turn went on
+    for (const last of [said('cli'), '{"type":"user","entrypoint":"cli"}\n', '{"type":"last-prompt"}\n', '{"type":"mode"}\n'])
+      expect(closed(said('cli') + cost + last)).toBe(false)
+    // A line that is being written at this moment, or is no line of its
+    for (const last of [cost.slice(0, -1), cost.slice(0, 9), 'null\n', '\n', '']) expect(closed(said('cli') + last)).toBe(false)
+    expect(closed('')).toBe(false)
+    expect(claudeWindowClosed('3f6c2f0e-1a2b-4c3d-9e8f-000000000004', '/home/someone', config())).toBe(false)
+  })
+
+  test('is not said of `claude -p` or a program that runs Claude Code, which may carry it on in a moment, also where a window had it before, nor where nothing says what wrote the last turn', () => {
+    for (const by of ['sdk-cli', 'sdk-ts', 'claude-vscode']) {
+      expect(closed(said(by) + cost)).toBe(false)
+      expect(closed(said('cli') + cost + said(by) + cost)).toBe(false)
+    }
+    expect(closed(said('sdk-cli') + cost + said('cli') + cost)).toBe(true)
+    expect(closed(cost)).toBe(false)
+    expect(closed(`{"type":"assistant"}\n${cost}`)).toBe(false)
+    // More than is read of the file lies between
+    expect(closed(`${said('cli')}{"type":"progress","text":"${'x'.repeat(300_000)}"}\n${cost}`)).toBe(false)
+  })
 })

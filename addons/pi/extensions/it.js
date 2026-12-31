@@ -8,7 +8,9 @@
 //                    running have finished and before it next asks the model (nothing is
 //                    interrupted)
 //
-// It asks the connector on this machine once a second and never holds a request open.
+// It asks the connector on this machine for the clicks. Once there are none, it has the
+// connector hold one request open that is answered when there are (`/ring`), and asks for them
+// then. A connector from before it could do that is asked once a second.
 // Ownership, retries and receipts live in the connector. Commands the agent runs already say
 // which conversation they belong to, because Pi puts PI_SESSION_ID in the environment of its
 // shell tools, and that is the same id this add-on asks with.
@@ -32,6 +34,10 @@ const WHEN =
   'It is set up on this machine: a two-way workspace that you custom-make for the user, on any screen they own. You build the interface the task calls for as a page, what the user does on it comes back to you, and you answer on the page. Whenever the user is to see, use, play, choose, fill in or decide on something, build it there and do not write it into the chat. Load the skill named `it` before the first page. A plain answer to a plain question stays in the chat.'
 const ANSWER_MS = 1500 // how long the connector may stay silent before it is given up on
 const DEADLINE_MS = 3000 // how long one question may take from start to finish, however its answer arrives
+const RING_MS = 25_000 // how long the connector is asked to hold a request open while it has nothing for this conversation
+const RING_FIRST_MS = 2000 // and how long the first time, and after one that was not answered: only once that is seen to work is one held for longer
+const RINGS_FAILED_MOST = 3 // how many of those in a row may fail: past that this add-on asks every second for as long as the app runs
+const RUNG_MOST = 10 // how many times in one second such a request may be answered and asked anew: past that the next check does it
 const MOST_BYTES = 256 * 1024 // an answer longer than this is not read to its end, and counts as no answer
 // How many checks in a row Pi must be idle, with nothing queued, before a message it was
 // given and never showed in the conversation is taken to be lost.
@@ -106,8 +112,11 @@ function answerIn(raw) {
  * there, though the question is for this very machine: the proxy would be shown which
  * conversation is asked about, and what was done on its pages. Null when there was no answer:
  * none at all, one that took too long or was too long, or one that is not an answer.
+ *
+ * `held` is given for a request the connector is to hold open: it may stay silent for as long as
+ * it was asked to (`held.ms`), `held.stop()` hangs up, and the app can exit while it is open.
  */
-function exchange(c, method, route, headers, text) {
+function exchange(c, method, route, headers, text, held) {
   return new Promise((resolve) => {
     const pieces = []
     let size = 0
@@ -122,11 +131,13 @@ function exchange(c, method, route, headers, text) {
     }
     // Counted from the start and not put off by bytes that keep arriving, so that an answer
     // sent a little at a time cannot hold a check up for ever
-    const deadline = setTimeout(() => answer(null), DEADLINE_MS)
+    const deadline = setTimeout(() => answer(null), held ? held.ms + DEADLINE_MS : DEADLINE_MS)
     deadline.unref?.()
+    if (held) held.stop = () => answer(null)
     try {
       socket = c.socket ? net.connect({ path: c.socket }) : net.connect({ host: '127.0.0.1', port: c.port })
-      socket.setTimeout(ANSWER_MS, () => answer(null))
+      if (held) socket.unref?.()
+      else socket.setTimeout(ANSWER_MS, () => answer(null))
       // Whatever goes wrong, the connection ends by closing, and a second answer to a promise is ignored
       socket.on('error', () => answer(null))
       socket.on('close', () => answer(null))
@@ -173,11 +184,21 @@ export default function (pi) {
   let checking = false // a check is under way, so the next one waits its turn
   let running = false // the agent is working
   let session = null // this conversation's id
+  // When this window came to the conversation it is in, by a clock that only goes forward and by the
+  // clock of the day, and the run of It's own that this Pi is, where It started it. The connector
+  // goes by them to tell a window that had the conversation open all along from one that came to it
+  // while a run of It's own went on there.
+  let entered = null
+  const there = () => (entered ? { ms: Math.round(performance.now() - entered.on), at: entered.at, run: process.env.IT_RUN ?? '' } : undefined)
   let file = null // the file Pi keeps this conversation in, which is how the same conversation is known under a new id
   let sent = [] // clicks given to Pi, which has not yet shown them in the conversation
   let quiet = 0 // how many checks in a row Pi has been idle with those still not shown
   let retryAt = 0 // after a message was lost, nothing is handed over before this time
   let retryWait = 0
+  let ring = null // the request the connector holds open now: which conversation it is about ('' for none), and how to hang up
+  let unheld = 0 // how many of those in a row were not held and answered
+  let ringMs = RING_FIRST_MS // how long the next is to be held open
+  let rung = 0 // how many of those were answered since the last tick of the timer
 
   function find() {
     if (Date.now() - lookedAt < (connector ? 30000 : 3000)) return connector
@@ -207,8 +228,9 @@ export default function (pi) {
     idle: true,
     missing: [...(typeof pi.sendUserMessage === 'function' ? [] : ['submit']), ...(typeof ctx?.sessionManager?.getSessionId === 'function' ? [] : ['session'])],
   })
-  async function ask(route, body) {
-    if (route === '/session' || route.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon() }
+  async function ask(route, body, held) {
+    if (route === '/session' || route.startsWith('/clicks?')) body = { ...body, instance: INSTANCE, addon: addon(), there: there() }
+    else if (route === '/ring') body = { ...body, instance: INSTANCE, addon: addon() }
 
     const c = find()
     if (!c) return null
@@ -219,7 +241,7 @@ export default function (pi) {
     // connector's port after a crash learns nothing, and nothing it answers is believed.
     const nonce = randomBytes(16).toString('hex')
     const proof = c.socket ? { 'x-it-token': c.token } : { 'x-it-nonce': nonce, 'x-it-mac': seal(c.token, nonce, `${method}\n${route}\n${text ?? ''}`) }
-    const got = await exchange(c, method, route, { ...proof, 'content-type': 'application/json' }, text)
+    const got = await exchange(c, method, route, { ...proof, 'content-type': 'application/json' }, text, held)
     // No answer, or an answer that says the word is wrong: the connector restarted, so its file is read again
     if (!got || got.status === 401) lookedAt = 0
     if (got?.status !== 200) return null
@@ -319,12 +341,73 @@ export default function (pi) {
     }
   }
 
-  async function check() {
+  /** What a request that is held open is about: this conversation or none, and what this add-on says of itself with it. */
+  const about = (id) => `${id} ${JSON.stringify(addon())}`
+
+  /**
+   * Has the connector hold a request open until it has something for this conversation, or
+   * where no id is given for as long as Pi is open. It tells the connector what asking every
+   * second does: that Pi is open, and that this conversation is listening. One that is not
+   * answered, or that the connector will not hold, is not asked for again before the connector
+   * has answered an ordinary question.
+   */
+  function hold(id) {
+    drop()
+    if (unheld >= RINGS_FAILED_MOST) return
+    const mine = { about: about(id), ms: ringMs, stop: () => {} }
+    ring = mine
+    void ask('/ring', { harness: HARNESS, wait: ringMs, talks: id ? [{ session: id, there: there() }] : [] }, mine)
+      .then((got) => {
+        if (ring !== mine) return
+        ring = null
+        const there = got?.ok === true && Array.isArray(got.rang)
+        unheld = there ? 0 : unheld + 1
+        // One that was answered at once shows nothing of an answer that comes late
+        if (!there) ringMs = RING_FIRST_MS
+        else if (!got.rang.length) ringMs = RING_MS
+        if (!there || ++rung > RUNG_MOST) return
+        if (got.rang.length || mine.about !== about(id)) void check()
+        else hold(id)
+      })
+      // Pi has replaced this conversation, and what this copy of the add-on holds of it is of no use any more
+      .catch(() => {})
+  }
+  /** Hangs up on the request that is held open, which is about something that is not so any more. */
+  function drop() {
+    const was = ring
+    ring = null
+    was?.stop()
+  }
+
+  /**
+   * Hangs up where another connector has taken the place of the one that holds the request, as
+   * its file then says: that one may not know it yet, or be stopped where it stands, and the new
+   * one takes a conversation it has not heard from within seconds to be closed.
+   */
+  function follow() {
+    const was = connector
+    if (!ring || !was) return
+    lookedAt = 0
+    if (!find()) connector = was
+    if (connector.token !== was.token) drop()
+  }
+
+  /** Tells the connector that Pi is open, while there is no conversation a click could be handed to. */
+  async function here() {
+    if (ring?.about === about('')) return
+    drop()
+    const got = await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
+    if (ctx && got?.ring === true) hold('')
+  }
+
+  /** `second`: that a second has gone by, as the timer says, by which it is told whether Pi lost a message. */
+  async function check(second) {
     if (!ctx || checking) return
     checking = true
     try {
+      follow()
       if (!addon().delivery) {
-        await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
+        await here()
         return
       }
       const id = ctx.sessionManager.getSessionId()
@@ -336,9 +419,9 @@ export default function (pi) {
       session = id
       file = kept
       named(id)
-      settle()
+      if (second) settle()
       if (!open()) {
-        await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
+        await here()
         return
       }
       // The connector is told of each change of id, in the order they happened. One is
@@ -349,6 +432,9 @@ export default function (pi) {
         if (!(await ask('/session', { harness: HARNESS, session: move.now, was: move.was }))) return
         if (shared.moves[0] === move) shared.moves.shift()
       }
+      // The connector had nothing for this conversation, and says so the moment it has
+      if (ring?.about === about(id)) return
+      drop()
       const got = await ask(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(id)}&receipts=1`)
       // Pi may have shut this conversation down while the connector was answering, or gone to
       // another one: what was asked for the first is not handed to the second
@@ -360,6 +446,8 @@ export default function (pi) {
       // Only what the connector offers this very moment is handed over. A click it has stopped
       // offering may have gone to someone else.
       handOver(clicks.filter((c) => !shared.given.has(c.id) && !sent.some((s) => s.id === c.id)))
+      // Whatever is offered is asked for again every second, until it is with the agent or gone
+      if (got.ring === true && !got.clicks.length) hold(id)
     } catch {
       // Pi has replaced this conversation, and this copy of the add-on with it
     } finally {
@@ -382,6 +470,7 @@ export default function (pi) {
     if (timer) clearInterval(timer)
     timer = null
     ctx = null
+    drop()
   }
 
   // Pi asks add-ons not to start timers until a conversation has started, because it also
@@ -392,6 +481,7 @@ export default function (pi) {
     stop()
     ctx = context
     running = false
+    entered = { on: performance.now(), at: Date.now() }
     // Whatever conversation was in this window before (/new, /resume and /fork each put another
     // one in its place) still exists and can be opened again. Its pages stay its own: the
     // connector is not told that it became this one, and a click on one of its pages waits
@@ -401,7 +491,10 @@ export default function (pi) {
       file = ctx.sessionManager.getSessionFile?.() ?? null
       named(session)
     } catch {}
-    timer = setInterval(() => void check(), 1000)
+    timer = setInterval(() => {
+      rung = 0
+      void check(true)
+    }, 1000)
     // The timer alone must never keep Pi from exiting
     timer.unref?.()
     void check()
