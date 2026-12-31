@@ -111,7 +111,7 @@ function Ask({ page }: { page: string }) {
   // The question goes with the button that was pressed, and the keyboard goes back to the page that asked
   const answer = (yes: boolean) => {
     asking.answer(yes)
-    document.querySelector<HTMLElement>('.mount iframe[data-shown="true"]')?.focus({ preventScroll: true })
+    document.querySelector<HTMLElement>('.mount iframe[data-shown="true"]:not([data-away])')?.focus({ preventScroll: true })
   }
   // What a page allowed either can do with it, and that what it is given is its own: said here, since nothing more is asked later
   const gives = !asking.kinds.includes('camera')

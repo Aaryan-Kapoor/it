@@ -91,9 +91,10 @@ export function noteShadowRoots(win: Window): void {
  * document itself: `shown`, each shadow root in the document, open or made by the page's
  * script, however deep; and `stamped`, what is not shown but may be later: the content of each
  * `<template>`, and a shadow root whose element is not in the document. A stylesheet in one of
- * those is not asked for, and would never arrive.
+ * those is not asked for, and would never arrive. `all` is false where the page has made more shadow
+ * roots than are kept track of.
  */
-function partsOf(live: Document): { shown: ParentNode[]; stamped: ParentNode[] } {
+export function partsOf(live: Document): { shown: ParentNode[]; stamped: ParentNode[]; all: boolean } {
   const seen = new Set<ParentNode>([live])
   const shown: ParentNode[] = []
   const stamped: ParentNode[] = []
@@ -115,7 +116,7 @@ function partsOf(live: Document): { shown: ParentNode[]; stamped: ParentNode[] }
       if (el.localName === 'template' && (el as HTMLTemplateElement).content) add((el as HTMLTemplateElement).content, stamped)
     }
   }
-  return { shown, stamped }
+  return { shown, stamped, all: !rootsUntracked }
 }
 
 /** Whether a stylesheet is switched off, by its attribute or by the page's script. */

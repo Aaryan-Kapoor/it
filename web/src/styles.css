@@ -2269,6 +2269,20 @@ input.card-title::selection {
 
 /* ══ A page that is shown ══ */
 
+/* What is open over the site, and out of sight the page that was open before it (resting.tsx) */
+.page-held {
+  display: contents;
+}
+.page-held[data-resting] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  pointer-events: none;
+  /* Beside the window as well: Safari draws on in a frame that is only hidden, and rests one that is out of the window */
+  transform: translateX(-200vw);
+}
 .page-container {
   position: relative;
   z-index: 1;
@@ -3527,6 +3541,13 @@ iframe.page-frame.is-loaded {
   min-height: 0;
   position: relative;
 }
+/* Those of a page that rests are as large as they were as it was left (resting.tsx) */
+.page-held[data-resting] .mounts {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--w);
+  height: var(--h);
+}
 .mounts > .mount {
   position: absolute;
   inset: 0;
@@ -3546,6 +3567,10 @@ iframe.page-frame.is-loaded {
 }
 .mount > iframe[data-shown="true"] {
   visibility: visible;
+}
+/* One that was left, until its document has what changed since */
+.mount > iframe[data-away] {
+  visibility: hidden;
 }
 /* Players and maps from the providers on It's list, hosted by the site over the places the page
    keeps for them. The layer takes no pointer itself: only a player does, where it lies. */
@@ -7951,6 +7976,9 @@ fieldset.media-bar {
   }
   .grid-header {
     position: static;
+  }
+  .page-held[data-resting] {
+    display: none;
   }
   .page-container:has(.mount) {
     display: flex;

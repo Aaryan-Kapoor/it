@@ -201,7 +201,7 @@ try {
   const showings = `https://${NAME}:${pages.https}/s/`
   let got = 'the site had put no frame there'
   const shown = await until(async () => {
-    if ((await tab.locator('.mount iframe[data-shown="true"]').count()) !== 1) return undefined
+    if ((await tab.locator('.mount iframe[data-shown="true"]:not([data-away])').count()) !== 1) return undefined
     got = `the site called its frame shown, and none was at ${showings}`
     const frame = tab.frames().find((f) => f.url().startsWith(showings))
     if (!frame) return undefined
@@ -222,7 +222,7 @@ try {
   ])
   cameraSlug = camera.id
   await tab.goto(`${origin}/p/${cameraSlug}`)
-  const inPage = tab.frameLocator('.mount iframe')
+  const inPage = tab.frameLocator('.mount iframe:not([data-away])')
   await inPage.locator('#live').click({ timeout: 30_000 })
   const question = tab.locator('.media-ask')
   const cameraAsked = await question.waitFor({ timeout: 15_000 }).then(

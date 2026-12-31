@@ -5,10 +5,12 @@ import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex
 import {
   Component,
   type CSSProperties,
+  Fragment,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -46,7 +48,7 @@ import { Card as GridCard, useActs, useHeardOf, useKeysBack, usePlaces, useSameC
 import { asLeft, found, newsOf, type PageCardRow, SORTS, type Sort, screenCards, standsSaidOver, stepOf, type WorkspaceCardRow } from './grid-data'
 import { useMachineList } from './heard'
 import { hearFrame } from './keyboard'
-import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight, outOfSight, slashToType } from './keys'
 import {
   agentName,
   ago,
@@ -96,6 +98,7 @@ import { progressFor } from './progress'
 import { useKept, useOld } from './quietly'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
+import { KEEPS_PAGES, OutOfSight } from './resting'
 import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import { StillPicture } from './stills'
@@ -723,6 +726,9 @@ export const ARCHIVED = `This ${NOUN.one} is archived.`
 /** Said in the place of what is open while It cannot be reached to give it. */
 export const NotReached = () => <div className="page-frame-unavailable">{awaySaid(`This ${NOUN.one} opens`)}</div>
 
+/** What It is asked for a page that is open. Functions from before the versions could be left out are not asked to. */
+export const pageAsked = (slug: string, current: boolean) => (current ? { slug, history: false } : { slug })
+
 export function PageView({
   slug,
   name,
@@ -744,7 +750,7 @@ export function PageView({
 }) {
   const { service } = useSession()
   // Where It fails to say how the page stands, it stays as it was last said to, with what is typed in it
-  const page = useKept(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  const page = useKept(api.artifacts.get, pageAsked(slug, service?.functions === 'current'))
   // A display locked to the page is told what it goes by with the lock, whether or not the page has a card here
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
@@ -782,6 +788,36 @@ export function PageView({
   const [typedTo] = useDraft(talkDraft(user, page?.id ?? ''))
   const talkKept = typedTo.text.trim() !== '' || typedTo.failed !== null
   const talkButton = useRef<HTMLButtonElement>(null)
+  // A page that is kept out of sight as the person leaves it (resting.tsx) is come back to as any other
+  // is opened: its bar is drawn afresh, and nothing of the site's own is open over it
+  const [comings, setComings] = useState(0)
+  useEffect(
+    () => () => {
+      setComings((n) => n + 1)
+      setMenuOpen(false)
+      setTalking(false)
+      setTalkWaiting(false)
+    },
+    [],
+  )
+  /** Whether it is out of sight now, with nothing of it drawn but its frame. */
+  const away = useContext(OutOfSight)
+  const nameOver = useRef<HTMLHeadingElement>(null)
+  const named = useCallback((el: HTMLHeadingElement | null) => {
+    nameOver.current = el
+    headed(el)
+  }, [])
+  // The keyboard goes to the page's name once what had it, as the card that was pressed, is out of sight:
+  // a page that It has been asked for all along is drawn before that
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `comings` is counted up to have this done at each coming
+  useEffect(() => {
+    if (!KEEPS_PAGES) return
+    const drawn = requestAnimationFrame(() => {
+      if (outOfSight(document.activeElement)) (document.activeElement as HTMLElement).blur()
+      headed(nameOver.current)
+    })
+    return () => cancelAnimationFrame(drawn)
+  }, [comings])
   const closeTalk = () => {
     setTalking(false)
     talkButton.current?.focus()
@@ -933,143 +969,147 @@ export function PageView({
   const inMore = phone && !lockedHere
   return (
     <main className="page-view">
-      <header ref={barEdge} className="page-bar page-nav">
-        {underWay && <span className="page-progress" aria-hidden="true" />}
-        <BarWay stays={lockedHere} />
-        {fault && fault.of === `${page.id}:${page.version}` && <BarFault message={fault.message} agentTold={fault.agentTold} />}
-        <RefusedClick user={user} artifactId={page.id} />
-        <RefusedLately user={user} artifactId={page.id} />
-        {/* On a phone what is said stands under the title, in the bar as it is, so that the page does not move for it (styles.css) */}
-        <div className="page-nav-mid">
-          <div className="page-nav-titlewrap">
-            {/* A long name is cut short in the bar, and is whole here */}
-            <h1 ref={headed} className="page-title page-nav-title" dir="auto" title={title}>
-              {title}
-            </h1>
-            <BarMeta parts={about} />
-          </div>
-          {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
-          <span ref={wholeSaid} className="page-nav-said" role="status">
-            <MayBeOld />
-            {page.run ? (
-              <Working
-                // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
-                key={page.run.identity}
-                artifactId={page.id as Id<'artifacts'>}
-                stopping={page.run.stopping}
-                expectedRun={page.run.identity}
-                note={(page.workspace == null ? wakeNoteText : modeNote)(page.agent ?? '', page.run.note)}
+      {!away && (
+        <Fragment key={`bar ${comings}`}>
+          <header ref={barEdge} className="page-bar page-nav">
+            {underWay && <span className="page-progress" aria-hidden="true" />}
+            <BarWay stays={lockedHere} />
+            {fault && fault.of === `${page.id}:${page.version}` && <BarFault message={fault.message} agentTold={fault.agentTold} />}
+            <RefusedClick user={user} artifactId={page.id} />
+            <RefusedLately user={user} artifactId={page.id} />
+            {/* On a phone what is said stands under the title, in the bar as it is, so that the page does not move for it (styles.css) */}
+            <div className="page-nav-mid">
+              <div className="page-nav-titlewrap">
+                {/* A long name is cut short in the bar, and is whole here */}
+                <h1 ref={named} className="page-title page-nav-title" dir="auto" title={title}>
+                  {title}
+                </h1>
+                <BarMeta parts={about} />
+              </div>
+              {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
+              <span ref={wholeSaid} className="page-nav-said" role="status">
+                <MayBeOld />
+                {page.run ? (
+                  <Working
+                    // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
+                    key={page.run.identity}
+                    artifactId={page.id as Id<'artifacts'>}
+                    stopping={page.run.stopping}
+                    expectedRun={page.run.identity}
+                    note={(page.workspace == null ? wakeNoteText : modeNote)(page.agent ?? '', page.run.note)}
+                    user={user}
+                    machine={page.machine}
+                    machineSeenAt={page.machineSeenAt}
+                    agent={agentName(page.agent)}
+                    mayStop={!workspaceOnly}
+                  />
+                ) : (
+                  <ActionStatus
+                    artifactId={page.id as Id<'artifacts'>}
+                    user={user}
+                    machine={page.machine}
+                    machineSeenAt={page.machineSeenAt}
+                    machineGone={page.machineGone === true}
+                    machinePaused={page.machinePaused ?? null}
+                    addonRuntime={page.addonRuntime ?? null}
+                    pending={page.pending}
+                    // Whether a closed conversation is reopened is said to every browser alike. Only the owner may switch it on
+                    wakes={page.wake}
+                    mayWake={owner}
+                    // What was set aside is tried again at the owner's word alone, as only the owner may
+                    // turn Auto-wake on: it may reopen a conversation. And only where It runs this
+                    // program's own functions, which are the ones known to take that word: older ones,
+                    // kept while this program's would not load, may not
+                    mayRetry={owner && service?.functions === 'current'}
+                    connection={(page as { connection?: PageConnection | null }).connection}
+                    harness={page.session?.harness ?? page.agent}
+                    agent={agentName(page.agent)}
+                    stoppedAt={page.stoppedAt}
+                    stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
+                    wakeFailed={page.wakeFailed}
+                    answeredAt={page.answeredAt ?? null}
+                    turn={(page as { turn?: Turn | null }).turn ?? null}
+                    // The page's own script failed, which the bar says first and asks the person to act on
+                    faulted={fault?.of === `${page.id}:${page.version}`}
+                    slug={page.slug}
+                    // Backends from before they said a page's conversation say none of any page, and are taken to have one
+                    conversation={!('session' in page) || page.session !== null}
+                    stands={stands}
+                  />
+                )}
+              </span>
+            </div>
+            {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
+            <MediaBar page={page.id} />
+            <UpdatedOverPage />
+            {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
+            The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
+            {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
+            <div className="page-nav-actions">
+              <MediaAllowed user={user} page={page.id} title={title ?? page.title} />
+              {page.version !== null && (
+                <button
+                  ref={talkButton}
+                  type="button"
+                  className="nav-action talk-btn"
+                  data-waiting={talkWaiting || undefined}
+                  data-draft={talkKept && !talking ? '' : undefined}
+                  aria-expanded={talking}
+                  aria-controls={talking ? 'page-talk' : undefined}
+                  title={mayTalk ? `${talkSaid} (/)` : talkSaid}
+                  aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}${talkKept && !talking ? ', a draft is kept' : ''}`}
+                  onClick={() => setTalking(!talking)}
+                >
+                  <IconSay />
+                  {talkKept && !talking && <small className="talk-draft">{I.pencil(8)}</small>}
+                </button>
+              )}
+              {!inMore && display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
+              <Bell compact />
+              {!inMore && <CopyLink path={menu.path} />}
+              {!inMore && <FullscreenButton />}
+              {!lockedHere && <MoreButton menu={menu} inView={{ buttons: !phone }} />}
+            </div>
+            {page.version !== null && (
+              <Talk
+                // Another page is another box: what was being typed to one agent is not sent to the next
+                key={page.id}
                 user={user}
-                machine={page.machine}
-                machineSeenAt={page.machineSeenAt}
-                agent={agentName(page.agent)}
-                mayStop={!workspaceOnly}
-              />
-            ) : (
-              <ActionStatus
                 artifactId={page.id as Id<'artifacts'>}
-                user={user}
-                machine={page.machine}
-                machineSeenAt={page.machineSeenAt}
-                machineGone={page.machineGone === true}
-                machinePaused={page.machinePaused ?? null}
-                addonRuntime={page.addonRuntime ?? null}
-                pending={page.pending}
-                // Whether a closed conversation is reopened is said to every browser alike. Only the owner may switch it on
-                wakes={page.wake}
-                mayWake={owner}
-                // What was set aside is tried again at the owner's word alone, as only the owner may
-                // turn Auto-wake on: it may reopen a conversation. And only where It runs this
-                // program's own functions, which are the ones known to take that word: older ones,
-                // kept while this program's would not load, may not
-                mayRetry={owner && service?.functions === 'current'}
-                connection={(page as { connection?: PageConnection | null }).connection}
-                harness={page.session?.harness ?? page.agent}
-                agent={agentName(page.agent)}
-                stoppedAt={page.stoppedAt}
-                stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
-                wakeFailed={page.wakeFailed}
-                answeredAt={page.answeredAt ?? null}
-                turn={(page as { turn?: Turn | null }).turn ?? null}
-                // The page's own script failed, which the bar says first and asks the person to act on
-                faulted={fault?.of === `${page.id}:${page.version}`}
-                slug={page.slug}
-                // Backends from before they said a page's conversation say none of any page, and are taken to have one
-                conversation={!('session' in page) || page.session !== null}
-                stands={stands}
+                harness={page.agent}
+                atWork={off === null && (Boolean(page.run) || atWorkNow(work, heardBy(now)))}
+                off={off}
+                said={page.said ?? null}
+                open={talking}
+                onOpen={() => setTalking(true)}
+                onAway={() => talkButton.current?.focus()}
+                onWaiting={setTalkWaiting}
+                hearTyping={hearTyping}
+                calling={called !== null || over !== null}
+                mayType={!workspaceOnly}
+                // Closed from the box, with Escape: the keyboard goes back to the button that opened it
+                onClose={closeTalk}
               />
             )}
-          </span>
-        </div>
-        {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
-        <MediaBar page={page.id} />
-        <UpdatedOverPage />
-        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
-            The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
-        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
-        <div className="page-nav-actions">
-          <MediaAllowed user={user} page={page.id} title={title ?? page.title} />
-          {page.version !== null && (
-            <button
-              ref={talkButton}
-              type="button"
-              className="nav-action talk-btn"
-              data-waiting={talkWaiting || undefined}
-              data-draft={talkKept && !talking ? '' : undefined}
-              aria-expanded={talking}
-              aria-controls={talking ? 'page-talk' : undefined}
-              title={mayTalk ? `${talkSaid} (/)` : talkSaid}
-              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}${talkKept && !talking ? ', a draft is kept' : ''}`}
-              onClick={() => setTalking(!talking)}
-            >
-              <IconSay />
-              {talkKept && !talking && <small className="talk-draft">{I.pencil(8)}</small>}
-            </button>
+          </header>
+          {asking}
+          {shownBy?.archived && (
+            <p ref={noticesEdge} className="notice" role="status">
+              <span>{ARCHIVED}</span>
+            </p>
           )}
-          {!inMore && display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
-          <Bell compact />
-          {!inMore && <CopyLink path={menu.path} />}
-          {!inMore && <FullscreenButton />}
-          {!lockedHere && <MoreButton menu={menu} inView={{ buttons: !phone }} />}
-        </div>
-        {page.version !== null && (
-          <Talk
-            // Another page is another box: what was being typed to one agent is not sent to the next
-            key={page.id}
-            user={user}
-            artifactId={page.id as Id<'artifacts'>}
-            harness={page.agent}
-            atWork={off === null && (Boolean(page.run) || atWorkNow(work, heardBy(now)))}
-            off={off}
-            said={page.said ?? null}
-            open={talking}
-            onOpen={() => setTalking(true)}
-            onAway={() => talkButton.current?.focus()}
-            onWaiting={setTalkWaiting}
-            hearTyping={hearTyping}
-            calling={called !== null || over !== null}
-            mayType={!workspaceOnly}
-            // Closed from the box, with Escape: the keyboard goes back to the button that opened it
-            onClose={closeTalk}
-          />
-        )}
-      </header>
-      {asking}
-      {shownBy?.archived && (
-        <p ref={noticesEdge} className="notice" role="status">
-          <span>{ARCHIVED}</span>
-        </p>
+          {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
+          {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
+          {call ? (
+            <CallCard call={call} most={320} className="page-call" barSays next={() => talkButton.current} />
+          ) : (
+            seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} next={() => talkButton.current} />
+          )}
+          {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
+          <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
+          <ChangedAloud of={page.id} version={page.version} title={title ?? page.title} />
+        </Fragment>
       )}
-      {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
-      {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
-      {call ? (
-        <CallCard call={call} most={320} className="page-call" barSays next={() => talkButton.current} />
-      ) : (
-        seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} next={() => talkButton.current} />
-      )}
-      {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
-      <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
-      <ChangedAloud of={page.id} version={page.version} title={title ?? page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -1089,6 +1129,8 @@ export function PageView({
           // Said of the version that failed, and of no other: a new version is a new page
           onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
           onTyped={typed}
+          // Not with a call under its bar, or the line of an archived workspace, which are seen as they are come to
+          rests={!over && !called && !shownBy?.archived}
         />
       )}
     </main>

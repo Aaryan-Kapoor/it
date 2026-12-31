@@ -228,7 +228,7 @@ try {
   browser = one.browser
   browsers.push(one)
   await one.page.goto(`${APP}/p/${slug}`)
-  const frame = one.page.frameLocator('.mount iframe')
+  const frame = one.page.frameLocator('.mount iframe:not([data-away])')
   await frame.locator('#go').waitFor({ timeout: 30_000 })
 
   // Before the person has approved the hooks, Codex runs none of them. A click during a turn
@@ -300,7 +300,7 @@ try {
     if (!exists) await sleep(500)
   }
   await one.page.goto(`${APP}/p/${slug2}`)
-  const frame2 = one.page.frameLocator('.mount iframe')
+  const frame2 = one.page.frameLocator('.mount iframe:not([data-away])')
   await frame2.locator('#go').waitFor({ timeout: 30_000 })
   // The second command leaves a file as it begins, and runs for thirty seconds from then
   const running = await untilThere(begunWithHooks, 120_000)

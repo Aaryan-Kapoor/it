@@ -18,6 +18,7 @@ import {
   FAULT,
   isStoreKey,
   jsonText,
+  KEEPS_PAGES,
   LIMITS,
   MESSAGE,
   type MediaKind,
@@ -70,6 +71,7 @@ import { say, sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, readyForClicks, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import { listsToo } from './quietly'
+import { inFrontNow, memoryUnknown } from './resting'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
 import { keptInTab, tabChanged } from './tab'
@@ -81,6 +83,7 @@ type Asking =
   | Omit<Extract<SiteToPage, { type: 'it:version' }>, 'requestId'>
   | Omit<Extract<SiteToPage, { type: 'it:leaving' }>, 'requestId'>
   | Omit<Extract<SiteToPage, { type: 'it:arrive' }>, 'requestId'>
+  | Omit<Extract<SiteToPage, { type: 'it:wake' }>, 'requestId'>
 /** How long a document has to become a newer version where it stands: it is handed its new styles, and asks for its stylesheets again. */
 const ADVANCE_MS = 6000
 /** How long a document that is leaving has to say what it carries, and one that is arriving to put it back and draw itself. */
@@ -97,6 +100,10 @@ const ADVANCE_WAIT_MS = 5000
 /** The most a document may hand to the one that takes its place, written out. */
 export const CARRIED_MOST = 512 * 1024
 const REMOUNT_EVERY_MS = 10_000
+/** How long a document that rested has to be as it is to be seen, once the person is back at it. Past that the page is shown afresh. */
+const WAKE_MS = 1500
+/** And one that is in sight already, since nothing of it changed: what the person presses in it waits for it to be done with what it is busy with. */
+const WAKE_IN_SIGHT_MS = 10_000
 /** A page that asks for more than this is told to slow down, without the backend hearing of it. */
 const BURST = 20
 const PER_SECOND = 5
@@ -453,6 +460,7 @@ export function Mount({
   onFailed,
   handedOver,
   keyboard,
+  rests = false,
 }: {
   artifactId: Id<'artifacts'>
   opening?: Opening
@@ -487,6 +495,8 @@ export function Mount({
   handedOver?: { current: boolean }
   /** Set by whoever put this showing in front of another whose frame held the keyboard, which this one's is then given. */
   keyboard?: { current: boolean }
+  /** Whether the showing may be kept as it is, out of sight, as the person leaves the page (resting.tsx). */
+  rests?: boolean
   /** Whether the page's agent is at work and where the things done on the page have got to, as the `it:progress` message for it written out. */
   progress?: string | null
   /** Told what the page's own script failed with, each time it says so. */
@@ -552,6 +562,24 @@ export function Mount({
   const pageLive = useRef(false)
   /** The showing the frame is of now: what was begun for another is not finished for this one. */
   const mountNow = useRef<string | null>(null)
+  /**
+   * The showing as it was when the page went from the screen, where its document was asked to rest.
+   * Everything done for it here has ended with that. Where the same showing is gone on with, its
+   * document is given another channel, and what changed meanwhile, before it is seen.
+   */
+  const rested = useRef<typeof mount>(null)
+  /** The revision of the state its document had then. */
+  const restedAt = useRef<number | undefined>(undefined)
+  /** What the showing was asked for under: it is gone on with only where none of it is otherwise. */
+  const begunFor = useRef<unknown[]>([])
+  /**
+   * How many times a document has loaded in the frame of a showing, for as long as there is that frame. In
+   * any but the first there may be words the person gave the one before it, as where a form sends them
+   * in the address, and nothing in it says so.
+   */
+  const loadsOf = useRef({ showing: '', times: 0 })
+  const mayRest = useRef(rests)
+  mayRest.current = KEEPS_PAGES && rests && !behind && !seat
   /** Counted up when the asking ends with the document still behind the page, so that it is asked again. */
   const [askAgain, setAskAgain] = useState(0)
   const whenFailed = useRef(onFailed)
@@ -628,7 +656,12 @@ export function Mount({
   }, [behind, hasFailed])
 
   // 1 and 2. a fresh mount for every showing, and its one ticket
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `mount` is only looked at, for whether it is the one that rested
   useEffect(() => {
+    const now = [convex, artifactId, attempt, opening]
+    if (rested.current && rested.current === mount && now.every((each, i) => each === begunFor.current[i])) return
+    begunFor.current = now
+    rested.current = null
     let live = true
     setMount(null)
     setSlow(false)
@@ -661,12 +694,20 @@ export function Mount({
   useEffect(() => {
     if (!mount) return
     let live = true
-    let ready = false
+    /** Whether the document in the frame rested until now, and is the one that was there before. */
+    const back = rested.current === mount
+    rested.current = null
+    let waking = back
+    let ready = back
     let answered = ''
-    versionShown.current = mount.version
-    saidStale.current = false
-    pageLive.current = false
+    if (!back) {
+      versionShown.current = mount.version
+      saidStale.current = false
+      pageLive.current = false
+    }
+    let pageRests = false
     mountNow.current = mount.mountId
+    if (loadsOf.current.showing !== mount.mountId) loadsOf.current = { showing: mount.mountId, times: 0 }
     /** What the document was asked over its channel and has not answered, by the request each is. */
     const asked = new Map<string, (answer: PageToSite) => void>()
     /** What the document asked of the site while its showing was behind another, in the order it asked. */
@@ -698,8 +739,12 @@ export function Mount({
     let storeTokens = STORE_BURST
     let storeFilled = Date.now()
     setSlow(false)
-    const slowly = setTimeout(() => live && setSlow(true), SLOW_MS)
-    const timer = setTimeout(() => live && setPhase({ is: 'failed', why: didNotLoad() }), READY_MS)
+    const slowly = back ? undefined : setTimeout(() => live && setSlow(true), SLOW_MS)
+    /** The document that rested ended while nobody looked, or is too busy to say anything. */
+    const notBack = () => {
+      if (live && waking) again()
+    }
+    let timer = back ? setTimeout(notBack, WAKE_MS) : setTimeout(() => live && setPhase({ is: 'failed', why: didNotLoad() }), READY_MS)
     const came = whenNothingCame(frame.current, () => {
       if (cameToNothing.current) return setPhase({ is: 'failed', why: didNotLoad() })
       cameToNothing.current = true
@@ -1258,7 +1303,7 @@ export function Mount({
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
-      if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
+      if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled' || message.type === 'it:woken') {
         if ('requestId' in message && typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
         // Said unasked: kept for the person to copy where the page is deleted. The document behind the one
         // in front says it once it has what that one carried, and is the one in front a moment later
@@ -1651,6 +1696,7 @@ export function Mount({
       if (type === 'it:hello') {
         const first = !ready
         pageLive.current = (e.data as { live?: unknown }).live === true
+        pageRests = (e.data as { rests?: unknown }).rests === true
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true
@@ -1716,6 +1762,16 @@ export function Mount({
         toPage(channel.port1, fullscreenSaid())
         // And, in a workspace, whether the seat is drawn over the page
         if (seatNow.current) toPage(channel.port1, { type: 'it:seat', shown: seatNow.current.shown })
+        // A document that rested has had everything that changed meanwhile by now, and is seen once it says so
+        if (waking)
+          void askPage.current?.({ type: 'it:wake' }, WAKE_IN_SIGHT_MS).then((woken) => {
+            if (!live || !woken || !waking) return
+            waking = false
+            clearTimeout(timer)
+            readyAt = performance.now()
+            comesIntoView()
+            if (framed) delete framed.dataset.away
+          })
         // A document made ready behind the one on the screen is given what that one was carrying,
         // asked for now, at the last moment, so that nothing typed while this one loaded is left
         // behind. It says when it has put it back and drawn itself, and is then put in front
@@ -1767,6 +1823,7 @@ export function Mount({
      */
     const frameLoaded = () => {
       loads += 1
+      loadsOf.current.times += 1
       unclaimed = true
       if (question && loads > questionLoads) {
         letGo = question
@@ -1818,7 +1875,54 @@ export function Mount({
     }
     document.addEventListener('securitypolicyviolation', frameRefused)
     framed?.addEventListener('load', loaded)
+    // The document that rested is told that its channel is gone, once it is known what changed since,
+    // and says hello again. Its own load is long behind it
+    let deaf: (() => void) | undefined
+    if (back) {
+      unclaimed = true
+      lasting.current.refused = false
+      deaf = liveState.once(() => {
+        if (!live || !framed) return
+        // As it was left is as it is to be seen, where nothing changed since
+        if (liveState.revision() === restedAt.current) {
+          delete framed.dataset.away
+          clearTimeout(timer)
+          timer = setTimeout(notBack, WAKE_IN_SIGHT_MS)
+        }
+        framed.contentWindow?.postMessage({ type: 'it:gone' }, '*')
+      })
+    }
+    /** Whether the document can be left as it is: all of it there, and nothing under way between it and the site. */
+    const still = () =>
+      mayRest.current &&
+      pageRests &&
+      ready &&
+      !waking &&
+      port.current !== null &&
+      onItsLoad &&
+      // The one document its frame ever had: neither loaded nor said hello by another
+      loadsOf.current.times === 1 &&
+      docs === 1 &&
+      !asking &&
+      !isGone &&
+      later === undefined &&
+      !saidStale.current &&
+      !advancing.current &&
+      !embeds?.size &&
+      !(camera || microphone || photo || question || beginning || starting) &&
+      unanswered.size === 0 &&
+      [...ledger.values()].every((known) => known.is !== 'going') &&
+      // Nor with another showing being made ready behind it
+      framed?.closest('.mounts')?.childElementCount === 1
+    const passed = inFrontNow({
+      may: still,
+      version: () => versionShown.current,
+      asks: () => [liveState.asks(), [api.actions.forArtifact, { artifactId }]],
+    })
     return () => {
+      const rests = still()
+      passed()
+      deaf?.()
       live = false
       clearTimeout(slowly)
       clearTimeout(timer)
@@ -1845,6 +1949,14 @@ export function Mount({
       unhost?.()
       embeds?.dispose()
       if (!isBehind.current) seatNow.current?.clear()
+      // The last that is said to it. Where its frame is taken away as well, nobody hears it
+      if (rests && port.current) {
+        toPage(port.current, { type: 'it:rest', ...(memoryUnknown() ? { small: true as const } : {}) })
+        rested.current = mount
+        restedAt.current = liveState.revision()
+        // And not seen until it is known what changed, once the person is back, and it has that
+        if (framed) framed.dataset.away = ''
+      }
       port.current?.close()
       port.current = null
       askPage.current = null

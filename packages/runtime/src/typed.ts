@@ -142,7 +142,7 @@ function leaves(data: unknown): string[] {
  * after whatever may have led to it, and every LOOK_MS besides.
  */
 const LOOK_MS = 100
-export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) => void) {
+export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) => void, resting: () => boolean = () => false) {
   const doc = win.document
   const made = new WeakMap<Element, Made>()
   /** The fields last told of, each with what it showed and whether its dialog was open, and what was told of each name. */
@@ -251,7 +251,8 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
     if (typing || [...told].some(([el, was]) => !el.isConnected || nowOf(el) !== was)) say()
   }
   function lookOn(): void {
-    if (looking || !told.size) return
+    // Not while the document rests out of sight: it is looked at again as the person is back (`say`)
+    if (looking || !told.size || resting()) return
     looking = true
     setTimeout(() => {
       looking = false
@@ -261,7 +262,8 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
   }
   /** Looks again once what is under way has been done, the page's own part in it included. */
   function soon(): void {
-    if (waits) return
+    // Nor then: a field that loses the keyboard as the page goes from the screen says that it changed
+    if (waits || resting()) return
     waits = true
     setTimeout(() => {
       waits = false
