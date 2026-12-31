@@ -26,6 +26,7 @@ import { type Arrival, boundPort, type DoorParts, inheritable, makeContent, make
 import { BRIDGE, isPrivate, networkCards } from './src/serve/network'
 import { answerSite, type Site } from './src/serve/site'
 import { forgetTailnetName, tailnetName } from './src/serve/tailnet'
+import { askTime } from './src/serve/time'
 
 type ServiceConfig = Parameters<typeof startDoor>[0]
 type Backend = Parameters<typeof startDoor>[1]
@@ -1140,6 +1141,28 @@ describe('What the door passes on to the backend', () => {
     } finally {
       await behind.stop()
     }
+  })
+
+  test('the door tells a paired browser for how long everything is held up where the clock was set back, as a length, and nobody else', async () => {
+    const service = async (cookie: string) =>
+      JSON.parse((await ask(door.base, { method: 'POST', path: '/session/token', headers: [own(), ['Cookie', cookie]] })).body).service
+    try {
+      await askTime(
+        async () => Date.now() + 3_600_000,
+        () => {},
+      )
+      const said = await service('it_session_good=owner')
+      expect(said).toEqual({ functions: 'current', version: VERSION, behindMs: expect.any(Number) })
+      expect(said.behindMs).toBeGreaterThan(3_500_000)
+      expect(said.behindMs).toBeLessThanOrEqual(3_600_000)
+      expect(await service('it_session_bad=owner')).toBeUndefined()
+    } finally {
+      await askTime(
+        async () => 0,
+        () => {},
+      )
+    }
+    expect(await service('it_session_good=owner')).toEqual({ functions: 'current', version: VERSION })
   })
 
   test('The session’s routes, the machines’ routes, the public keys and the rest of the named routes reach the backend’s HTTP port and are answered as it answers', async () => {

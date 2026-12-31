@@ -1724,6 +1724,13 @@ export async function translate(err: unknown): Promise<never> {
   throw new Problem((typeof sentence === 'string' && sentence ? sentence : first).slice(0, 300), 'error')
 }
 
+/**
+ * Whether It took the token this machine had kept for one of another time: not good yet, or good
+ * no more. So it is where It's clock was set in the minutes the token was kept for. One that is
+ * made now is good now.
+ */
+const outOfTime = (err: unknown): boolean => /Token (?:will be valid in|expired) \d/.test(String((err as Error)?.message ?? err))
+
 // Two calls that touched the same record at the same instant (a burst of commands counted
 // against one limit, say): the backend gives up on one of them, having done nothing for it. So
 // it is simply asked again, a moment later, a few times.
@@ -1807,7 +1814,8 @@ export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: u
     return await once(false)
   } catch (err) {
     const data = err instanceof ConvexError ? ((typeof err.data === 'string' ? JSON.parse(err.data) : err.data) as { code?: string }) : null
-    if (data?.code === 'unauthenticated') return once(true).catch(translate)
+    // Refused before anything was run, so that asking again does nothing twice
+    if (data?.code === 'unauthenticated' || outOfTime(err)) return once(true).catch(translate)
     return translate(err)
   }
 }

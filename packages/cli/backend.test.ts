@@ -2622,6 +2622,66 @@ describe.skipIf(!program || windows)('enrolling this machine', () => {
     await begun.done()
   }, 180_000)
 
+  test('a setup that comes while everything is still being erased says so once, waits, also while It is started again, and enrols this machine when it is done; where nothing runs that could finish it, it says what that needs', async () => {
+    const config = makeConfig()
+    let backend = await start(config)
+    expect((await begin({ background: false, say: () => {}, name: 'the desk' })).enrolled).toBe(true)
+    await eraseEverything(config)
+    // The files are removed by the door, and none is open yet: the erasing cannot end
+    const heard: string[] = []
+    const stages: (string | undefined)[] = []
+    let over = false
+    const setup = begin({
+      background: false,
+      say: (line) => void heard.push(line),
+      name: 'the desk',
+      stage: (stage, how) => void (stage === 'machine' && stages.push(how)),
+    })
+    void setup.finally(() => (over = true)).catch(() => {})
+    for (const until = Date.now() + 20_000; !heard.length && Date.now() < until; ) await pause(50)
+    // It is asked many times over, more often than a machine may be enrolled in a minute
+    await pause(8_000)
+    expect([heard, stages, over]).toEqual([
+      ['Everything It held here is still being erased. Setup goes on by itself once that is done.'],
+      [undefined, 'erasing'],
+      false,
+    ])
+    // It is stopped and started again meanwhile, as by an update
+    await backend.stop()
+    await pause(3_000)
+    expect(over).toBe(false)
+    backend = await start(config)
+    const door = await startDoor(config, backend, () => {})
+    try {
+      const begun = await setup
+      expect([begun.enrolled, begun.own]).toEqual([true, false])
+      expect(heard.slice(1)).toEqual(['It had stopped knowing this machine, so it was enrolled again.'])
+    } finally {
+      await door.stop()
+    }
+    // Erased again, and It stops while a setup waits, for longer than a start of it takes
+    await eraseEverything(config)
+    heard.length = 0
+    const left = begin({ background: false, say: (line) => void heard.push(line), name: 'the desk' }).catch((err) => err)
+    for (const until = Date.now() + 20_000; !heard.length && Date.now() < until; ) await pause(50)
+    await backend.stop()
+    const now = performance.now.bind(performance)
+    const later = vi.spyOn(performance, 'now').mockImplementation(() => now() + 31_000)
+    try {
+      expect(await left).toMatchObject({ code: 'erasing', hint: expect.stringContaining('Start it with `it serve`') })
+    } finally {
+      later.mockRestore()
+    }
+    // With everything stopped, this setup's own backend program alone would never finish it
+    const refused = (await begin({ background: false, say: (line) => void heard.push(line), name: 'the desk' }).catch((err) => err)) as Problem
+    expect([refused.code, refused.message]).toEqual([
+      'erasing',
+      'Everything It held here is still being erased, and this machine cannot be set up until that is done.',
+    ])
+    expect(refused.hint).toContain('Start it with `it serve`')
+    expect(programsOn(folder)).toEqual([])
+  }, 180_000)
+
   test('two setups that both find nothing running start one backend between them, and enrol one machine', async () => {
     const both = await Promise.all([begin({ background: false, say: () => {}, name: 'one' }), begin({ background: false, say: () => {}, name: 'two' })])
     expect(both.map((begun) => begun.own).sort()).toEqual([false, true])
@@ -2657,6 +2717,37 @@ describe.skipIf(!program || windows)('enrolling this machine', () => {
       await close()
     }
   }, 180_000)
+
+  test.skipIf(process.platform !== 'linux')(
+    'a setup just after the computer has started says that it waits until the network has set the clock, and begins no database before',
+    async () => {
+      // What Linux says of its clock: not set yet, three times over
+      const bin = path.join(scratch, 'a-clock-not-set')
+      const asked = path.join(bin, 'asked')
+      mkdirSync(bin)
+      writeFileSync(
+        path.join(bin, 'timedatectl'),
+        `#!/bin/sh\necho x >> '${asked}'\necho NTP=yes\nif [ "$(wc -l < '${asked}')" -gt 3 ]; then echo NTPSynchronized=yes; else echo NTPSynchronized=no; fi\n`,
+        { mode: 0o755 },
+      )
+      const before = process.env.PATH
+      process.env.PATH = `${bin}:${before}`
+      const up = vi.spyOn(os, 'uptime').mockReturnValue(20)
+      const heard: [line: string, begun: boolean][] = []
+      try {
+        const begun = await begin({ background: false, say: (line) => void heard.push([line, existsSync(database())]), name: 'the desk' })
+        expect([begun.enrolled, begun.own]).toEqual([true, true])
+        await begun.done()
+      } finally {
+        up.mockRestore()
+        process.env.PATH = before
+      }
+      expect(heard[0]).toEqual([expect.stringMatching(/just started.*Setup waits for that/), false])
+      expect(heard.filter(([line]) => line.includes('waits'))).toHaveLength(1)
+      expect(readFileSync(asked, 'utf8')).toBe('x\n'.repeat(4))
+    },
+    180_000,
+  )
 
   test('is not done with a key that was kept for joining an It on another machine, and that key is left where it is kept', async () => {
     const backend = await start(makeConfig())

@@ -19,7 +19,7 @@ import { anyApi } from 'convex/server'
 import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { ask, awaited, bodyOf, direct, headIn, live, type Problem, token } from './src/lib'
+import { ask, awaited, bodyOf, call, direct, headIn, live, type Problem, token } from './src/lib'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -846,6 +846,51 @@ describe('a live connection that is closed', () => {
       rmSync(home, { recursive: true, force: true })
     }
   }, 60_000)
+})
+
+// ---------- a token kept from another time ----------
+
+describe('a token this machine kept from before the clock of the computer It runs on was set', () => {
+  test.each(['Token will be valid in 3507 seconds', 'Token expired 17706 seconds ago', 'Token signature is invalid'])(
+    'is replaced once where It says “%s” and that is of the time, and the call is made with the new one',
+    async (words) => {
+      const ofTime = !words.includes('signature')
+      let refuses = 'the kept one'
+      const it = await standIn((asked, socket) => {
+        const json = ['Content-Type: application/json']
+        if (asked.path === '/bridge/token') return whole(socket, 200, JSON.stringify({ token: 'made-now', expires_in: 3600 }), json)
+        if (refuses === 'every one' || asked.headers.authorization !== 'Bearer made-now')
+          return whole(socket, 401, JSON.stringify({ code: 'InvalidAuthHeader', message: `Could not validate token: ${words}` }), json)
+        whole(socket, 200, JSON.stringify({ status: 'success', value: ['a page'], logLines: [] }), json)
+      })
+      const home = mkdtempSync(path.join(os.tmpdir(), 'it-kept-token-'))
+      const { privateKey } = await generateKeyPair('ES256', { extractable: true })
+      writeFileSync(path.join(home, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'test', key: await exportJWK(privateKey) }))
+      const kept = JSON.stringify({ token: 'kept', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site: it.url })
+      writeFileSync(path.join(home, 'token.json'), kept)
+      const before = { IT_HOME: process.env.IT_HOME, IT_URL: process.env.IT_URL, IT_SITE_URL: process.env.IT_SITE_URL }
+      Object.assign(process.env, { IT_HOME: home, IT_URL: it.url })
+      delete process.env.IT_SITE_URL
+      const asked = () => it.asked.splice(0).map((a) => a.path)
+      try {
+        const answer = call('mutation', anyApi.artifacts!.list, {}).catch((err: Problem) => err.message)
+        expect(await answer).toEqual(ofTime ? ['a page'] : `Could not validate token: ${words}`)
+        expect(asked()).toEqual(ofTime ? ['/api/mutation', '/bridge/token', '/api/mutation'] : ['/api/mutation'])
+        // One that is refused all the same is not asked for again and again
+        if (!ofTime) return
+        writeFileSync(path.join(home, 'token.json'), kept)
+        refuses = 'every one'
+        expect(await call('query', anyApi.artifacts!.list, {}).catch((err: Problem) => err.message)).toBe(`Could not validate token: ${words}`)
+        expect(asked()).toEqual(['/api/query', '/bridge/token', '/api/query'])
+      } finally {
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+        rmSync(home, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 // ---------- a proof that It refuses ----------

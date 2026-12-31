@@ -7152,7 +7152,9 @@ describe('leaving', () => {
     await alice.browser.mutation(api.account.requestDeletion, { confirm: 'erase everything', user: alice.user })
     expect([await alive(alice.browser), await alive(m.as)]).toEqual([false, false])
     // And nothing new is let in for it while it is going: no machine, and no browser with a code made before
-    expect(await t.mutation(internal.bridge.enroll, { subject: subjectOf('alice'), name: 'late', publicKey: KEY })).toEqual({ error: 'deleted' })
+    // A setup asks again and again until it is done, and is told the same each time and never that it asked too often
+    const late = { subject: subjectOf('alice'), name: 'late', publicKey: KEY }
+    for (let n = 0; n < 12; n++) expect(await t.mutation(internal.bridge.enroll, late)).toEqual({ error: 'deleted' })
     expect((await redeem(t, invited.code)).status).toBe(401)
     await t.finishInProgressScheduledFunctions()
     await vi.advanceTimersByTimeAsync(1000)

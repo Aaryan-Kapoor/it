@@ -24,9 +24,10 @@ export interface Session {
   /**
    * The door says whether this program's functions loaded, and, since 0.1.42, the version of It
    * that runs, which may be newer than this site where It was updated while the tab was open.
-   * Earlier doors leave these unsaid.
+   * Earlier doors leave these unsaid. `behindUntil` is there where the clock of the computer It
+   * runs on was set back: the moment, by this device's clock, until which that holds nearly everything up.
    */
-  service?: { functions: 'current' | 'retained'; version?: string }
+  service?: { functions: 'current' | 'retained'; version?: string; behindUntil?: number }
   paired: boolean
   /** The person's id, this browser's session, and what the session may do. All null when not paired. */
   user: string | null
@@ -310,6 +311,8 @@ function askOnce(): Promise<Said> {
       const functions = a.service && typeof a.service === 'object' && 'functions' in a.service ? a.service.functions : undefined
       const runs = a.service && typeof a.service === 'object' && 'version' in a.service ? a.service.version : undefined
       const version = typeof runs === 'string' && /^\d+\.\d+\.\d+$/.test(runs) ? runs : undefined
+      const behind = a.service && typeof a.service === 'object' && 'behindMs' in a.service ? a.service.behindMs : undefined
+      const behindUntil = typeof behind === 'number' && behind > 0 && Number.isFinite(behind) ? Date.now() + behind : undefined
       set({
         loaded: true,
         paired: true,
@@ -318,7 +321,9 @@ function askOnce(): Promise<Said> {
         role,
         code,
         wait: code === 'screen' ? state.wait : null,
-        ...(functions === 'current' || functions === 'retained' ? { service: { functions, ...(version ? { version } : {}) } } : {}),
+        ...(functions === 'current' || functions === 'retained'
+          ? { service: { functions, ...(version ? { version } : {}), ...(behindUntil ? { behindUntil } : {}) } }
+          : {}),
       })
       return 'paired'
     } catch {

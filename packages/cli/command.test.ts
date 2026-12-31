@@ -4041,6 +4041,87 @@ process.exit(answer === 'no task' && /exit 0\\s*$/.test(script) ? 0 : 1)
     expect(ran().some((words) => words.startsWith('remove '))).toBe(true)
   })
 
+  test.each([
+    ['Claude Code', 'claude', 'claude-code', '2.1.322 (Claude Code)'],
+    ['Codex', 'codex', 'codex', 'codex-cli 0.167.0'],
+  ])(
+    '`it uninstall` leaves the copy of the add-on that %s keeps for as long as it did not let go of it, and finishes when it is run again',
+    async (label, bin, id, version) => {
+      const m = machine(true, true)
+      writeFileSync(
+        path.join(m.it, 'service.json'),
+        JSON.stringify({ port: SITE_PORT, network: false, instanceSecret: 'a'.repeat(64), adminKey: 'test-admin', sessionSecret: 'test-session' }),
+      )
+      for (const name of ['systemctl', 'loginctl', 'launchctl']) writeFileSync(path.join(m.bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      const put = (file: string, text: string) => {
+        mkdirSync(path.dirname(file), { recursive: true })
+        writeFileSync(file, text)
+      }
+      put(path.join(m.it, 'bin', 'it'), '#!/bin/sh\n')
+      // The add-on as It put it in: its marketplace in It's folder, the copy the app keeps, and It's note of it
+      const claude = bin === 'claude'
+      const market = path.join(m.it, 'addons', id)
+      const source = path.join(market, claude ? 'it-bridge' : 'plugins/it-bridge')
+      const copy = path.join(m.home, `.${bin}`, 'plugins', 'cache', 'it', 'it-bridge', '0.1.0')
+      const from = JSON.stringify({ about: 'It put this add-on here.', home: realpathSync(m.it) })
+      for (const dir of [source, copy]) put(path.join(dir, 'it-home.json'), from)
+      put(
+        path.join(market, claude ? '.claude-plugin' : '.agents/plugins', 'marketplace.json'),
+        JSON.stringify({ name: 'it', plugins: [{ name: 'it-bridge', source: claude ? './it-bridge' : { source: 'local', path: './plugins/it-bridge' } }] }),
+      )
+      put(path.join(m.it, 'addons', `${id}.json`), JSON.stringify({ installs: [{ version: '0.1.0', at: 1, by: '0.1.22', env: {} }] }))
+      // Codex notes in its own settings that the person trusted the add-on's hooks
+      const settings = path.join(m.home, '.codex', 'config.toml')
+      const own = 'model = "gpt-6"\n'
+      const trusted = `${own}\n[hooks.state]\n\n[hooks.state."it-bridge@it:hooks/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:aa"\n`
+      if (!claude) put(settings, trusted)
+      // The app's own command: it lists what is in these files, and does not let go of the plugin while it holds it
+      const has = (what: string) => path.join(m.home, `${bin}-${what}`)
+      put(has('market'), JSON.stringify(claude ? [{ name: 'it', source: 'directory', path: market }] : { marketplaces: [{ name: 'it', root: market }] }))
+      put(
+        has('plugin'),
+        JSON.stringify(
+          claude
+            ? [{ id: 'it-bridge@it', version: '0.1.0', scope: 'user', enabled: true, installPath: copy }]
+            : { installed: [{ pluginId: 'it-bridge@it', enabled: true, source: { source: 'local', path: source } }], available: [] },
+        ),
+      )
+      put(has('row'), `it-bridge@it  installed, enabled  0.1.0    ${source}\n`)
+      put(has('holds'), '')
+      writeFileSync(
+        path.join(m.bin, bin),
+        [
+          '#!/bin/sh',
+          'PATH=/bin:/usr/bin',
+          `has='${path.join(m.home, bin)}'`,
+          'case "$*" in',
+          `  --version) echo '${version}' ;;`,
+          `  'plugin marketplace list --json') cat "$has-market" 2>/dev/null || echo '${claude ? '[]' : '{"marketplaces":[]}'}' ;;`,
+          `  'plugin marketplace remove it') rm -f "$has-market" ;;`,
+          `  'plugin uninstall it-bridge@it' | 'plugin remove it-bridge@it') [ -f "$has-holds" ] && exit 1; rm -f "$has-plugin" "$has-row" ;;`,
+          `  'plugin list --marketplace it') cat "$has-row" 2>/dev/null; exit 0 ;;`,
+          `  'plugin list '*) cat "$has-plugin" 2>/dev/null || echo '${claude ? '[]' : '{"installed":[],"available":[]}'}' ;;`,
+          '  *) exit 1 ;;',
+          'esac',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      )
+      const first = printed(await run(m, ['uninstall', '--yes']))
+      expect([first.removed, first.left.length]).toEqual([false, 1])
+      expect(first.left[0]).toContain(`${label} still has It’s add-on, which could not be taken out`)
+      // The app still lists the add-on, and has what it loads of it
+      expect(readdirSync(copy)).toEqual(['it-home.json'])
+      if (!claude) expect(readFileSync(settings, 'utf8')).toBe(trusted)
+
+      rmSync(has('holds'))
+      const second = printed(await run(m, ['uninstall', '--yes']))
+      expect([second.removed, second.left]).toEqual([true, undefined])
+      expect([m.it, has('plugin'), has('market'), path.join(m.home, `.${bin}`, 'plugins', 'cache', 'it')].filter((file) => existsSync(file))).toEqual([])
+      if (!claude) expect(readFileSync(settings, 'utf8').trim()).toBe(own.trim())
+    },
+  )
+
   test.each([false, true])('`it uninstall` preserves settings after a failed removal so it can be retried, with retained add-ons %s', async (retained) => {
     const m = machine(true, true)
     const settings = JSON.stringify({ port: SITE_PORT, network: false, instanceSecret: 'a'.repeat(64), adminKey: 'test-admin', sessionSecret: 'test-session' })
@@ -7777,6 +7858,60 @@ describe.skipIf(process.platform === 'win32')('what a command printed, when the 
     })
 })
 
+/** Something that answers on a port as this machine's connector does, with each answer sealed by the token as the connector seals it. `more` is what it says of itself beside that. */
+async function connector(m: { it: string }, more: Record<string, unknown> = {}) {
+  const token = 'ab'.repeat(24)
+  const asked: string[] = []
+  const server = http.createServer((req, res) => {
+    asked.push(req.url ?? '')
+    const text = JSON.stringify({ ok: true, version: 'x', pid: 1, ...more })
+    const seal = createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n200\n${text}`).digest('hex')
+    res.writeHead(200, { 'content-type': 'application/json', 'x-it-mac': seal }).end(text)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  writeFileSync(
+    path.join(m.it, 'connector.json'),
+    JSON.stringify({ port: (server.address() as net.AddressInfo).port, token, pid: process.pid, version: 'x', startedAt: 0 }),
+  )
+  return { asked, close: () => new Promise<void>((r) => void server.close(() => r())) }
+}
+
+describe('on a computer whose clock was set back', () => {
+  test('It says until when it waits, where it is asked how it stands and where a command is refused for it, and nowhere else', async () => {
+    const until = Date.now() + 40 * 60_000
+    for (const clockBehind of [until, undefined]) {
+      const m = machine()
+      const b = await backend(m, (asked) =>
+        asked.path === 'machines:me'
+          ? { id: 'machine-1', name: 'the laptop', wanted: [] }
+          : asked.path === 'artifacts:list'
+            ? new Refusal({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' })
+            : new Refusal({ code: 'not_found', message: 'No such page.' }),
+      )
+      const local = await connector(m, clockBehind ? { clockBehind } : {})
+      try {
+        const words = clockBehind ? expect.stringMatching(/clock was set back.*set it right/) : undefined
+        expect(printed(await run(m, ['status'], b.env)).hint).toEqual(words)
+        const refused = await run(m, ['list'], b.env)
+        expect([refused.code, error(refused)]).toEqual([
+          1,
+          { code: 'rate_limited', message: 'Too many requests. Try again in a moment.', ...(words ? { hint: words } : {}) },
+        ])
+        // What keeps a page from being made twice is said as well, after it
+        const unsure = error(await run(m, ['create', 'Plan', '--id', 'plan', '--html', '<p>x</p>'], b.env))
+        expect([unsure.code, unsure.hint]).toEqual(['unavailable', expect.stringMatching(/check with `it list` whether the page is there/)])
+        if (clockBehind) expect(unsure.hint).toMatch(/^This computer’s clock was set back.*Run the same command again/)
+        local.asked.length = 0
+        const other = await run(m, ['state', 'plan'], b.env)
+        expect([error(other).code, error(other).hint, local.asked]).toEqual(['not_found', undefined, []])
+      } finally {
+        await local.close()
+        await b.close()
+      }
+    }
+  }, 60_000)
+})
+
 describe.skipIf(process.platform === 'win32')('with a proxy named in the environment', () => {
   /** Something that takes whatever is sent to it as a proxy would, notes the first line of each thing asked, and passes nothing on. */
   async function collecting() {
@@ -7801,24 +7936,6 @@ describe.skipIf(process.platform === 'win32')('with a proxy named in the environ
       close: () => new Promise<void>((r) => void server.close(() => r())),
     }
   }
-  /** Something that answers on a port as this machine's connector does, with each answer sealed by the token as the connector seals it. */
-  async function connector(m: { it: string }) {
-    const token = 'ab'.repeat(24)
-    const asked: string[] = []
-    const server = http.createServer((req, res) => {
-      asked.push(req.url ?? '')
-      const text = JSON.stringify({ ok: true, version: 'x', pid: 1 })
-      const seal = createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n200\n${text}`).digest('hex')
-      res.writeHead(200, { 'content-type': 'application/json', 'x-it-mac': seal }).end(text)
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    writeFileSync(
-      path.join(m.it, 'connector.json'),
-      JSON.stringify({ port: (server.address() as net.AddressInfo).port, token, pid: process.pid, version: 'x', startedAt: 0 }),
-    )
-    return { asked, close: () => new Promise<void>((r) => void server.close(() => r())) }
-  }
-
   for (const [name, runtime, told] of [
     ['Node told to use the environment’s proxy', process.execPath, { NODE_USE_ENV_PROXY: '1' }],
     ['Bun', bun, {}],

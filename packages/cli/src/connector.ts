@@ -98,6 +98,7 @@ import { opencodePlugins, opencodeRefusedAt, unchangedSince } from './opencode-r
 import { claudeFolder, profileEnvironment, profileOf, readProfile } from './profiles'
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
 import { alone, lockHeld } from './serve/backend'
+import { clockBehind } from './serve/time'
 import * as service from './service'
 import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
 import {
@@ -6016,6 +6017,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ...(unfitting === NOT_ASKED ? { unchecked: true } : {}),
           ...(unread || unsettled.size ? { heldRuns: (unread ? 1 : 0) + unsettled.size } : {}),
           ...(service.askedOfWindows() ? { task: service.askedOfWindows() } : {}),
+          ...(clockBehind() === undefined ? {} : { clockBehind: clockBehind() }),
           version: VERSION,
           pid: process.pid,
           waiting: inbox.length,
