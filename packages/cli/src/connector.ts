@@ -17,6 +17,7 @@ import path from 'node:path'
 import {
   ALIVE,
   briefClick,
+  CLAUDE_STOPPED,
   type Click,
   CODEX_INTERRUPTED,
   CONVERSATIONS_OWN,
@@ -868,13 +869,17 @@ export const PI_OPEN_WITHOUT_ADDON =
  * app's, which for Codex are a status code and a request's id. Shown after "Couldn't reopen <app>:".
  */
 export const signedOutWhy = (app: string): string => `${app} is signed out on this machine, so it could not run: open ${app} and sign in`
-/** What the page says of a click for a Codex conversation that is open and whose last turn the person interrupted (`CODEX_INTERRUPTED` in the protocol). */
-export { CODEX_INTERRUPTED }
+/** What the page says of a click for a conversation of Claude Code or of Codex that is open and whose last turn the person stopped (`CLAUDE_STOPPED` and `CODEX_INTERRUPTED` in the protocol). */
+export { CLAUDE_STOPPED, CODEX_INTERRUPTED }
 /** What the page says after why a Pi conversation could not be reopened, where it has not loaded It's add-on either (`notLoadedToo`). */
 export const PI_NOT_LOADED =
   'Its conversation has not loaded It’s add-on either, as when it was open before It was installed: if it is still open, type /reload in it, and what you did reaches it'
 /** What a conversation of an app is told to have typed in it to load It's add-on, where it was open before the add-on was installed. */
 const reloadIn = (harness: string) => (harness === 'pi' ? '/reload' : '/reload-plugins')
+/** What the page says of a click that an app takes from nobody for now, by the word its add-on says it with (`refuses`). */
+const REFUSES: Record<string, string> = { stopped: CLAUDE_STOPPED }
+/** How long what was given back since is waited for to be offered again, before the clicks after it are handed over. */
+const OFFERED_AGAIN_MS = 5_000
 /** How many held-back clicks one call tells It of, which takes no more (`delivery.holdBack`). */
 const HOLD_AT_ONCE = 50
 /** The longest a connector waits before it tries again to tell It why a click is held back. */
@@ -4118,6 +4123,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
                 `interrupted:${keyOf(first.harness, first.id)}`,
                 `a codex conversation (${short(keyOf(first.harness, first.id))}) is open and its last turn was interrupted, so Codex would keep a click in its queue until the next message there; its page says to send one`,
               )
+            else if (reason === CLAUDE_STOPPED)
+              seldom(
+                `stopped:${keyOf(first.harness, first.id)}`,
+                `${a(first.harness)} conversation (${short(keyOf(first.harness, first.id))}) is open and its last turn was stopped, so it takes no click until something is sent there; its page says to send it a message`,
+              )
             // Said in the log when the reopening was held back for it (`t3HoldsBack`)
             else if (reason !== null && reason !== T3_CHECKING)
               seldom(
@@ -4170,6 +4180,66 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       tellingSoon = true
       queueMicrotask(tellNow)
     }
+  }
+  /**
+   * The conversations whose app takes nothing from its add-on just now, by why, as the add-on says
+   * with each asking for clicks: a Claude Code whose last turn the person stopped, until they send
+   * it something. Nothing is taken for such a conversation. What waits for it waits at It, where its
+   * page says what brings it on, and is handed over once the add-on no longer says so.
+   */
+  const refusing = new Map<string, string>()
+  /** What was given back as an add-on began to say so, by conversation, each with how long it is waited for: nothing after it is handed over until all of it is offered again. */
+  const givenUp = new Map<string, Map<string, number>>()
+  /**
+   * Gives one of them back, and says so again each second while It has not taken that. Until it
+   * has, It keeps the click for this machine and offers it to nobody, for as long as the hold on it
+   * lasts, and what comes after it waits that long.
+   */
+  const goesBack = async (key: string, id: string, leaseUntil: number): Promise<void> => {
+    const back = givenUp.get(key) ?? new Map<string, number>()
+    givenUp.set(key, back.set(id, leaseUntil + OFFERED_AGAIN_MS))
+    const attempt = claimAttempts.get(id)
+    while (!closing && steady() < leaseUntil) {
+      const taken = await release(id).then(
+        () => true,
+        () => false,
+      )
+      if (taken) {
+        if (back.has(id)) back.set(id, Math.min(back.get(id)!, steady() + OFFERED_AGAIN_MS))
+        return
+      }
+      await new Promise((r) => setTimeout(r, 1000).unref())
+      // Taken anew by now, since It had it back after all: that taking is not given back
+      if (held.has(id) || claimAttempts.get(id) !== attempt) return
+    }
+  }
+  /** The window that last asked for a conversation's clicks and said nothing of the kind. */
+  const taking = new Map<string, { by: unknown; at: number }>()
+  /** An add-on says, or no longer says, that its app takes nothing from it. */
+  const refuses = (key: string, word: unknown, by: unknown): void => {
+    const why = typeof word === 'string' && Object.hasOwn(REFUSES, word) ? REFUSES[word] : undefined
+    if (why === undefined) {
+      taking.set(key, { by, at: Date.now() })
+      return void refusing.delete(key)
+    }
+    // Open in a second window too, which takes them: they are that one's, and what it is being given is not taken back
+    const other = taking.get(key)
+    if (other && other.by !== by && Date.now() - other.at < LIVE_MS) return
+    refusing.set(key, why)
+    for (const [id, h] of [...held]) {
+      if (follow(h.key) !== key) continue
+      held.delete(id)
+      journal('released', id)
+      void goesBack(key, id, h.leaseUntil)
+    }
+  }
+  /** Whether what a conversation's add-on could not hand over is still on its way back to being offered. */
+  const comesBack = (key: string): boolean => {
+    const back = givenUp.get(key)
+    if (!back) return false
+    if ([...back].some(([id, until]) => steady() < until && !inbox.some((c) => c.id === id))) return true
+    givenUp.delete(key)
+    return false
   }
   /**
    * Whether a click is kept from reopening its conversation, because the conversation is open
@@ -6026,6 +6096,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Oldest first, so that what was pressed first arrives first. A conversation whose earlier
       // click is waiting to be tried again has its later ones wait behind it.
       const waitingBehind = new Set<string>()
+      /** Conversations whose app takes nothing just now, by why: each of their clicks waits, and says so on its own page. */
+      const refusedHere = new Map<string, string>()
       // A click that held its conversation's line holds it until it is known to be done with:
       // delivered, set aside, or so long gone from what is offered that something else has it.
       // Being absent for a moment proves nothing: it is absent while its lease is given back.
@@ -6122,41 +6194,57 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           inTurn && ([...queues.keys()].some((line) => follow(line) === key) || [...recovery.waiters.values()].some((b) => follow(b.key) === key))
         const seen = hookSeen.get(click.id)
         const fresh = seen?.tag === tag(click) && performance.now() - seen.at < FRESH_MS
-        const forAddOn = listening || (inTurn && fresh && !queuedBefore)
+        // Its add-on is there and its app takes nothing from it: the click waits, its page says what
+        // brings it on, and the conversation is open, so it is never reopened. One that a thread of T3
+        // Code holds has another way in: what T3 Code sends there is the person's own message to it
+        const refused = refusedHere.get(key) ?? (listening ? refusing.get(key) : undefined)
+        if (refused !== undefined && (refusedHere.has(key) || !heldInT3())) {
+          refusedHere.set(key, refused)
+          tellHeld(click, refused)
+          continue
+        }
+        if (listening && comesBack(key)) {
+          waitingBehind.add(key)
+          soon(200)
+          continue
+        }
+        const forAddOn = (listening && refused === undefined) || (inTurn && fresh && !queuedBefore)
         // Whether this pass keeps it from reopening while T3 Code has yet to say, or for being open without It's add-on, each of which its page says
         let heldForT3 = false
         let shut = false
         // Which of the other ways it goes, asked only where the first does not take it
         const way = forAddOn
           ? undefined
-          : wayOf({
-              inT3: heldInT3,
-              codexOpen: () => codex && connected('codex') && !reopenedNow.has(key) && codexOpen(key) === true,
-              // Only once nothing holds a Codex conversation: Codex lets one program at a time
-              // write it, and refuses another. A run of It's own that is ending holds it until it
-              // has gone, which is a moment, and the click is reopened for then.
-              // Nor while T3 Code, running here, has yet to say that none of its threads holds it:
-              // reopened outside T3 Code, a conversation a thread holds would run beside the
-              // thread. That is waited for only so long (`t3HoldsBack`)
-              reopens: () => {
-                if (
-                  !reopenable(click) ||
-                  !connected(session.harness) ||
-                  // A conversation this connector is running for its workspace is not reopened beside that run
-                  startedRunOn(key) ||
-                  (codex && (reopenedNow.has(key) || codexHold(key) !== false)) ||
-                  runtimes.blocksWake(session.harness)
-                )
-                  return false
-                // Asked last, since each tells the page: only of a click that would otherwise be
-                // reopened for. One that is open without It's add-on is not reopened whatever T3
-                // Code says, and its wait for T3 Code begins only once nothing else keeps it shut
-                shut = keptShut(click, openThisPass)
-                if (shut) return false
-                heldForT3 = t3HoldsBack(click, key)
-                return !heldForT3
-              },
-            })
+          : refused !== undefined
+            ? ('t3' as const)
+            : wayOf({
+                inT3: heldInT3,
+                codexOpen: () => codex && connected('codex') && !reopenedNow.has(key) && codexOpen(key) === true,
+                // Only once nothing holds a Codex conversation: Codex lets one program at a time
+                // write it, and refuses another. A run of It's own that is ending holds it until it
+                // has gone, which is a moment, and the click is reopened for then.
+                // Nor while T3 Code, running here, has yet to say that none of its threads holds it:
+                // reopened outside T3 Code, a conversation a thread holds would run beside the
+                // thread. That is waited for only so long (`t3HoldsBack`)
+                reopens: () => {
+                  if (
+                    !reopenable(click) ||
+                    !connected(session.harness) ||
+                    // A conversation this connector is running for its workspace is not reopened beside that run
+                    startedRunOn(key) ||
+                    (codex && (reopenedNow.has(key) || codexHold(key) !== false)) ||
+                    runtimes.blocksWake(session.harness)
+                  )
+                    return false
+                  // Asked last, since each tells the page: only of a click that would otherwise be
+                  // reopened for. One that is open without It's add-on is not reopened whatever T3
+                  // Code says, and its wait for T3 Code begins only once nothing else keeps it shut
+                  shut = keptShut(click, openThisPass)
+                  if (shut) return false
+                  heldForT3 = t3HoldsBack(click, key)
+                  return !heldForT3
+                },
+              })
         // Left for an `it wait` that has ended, but for its thread of T3 Code: it goes nowhere else.
         // Codex's queue would keep it behind the turn that is about to wait for it, and a
         // conversation reopened for it would run beside that turn
@@ -6173,7 +6261,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           hookSeen.set(click.id, { tag: tag(click), at: performance.now() })
           continue
         }
-        if (click.heldBack === CODEX_INTERRUPTED) tellHeld(click, null)
+        if (click.heldBack === CODEX_INTERRUPTED || Object.values(REFUSES).includes(click.heldBack ?? '')) tellHeld(click, null)
         // Its page said It was checking with T3 Code, and this pass does not keep it for that
         if (click.heldBack === T3_CHECKING && !heldForT3 && !shut) tellHeld(click, null)
         if (forAddOn) {
@@ -6469,6 +6557,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // like the ones before it, and forgetting them there would have it tried without end.
       if (isNew && !reopenedNow.has(follow(key))) revive(harness, id)
       if (url.pathname === '/session') return [200, { ok: true }]
+      refuses(follow(key), body.refuses, body.instance)
       // A pass is started, and waited for only a moment: an add-on must have its answer at
       // once, whatever the backend is doing, and what was claimed meanwhile is there next time
       await Promise.race([route(), new Promise((r) => setTimeout(r, 300))])
@@ -7712,6 +7801,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const now = Date.now()
     for (const [k, s] of sessions) if (now - s.seen > 3_600_000) sessions.delete(k)
     for (const [k, t] of turnsSaid) if (now - t.at > 3_600_000) turnsSaid.delete(k)
+    for (const k of refusing.keys()) if (now - (sessions.get(k)?.seen ?? 0) > KNOWN_MS) refusing.delete(k)
+    for (const [k, t] of taking) if (now - t.at > KNOWN_MS) taking.delete(k)
     for (const [k, w] of waiters) if (now - (w.endedAt ?? w.seen) > Math.max(60_000, WAIT_AGAIN_MS)) waiters.delete(k)
     // Another connector has the lock, which it could only take by finding no sign that this one lived: this one stops
     if (!holdsLock()) {

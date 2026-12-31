@@ -496,6 +496,7 @@ vi.mock('./src/lib', async (original) => {
 
 import {
   ADDONS_HEARD_MS,
+  CLAUDE_STOPPED,
   CODEX_INTERRUPTED,
   type ConnectorInfo,
   infoFile,
@@ -3814,6 +3815,143 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     offered({ ...click(8), heldBack: CODEX_INTERRUPTED })
     await until(() => stand.codex.length === 1)
     expect(holdsBack()[1]).toEqual({ ids: ['click-8'], why: null })
+  })
+
+  describe('a Claude Code that takes nothing from its add-on until the person has sent it something', () => {
+    const session = { harness: 'claude-code', id: CLAUDE_ID }
+    const made = (n: number) => ({ ...click(n), at: Date.now() - 100 + n, session })
+    const asks = async (refuses?: string, instance = 'a-window') =>
+      (
+        await local<{ clicks: { id: string }[] }>(`/clicks?harness=claude-code&session=${CLAUDE_ID}`, {
+          method: 'POST',
+          body: { instance, addon: { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }, ...(refuses ? { refuses } : {}) },
+        })
+      )?.clicks.map((c) => c.id)
+    const begin = () => start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] })
+
+    test('has the click it was given back at It, whose page says to send it a message, and is given everything once and in order after that', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks())?.includes('click-1') === true)
+      // Its app refused it
+      expect(await asks('stopped')).toEqual([])
+      await until(() => called('delivery:release').includes('click-1'))
+      expect(called('delivery:handedOff')).toEqual([])
+      offered(made(1))
+      await until(async () => {
+        await asks('stopped')
+        return holdsBack().length === 1
+      })
+      expect(holdsBack()).toEqual([{ ids: ['click-1'], why: CLAUDE_STOPPED }])
+      expect(CLAUDE_STOPPED).toContain('send it a message there')
+      expect(CLAUDE_STOPPED.length).toBeLessThanOrEqual(300)
+      await until(() => said.some((line) => line.includes('its last turn was stopped')))
+      // A second one is not taken either: its page says the same at once
+      const claims = called('delivery:claim').length
+      offered({ ...made(1), heldBack: CLAUDE_STOPPED }, made(2))
+      await until(async () => {
+        await asks('stopped')
+        return holdsBack().length === 2
+      })
+      expect(holdsBack()[1]).toEqual({ ids: ['click-2'], why: CLAUDE_STOPPED })
+      expect(called('delivery:claim')).toHaveLength(claims)
+      // The person has sent it something
+      const got: string[] = []
+      await until(async () => {
+        for (const id of (await asks()) ?? []) if (!got.includes(id)) got.push(id)
+        return got.length === 2
+      })
+      expect(got).toEqual(['click-1', 'click-2'])
+      expect(called('delivery:release')).toEqual(['click-1'])
+    }, 30_000)
+
+    test('is given nothing after a click that was given back until that one is offered again', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks())?.includes('click-1') === true)
+      await asks('stopped')
+      await until(() => called('delivery:release').includes('click-1'))
+      // The person's turn begins at once, and what It offers has yet to show the first again
+      offered(made(2))
+      for (let i = 0; i < 3; i++) {
+        expect(await asks()).toEqual([])
+        await pause(200)
+      }
+      offered(made(1), made(2))
+      const got: string[] = []
+      await until(async () => {
+        for (const id of (await asks()) ?? []) if (!got.includes(id)) got.push(id)
+        return got.length === 2
+      })
+      expect(got).toEqual(['click-1', 'click-2'])
+    }, 30_000)
+
+    test('is given nothing after a click that It could not be given back, until it has taken it and offers it again', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks())?.includes('click-1') === true)
+      let fails = true
+      stand.answer = (name) => {
+        if (name === 'delivery:release' && fails) throw new Error('It did not answer in time, so whether that went through is not known.')
+        return undefined
+      }
+      await asks('stopped')
+      offered(made(2))
+      // They send it something at once, and the line to It is still gone for longer than one that was taken back is waited for
+      const end = performance.now() + 6500
+      while (performance.now() < end) {
+        expect(await asks()).toEqual([])
+        await pause(300)
+      }
+      fails = false
+      const tries = called('delivery:release').length
+      expect(tries).toBeGreaterThan(3)
+      await until(() => called('delivery:release').length > tries)
+      expect(await asks()).toEqual([])
+      offered(made(1), made(2))
+      const got: string[] = []
+      await until(async () => {
+        for (const id of (await asks()) ?? []) if (!got.includes(id)) got.push(id)
+        return got.length === 2
+      })
+      expect(got).toEqual(['click-1', 'click-2'])
+      const told = called('delivery:release').length
+      await pause(1500)
+      expect(called('delivery:release')).toHaveLength(told)
+    }, 30_000)
+
+    test('is given them in a second window it is open in, which was not stopped, and what that one is being given is not taken back', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks(undefined, 'another'))?.includes('click-1') === true)
+      expect(await asks('stopped')).toEqual(['click-1'])
+      offered(made(1), made(2))
+      await until(async () => {
+        await asks('stopped')
+        return (await asks(undefined, 'another'))?.includes('click-2') === true
+      })
+      expect(called('delivery:release')).toEqual([])
+      expect(holdsBack()).toEqual([])
+    }, 30_000)
+
+    test('is not said to refuse by a word this connector does not know, nor once its window is gone', async () => {
+      await begin()
+      await asks()
+      offered(made(1))
+      await until(async () => (await asks('a word of a later add-on'))?.includes('click-1') === true)
+      expect(called('delivery:release')).toEqual([])
+      await asks('stopped')
+      offered({ ...made(2), heldBack: CLAUDE_STOPPED })
+      await asks('stopped')
+      await pause(300)
+      expect(holdsBack().filter((h) => h.why === null)).toEqual([])
+      // Closed, it is heard from no more: whatever becomes of the click, its page does not go on saying to send a message there
+      await until(() => holdsBack().some((h) => h.why === null && h.ids.includes('click-2')), 9000)
+    }, 30_000)
   })
 
   test('one made in a Codex turn that a hook said was running, and that was interrupted since, waits for the next turn and is handed to its hook', async () => {
@@ -8209,6 +8347,29 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     await until(() => called('delivery:handedOff').includes('click-1'))
     noOtherWay()
   })
+
+  test('a Claude Code conversation whose last turn was stopped goes to its thread through T3 Code, as the person’s own message there, and its page is not told to send one', async () => {
+    withT3Code()
+    await start(
+      'socket',
+      { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] },
+      noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }),
+    )
+    const asks = () =>
+      local(`/clicks?harness=claude-code&session=${CLAUDE}`, {
+        method: 'POST',
+        body: { instance: 'its', addon: { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }, refuses: 'stopped' },
+      })
+    await asks()
+    backend(click(1))
+    await until(async () => {
+      await asks()
+      return stand.t3.sent.length === 1
+    }, 20_000)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    expect(stand.calls.filter((c) => c.name === 'delivery:holdBack' && c.args.why !== null)).toEqual([])
+  }, 30_000)
 
   test('a Codex conversation goes to its thread through T3 Code while Codex has It’s add-on turned off, and never into Codex’s queue', async () => {
     withT3Code()

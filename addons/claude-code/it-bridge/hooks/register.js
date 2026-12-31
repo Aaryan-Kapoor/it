@@ -260,6 +260,15 @@ const submitting = new Set()
 const WAITS = [1000, 5000, 30_000, 120_000, 600_000]
 let refusals = 0
 let refusedAt = 0
+// Claude Code takes no prompt of an add-on's in a conversation whose last turn the person stopped,
+// until they send something themselves, and says so in these very words. Trying again brings
+// nothing then, and what brings it on is theirs to do. So the connector is told, by a word of this
+// add-on's own, and says it on the page of whatever was done. Meanwhile no click is held here: the
+// connector gives each back, and hands them over once this add-on stops saying it.
+const REFUSALS = { 'the session was stopped and nobody has sent input since': 'stopped' }
+let refusing = null // { why, at } while Claude Code refuses for one of these
+// It ends as a turn begins, and as a conversation ends. Claude Code can also stop refusing with neither, as after /compact: so it is tried again now and then
+const REFUSING_MS = 30_000
 
 function handOver($) {
   if (!pending.length || submitting.size || !addon().delivery) return
@@ -274,13 +283,20 @@ function handOver($) {
   const before = turns
   const talk = talks
   const held = letGo
-  const refused = () => {
+  const refused = (drop) => {
     for (const c of clicks) submitting.delete(c.id)
     // Only for the conversation they were taken for. If another has taken its place since,
     // they are not this one's to hand over, and its refusal says nothing about how soon the
     // new conversation may be tried. Nor once this add-on has let go of what it held since
     // they went off (see `letGo`).
     if (began !== generation || held !== letGo) return
+    const why = typeof drop === 'string' && Object.hasOwn(REFUSALS, drop) ? REFUSALS[drop] : null
+    // Not where a turn has begun since it went off, which ends what it was refused for
+    if (why && before === turns) {
+      refusing = { why, at: Date.now() }
+      pending.length = 0
+      return
+    }
     refusals += 1
     refusedAt = Date.now()
     pending.unshift(...clicks.filter((c) => offeredNow.has(c.id)))
@@ -292,7 +308,7 @@ function handOver($) {
     submitted = $.prompt.submit({ text: briefOf(clicks), asUser: true })
   } catch (err) {
     // Refused for a reason of its own, it is tried again as any refused prompt is
-    if (!absent(err)) return refused(err)
+    if (!absent(err)) return refused()
     // Not there to submit with: the clicks are let go of, every one this add-on holds, and come
     // back from the connector once a prompt can be submitted. Kept here while the connector is
     // asked for none, one could be handed over long after the connector had given it elsewhere.
@@ -307,7 +323,7 @@ function handOver($) {
   Promise.resolve(submitted).then(
     (result) => {
       // A prompt that another hook refused never reached Claude, so it is not reported as given
-      if (result && result.drop !== undefined) return refused()
+      if (result && result.drop !== undefined) return refused(result.drop)
       submitMisses = 0
       if (began === generation) refusals = 0
       // Taken, and its turn has not begun: the conversation is at work from here, and not only once the turn says it has begun
@@ -332,7 +348,7 @@ function handOver($) {
         by,
       )
     },
-    (err) => refused(err),
+    () => refused(),
   )
 }
 
@@ -432,7 +448,11 @@ async function checkOnce($) {
     if (!(await ask($, '/session', { harness: HARNESS, session: move.now, was: move.was }))) return
     if (moves[0] === move) moves.shift()
   }
-  const got = await ask($, `/clicks?harness=${HARNESS}&session=${encodeURIComponent(id)}&receipts=1`, { turn: working() })
+  if (refusing && Date.now() - refusing.at > REFUSING_MS) refusing = null
+  const got = await ask($, `/clicks?harness=${HARNESS}&session=${encodeURIComponent(id)}&receipts=1`, {
+    turn: working(),
+    ...(refusing ? { refuses: refusing.why } : {}),
+  })
   if (!got || !Array.isArray(got.clicks)) return
   // Something was found missing while the connector was answering: nothing is taken for now
   if (!addon().delivery) return lacks($)
@@ -443,6 +463,8 @@ async function checkOnce($) {
   // what was asked for the first is not handed to the second
   const now = await $.session.id()
   if (now !== id || began !== generation) return
+  // Nothing is taken while Claude Code refuses it. (A connector from before it was told of that goes on offering it, and it is taken once a turn has begun)
+  if (refusing) return
   // What the connector no longer offers is no longer this add-on's to give: its lease may have
   // run out and something else may have delivered it
   const offered = new Set(got.clicks.map((c) => c.id))
@@ -475,6 +497,14 @@ const moves = []
 // Goes up each time a conversation ends, so that an answer that was asked for before can be told from one asked for since
 let generation = 0
 let ticking = false
+
+/**
+ * Whether Claude may never see what is put beside what a tool gave back. Claude Code drops it where
+ * the person stopped the tool, or said no to it: a command, a helper, a question to them. It gives
+ * each of those back as an error, in words of its own for each, which may change. So nothing is put
+ * beside any error: a click waits for what the next tool gives back, or for the end of the turn.
+ */
+const unread = (result) => Boolean(result.deny) || result.isError === true || result.result?.interrupted === true
 
 export function register(on) {
   // Said last among Claude's instructions, on the side of them that is this session's own.
@@ -541,6 +571,8 @@ export function register(on) {
       refusals = 0
       refusedAt = 0
     }
+    // After /clear as well: Claude Code takes a prompt in the conversation that follows
+    refusing = null
     return next(e)
   })
   // Only the conversation's own turns say whether it is working. A subagent has turns of its
@@ -553,6 +585,9 @@ export function register(on) {
       running = true
       turns += 1
       starting = false
+      // Whatever a prompt was refused for may be over: a click that waits is tried again as soon as it can be, and not after the pause its refusals had grown to
+      refusals = 0
+      refusing = null
     }
     return next(e)
   })
@@ -573,7 +608,8 @@ export function register(on) {
     // Only the main conversation is given a click. A tool call made by a subagent belongs to
     // the subagent, which knows nothing of the page; the click waits for the conversation itself.
     // Nor while this add-on has told the connector that it cannot take clicks: none is held then.
-    if (e.agentId !== undefined || !pending.length || result.deny || !addon().delivery) return result
+    // Nor beside a result with which Claude would not see it.
+    if (e.agentId !== undefined || !pending.length || !addon().delivery || unread(result)) return result
     const clicks = pending.splice(0)
     for (const c of clicks) given.add(c.id)
     report(
