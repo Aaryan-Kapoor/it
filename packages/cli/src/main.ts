@@ -2496,7 +2496,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
         else if (stage === 'service') {
           at.done(fetched ? 'fetched' : 'ready')
           at = flow.step(inBackground ? 'Background service' : 'It', 'starting')
-        }
+        } else if (how === 'erasing') at.say('everything is still being erased; setup goes on once that is done')
       },
     })
   } catch (err) {

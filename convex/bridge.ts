@@ -6,7 +6,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server'
-import { rateLimit } from './lib/limits'
+import { rateLimit, saidSeldom } from './lib/limits'
 import { log } from './lib/log'
 import { invitedBy, inviteFor, lineOf } from './sessions'
 
@@ -133,15 +133,17 @@ export const enroll = internalMutation({
     replaces: v.optional(v.string()),
   },
   handler: async (ctx, { subject, ...m }) => {
-    await rateLimit(ctx, 'enroll', subject)
     let user = await ctx.db
       .query('users')
       .withIndex('by_subject', (q) => q.eq('subject', subject))
       .unique()
+    // A setup that comes while everything is still being erased asks again until that is done
+    // (firstrun.ts): what it asks meanwhile is not counted, and is written down once a minute
     if (user?.deletedAt) {
-      log('enroll.refused', { userId: user._id, reason: 'everything_erased' }, 'warn')
+      if (await saidSeldom(ctx, 'enroll.refused')) log('enroll.refused', { userId: user._id, reason: 'everything_erased' }, 'warn')
       return { error: 'deleted' as const }
     }
+    await rateLimit(ctx, 'enroll', subject)
     if (!user) user = (await ctx.db.get(await ctx.db.insert('users', { subject, createdAt: Date.now() })))!
     return record(ctx, user, m)
   },

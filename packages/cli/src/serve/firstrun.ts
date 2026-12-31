@@ -113,6 +113,14 @@ const anothers = (config: ServiceConfig): Promise<boolean> =>
     (err) => /BadAdminKey/.test(String((err as Error)?.message ?? err)),
   )
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/** How often it is looked whether everything has been erased, how long that is waited for, and for how long in a row It may not answer meanwhile, as while it is started again. */
+const ERASING = { look: 1_000, most: 15 * 60_000, away: 30_000 } as const
+const stillErasing = (hint: string) =>
+  new Problem('Everything It held here is still being erased, and this machine cannot be set up until that is done.', 'erasing', hint)
+const ONLY_WHILE_IT_RUNS =
+  'That goes on only while It runs. Start it with `it serve` in another terminal, and run this again: setup then goes on once it is done.'
+
 /**
  * Enrols this machine. The key is made here and its private half never leaves this machine.
  * The backend is asked as its administrator, which only this machine can be: the key for that
@@ -124,8 +132,12 @@ const anothers = (config: ServiceConfig): Promise<boolean> =>
  * answers with the machine it made for that key the first time. So no machine is ever made
  * that nobody holds the key of. A key kept for joining an It on another machine is not one for
  * enrolling here, and is left where it is.
+ *
+ * While everything It held is still being erased, no machine is enrolled. The site sends whoever
+ * erased it to `it setup`, and the erasing of many pages takes a while: so `erasing` is told of
+ * it, and it is waited for.
  */
-async function enrol(config: ServiceConfig, name: string, replaces?: string): Promise<Machine> {
+async function enrol(config: ServiceConfig, name: string, erasing: () => void, replaces?: string): Promise<Machine> {
   let pending = pendingFor(undefined, replaces)
   if (!pending) {
     const { privateKey } = await generateKeyPair('ES256', { extractable: true })
@@ -133,12 +145,27 @@ async function enrol(config: ServiceConfig, name: string, replaces?: string): Pr
     keepPending(pending)
   }
   const { kty, crv, x, y } = pending.key
-  const made = (await asAdmin({ api: backendAt(config.port).api, adminKey: config.adminKey }, 'bridge:enroll', {
-    subject: 'owner',
-    name: pending.name,
-    publicKey: { kty, crv, x, y },
-    ...(replaces ? { replaces } : {}),
-  })) as { machineId?: unknown; error?: unknown } | null
+  const asked = { subject: 'owner', name: pending.name, publicKey: { kty, crv, x, y }, ...(replaces ? { replaces } : {}) }
+  const ask = async () =>
+    (await asAdmin({ api: backendAt(config.port).api, adminKey: config.adminKey }, 'bridge:enroll', asked)) as { machineId?: unknown; error?: unknown } | null
+  let made = await ask()
+  if (made?.error === 'deleted') {
+    erasing()
+    const until = performance.now() + ERASING.most
+    /** When It last answered. */
+    let answered = performance.now()
+    while (made?.error === 'deleted') {
+      if (performance.now() >= until) throw stillErasing('It goes on with that by itself. Run `it setup` again in a while.')
+      await sleep(ERASING.look)
+      try {
+        made = await ask()
+        answered = performance.now()
+      } catch {
+        // Not running just now, or an earlier It that lets itself be asked only so often: it is asked again
+        if (performance.now() - answered >= ERASING.away) throw stillErasing(ONLY_WHILE_IT_RUNS)
+      }
+    }
+  }
   if (typeof made?.machineId !== 'string')
     throw made?.error === 'limit'
       ? new Problem('It has as many machines as it can have.', 'limit', 'Revoke one on the site, then run `it setup` again.')
@@ -172,8 +199,8 @@ export async function begin(opts: {
   name?: string
   /** Told how far the fetching of the backend program has got, where it is fetched. */
   progress?: (got: number, of: number | undefined) => void
-  /** Told as each part of the first run is begun: `program`, `service`, `machine`. */
-  stage?: (stage: 'program' | 'service' | 'machine', how?: 'fetching') => void
+  /** Told as each part of the first run is begun: `program`, `service`, `machine`; and of the last, again, where it waits until everything is erased. */
+  stage?: (stage: 'program' | 'service' | 'machine', how?: 'fetching' | 'erasing') => void
 }): Promise<Begun> {
   const { say } = opts
   // Before anything is fetched or written on a first run: whether It could have its ports here at all
@@ -233,12 +260,19 @@ export async function begin(opts: {
           `This machine’s identity, in ${machineFile()}, is not as It wrote it.`,
           'It holds the key this machine is known by, so It does not enrol the machine anew over it. Put the file back as it was, or move it away to have this machine enrolled again.',
         )
+      const erasing = () => {
+        // The files are removed by the part of It that keeps them, which runs with the service
+        // and not with the backend program that this setup started: here it would never be done
+        if (begun.own) throw stillErasing(ONLY_WHILE_IT_RUNS)
+        opts.stage?.('machine', 'erasing')
+        say('Everything It held here is still being erased. Setup goes on by itself once that is done.')
+      }
       if (!machine) {
-        const made = await enrol(config, opts.name ?? os.hostname())
+        const made = await enrol(config, opts.name ?? os.hostname(), erasing)
         say(`This machine is enrolled as "${made.name}".`)
         begun.enrolled = true
       } else if (!(await known(config, machine))) {
-        await enrol(config, opts.name ?? machine.name, machine.id)
+        await enrol(config, opts.name ?? machine.name, erasing, machine.id)
         say('It had stopped knowing this machine, so it was enrolled again.')
         begun.enrolled = true
       } else {
