@@ -903,7 +903,16 @@ describe('the OpenClaw add-on', () => {
     const lines = own.slice(own.indexOf('/**\n * The answer in what the connector sent'), own.indexOf('/**\n * Asks the connector one thing.'))
     expect(lines).toContain('function answerIn(raw) {')
     expect(lines).toContain('function exchange(c, method, route, headers, text) {')
-    for (const other of ['../opencode/plugins/it-bridge.js', '../pi/extensions/it.js']) expect(readFileSync(path.join(here, other), 'utf8')).toContain(lines)
+    // The other two can also have a request held open, which takes these words more
+    const withoutHeld = (code: string) =>
+      code
+        .replace(/ \*\n \* `held` is given for a request [^/]*(?= \*\/)/, '')
+        .replace('headers, text, held)', 'headers, text)')
+        .replace('held ? held.ms + DEADLINE_MS : DEADLINE_MS', 'DEADLINE_MS')
+        .replace('    if (held) held.stop = () => answer(null)\n', '')
+        .replace('      if (held) socket.unref?.()\n      else socket', '      socket')
+    for (const other of ['../opencode/plugins/it-bridge.js', '../pi/extensions/it.js'])
+      expect(withoutHeld(readFileSync(path.join(here, other), 'utf8'))).toContain(lines)
     // And none of them asks through what a proxy named in the environment can stand in
     for (const file of ['index.js', 'home.js', '../opencode/plugins/it-bridge.js', '../pi/extensions/it.js'])
       expect(readFileSync(path.join(here, file), 'utf8')).not.toMatch(/node:https?['"]|\bfetch\(/)
